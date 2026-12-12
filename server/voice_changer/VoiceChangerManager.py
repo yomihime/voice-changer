@@ -8,6 +8,7 @@ from downloader.SampleDownloader import downloadSample, getSampleInfos
 from mods.log_control import VoiceChangaerLogger
 from voice_changer.Local.ServerDevice import ServerDevice, ServerDeviceCallbacks
 from voice_changer.ModelSlotManager import ModelSlotManager
+from voice_changer import beatrice_library
 from voice_changer.RVC.RVCModelMerger import RVCModelMerger
 from voice_changer.VoiceChanger import VoiceChanger
 from const import STORED_SETTING_FILE, UPLOAD_DIR, StaticSlot
@@ -95,14 +96,73 @@ class VoiceChangerManager(ServerDeviceCallbacks):
         # 設定保存用情報
         self.stored_setting: dict[str, str | int | float] = {}
         if os.path.exists(STORED_SETTING_FILE):
-            self.stored_setting = json.load(open(STORED_SETTING_FILE, "r", encoding="utf-8"))
+            with open(STORED_SETTING_FILE, encoding="utf-8") as stream:
+                self.stored_setting = json.load(stream)
         if "modelSlotIndex" in self.stored_setting:
-            self.update_settings("modelSlotIndex", self.stored_setting["modelSlotIndex"])
-        if "gpu" not in self.stored_setting:
+            # A portable installation can have saved settings but no models
+            # yet. Leave the runtime unselected and keep the saved slot intact.
+            selected = self._slot_key(self.stored_setting["modelSlotIndex"])
+            if any(slot.slotIndex == selected and slot.voiceChangerType
+                   for slot in self.modelSlotManager.getAllSlotInfo()):
+                try:
+                    self.update_settings("modelSlotIndex", selected)
+                except (OSError, RuntimeError, ValueError):
+                    if self.modelSlotManager.get_slot_info(selected).voiceChangerType != "BeatriceV2":
+                        raise
+                    logger.warning("Beatrice slot unavailable. Check the optional runtime and model.")
+        if "gpu" not in self.stored_setting and "gpu" not in self._model_preferences():
             self.update_settings("gpu", 0)
         # for key, val in self.stored_setting.items():
         #     self.update_settings(key, val)
         logger.info("[Voice Changer] VoiceChangerManager initializing... done.")
+
+    def _model_preferences(self):
+        model = getattr(self.voiceChanger, "voiceChanger", None)
+        if getattr(model, "voiceChangerType", None) == "BeatriceV2":
+            return {"serverReadChunkSize": self._beatrice_block(getattr(model, "backend", None))}
+        slot = getattr(model, "slotInfo", None)
+        if getattr(slot, "isONNX", False) and getattr(slot, "precision", "") == "int8":
+            return {"gpu": ("rvcInt8Gpu", -1)}
+        return {}
+
+    @staticmethod
+    def _beatrice_block(backend):
+        if backend == beatrice_library.OPEN:
+            return "beatriceOpenReadChunkSize", 60
+        return "beatriceReadChunkSize", 30
+
+    @staticmethod
+    def _open_block(value):
+        # One unit is 128 frames at 48 kHz. Keep GUI, CLI and saved settings in sync.
+        if not re.fullmatch(r"[0-9]{1,3}", str(value)) or not 30 <= int(value) <= 375:
+            raise ValueError("Experimental Beatrice requires 30 to 375 units per block")
+        return int(value)
+
+    def _saved_block(self, key, default):
+        try:
+            value = self.stored_setting.get(key, default)
+            if key == "beatriceOpenReadChunkSize":
+                return self._open_block(value)
+            return int(value) if 8 <= int(value) <= 375 else default
+        except (TypeError, ValueError, OverflowError):
+            return default
+
+    def _restore_settings(self):
+        # Never replay a short Beatrice block on RVC or the INT8 device on PTH.
+        saved = self.stored_setting
+        block_keys = {"beatriceReadChunkSize", "beatriceOpenReadChunkSize"}
+        excluded = block_keys | {"modelSlotIndex", "beatriceBackend", "rvcInt8Gpu"}
+        values = {key: value for key, value in saved.items() if key not in excluded}
+        prefs = self._model_preferences()
+        if block_keys.intersection(saved) and "serverReadChunkSize" not in prefs:
+            values.setdefault("serverReadChunkSize", 75)
+        if "rvcInt8Gpu" in saved and "gpu" not in prefs:
+            values.setdefault("gpu", 0)
+        for key, (storage_key, default) in prefs.items():
+            values[key] = (self._saved_block(storage_key, default) if key == "serverReadChunkSize"
+                           else saved.get(storage_key, default))
+        for key, value in values.items():
+            self.update_settings(key, value)
 
     def store_setting(self, key: str, val: str | int | float):
         saveItemForServerDevice = ["enableServerAudio", "serverAudioSampleRate", "serverInputDeviceId", "serverOutputDeviceId", "serverMonitorDeviceId", "serverReadChunkSize", "serverInputAudioGain", "serverOutputAudioGain"]
@@ -118,8 +178,15 @@ class VoiceChangerManager(ServerDeviceCallbacks):
         saveItem.extend(saveItemForRVC)
         saveItem.extend(saveItemForAllVoiceChanger)
         if key in saveItem:
-            self.stored_setting[key] = val
-            json.dump(self.stored_setting, open(STORED_SETTING_FILE, "w"))
+            storage_key = self._model_preferences().get(key, (key, None))[0]
+            self._save_preferences({storage_key: val})
+
+    def _save_preferences(self, changes):
+        if any(self.stored_setting.get(k) != v for k, v in changes.items()):
+            updated = {**self.stored_setting, **changes}
+            with open(STORED_SETTING_FILE, "w", encoding="utf-8") as stream:
+                json.dump(updated, stream)
+            self.stored_setting.update(changes)
 
     def _get_gpuInfos(self):
         devCount = torch.cuda.device_count()
@@ -248,6 +315,7 @@ class VoiceChangerManager(ServerDeviceCallbacks):
 
     def get_info(self):
         data = asdict(self.settings)
+        data["beatriceBackend"] = beatrice_library.preferred(self.stored_setting.get("beatriceBackend"))
         data["gpus"] = self.gpus
         data["modelSlots"] = self.modelSlotManager.getAllSlotInfo(reload=True)
         data["sampleModels"] = getSampleInfos(self.params.sample_mode)
@@ -262,6 +330,9 @@ class VoiceChangerManager(ServerDeviceCallbacks):
         if self.voiceChanger is not None:
             info = self.voiceChanger.get_info()
             data.update(info)
+            if info.get("voiceChangerType") == "BeatriceV2":
+                data["rvcBackend"] = self.stored_setting.get("rvcBackend", "legacy")
+                data["beatriceBackend"] = info["pipelineInfo"]["backend"]
 
         return data
 
@@ -326,6 +397,16 @@ class VoiceChangerManager(ServerDeviceCallbacks):
             self.voiceChangerModel = DiffusionSVC(self.params, slotInfo)
             self.voiceChanger = VoiceChangerV2(self.params)
             self.voiceChanger.setModel(self.voiceChangerModel)
+        elif slotInfo.voiceChangerType == "BeatriceV2":
+            from voice_changer.beatrice_model import BeatriceV2
+
+            # Keep the old slot alive until the complete replacement is ready.
+            # Never silently replace an explicitly chosen engine at startup.
+            backend = self.stored_setting.get("beatriceBackend")
+            model = BeatriceV2(self.params, slotInfo, backend)
+            wrapper = VoiceChangerV2(self.params)
+            wrapper.setModel(model)
+            self.voiceChangerModel, self.voiceChanger = model, wrapper
         elif slotInfo.voiceChangerType == "Beatrice":
             logger.info("................Beatrice")
             from voice_changer.Beatrice.Beatrice import Beatrice
@@ -360,7 +441,54 @@ class VoiceChangerManager(ServerDeviceCallbacks):
                 del self.voiceChangerModel
             return
 
+    @staticmethod
+    def _slot_key(value):
+        try:
+            return int(value) % 1000
+        except (ValueError, TypeError, OverflowError):
+            return re.sub(r"^\d+", "", str(value))
+
+    def _select_beatrice(self, selection):
+        """Build a complete stream before changing the active slot or its backend."""
+        from voice_changer.beatrice_model import BeatriceV2
+
+        match = re.fullmatch(r"([0-9]{1,3}):(beatrice(?:-open)?)", str(selection))
+        if not match or int(match[1]) >= 500:
+            raise ValueError("Invalid Beatrice selection")
+        number, backend = int(match[1]), match[2]
+        device = self.serverDevice
+        if device.settings.serverAudioStated or device._active_streams or device._device_owns_audio:
+            raise AudioStreamBusyError("Server Device owns the audio stream")
+        slot = self.modelSlotManager.get_slot_info(number)
+        if not slot or slot.voiceChangerType != "BeatriceV2" or slot.slotIndex != number:
+            raise ValueError("Expected a Beatrice V2 slot")
+        model = BeatriceV2(self.params, slot, backend)
+        try:
+            old = getattr(self.voiceChanger, "voiceChanger", None)
+            if self.settings.modelSlotIndex == number and isinstance(old, BeatriceV2):
+                previous = old.get_info()
+                model.stream.configure(previous["dstId"], previous["tran"])
+            wrapper = VoiceChangerV2(self.params)
+            wrapper.setModel(model)
+            key, default = self._beatrice_block(backend)
+            chunk = self._saved_block(key, default)
+            self._save_preferences({"modelSlotIndex": number, "beatriceBackend": backend, key: chunk})
+        except Exception:
+            model.stream.close()
+            raise
+        self.voiceChangerModel, self.voiceChanger = model, wrapper
+        self.settings.modelSlotIndex = number
+        device.update_settings("serverReadChunkSize", chunk)
+        return self.get_info()
+
     def update_settings(self, key: str, val: str | int | float | bool):
+        if key == "beatriceSelection":
+            with self._model_registration_lock:
+                return self._select_beatrice(val)
+        if key == "serverReadChunkSize":
+            model = getattr(self.voiceChanger, "voiceChanger", None)
+            if getattr(model, "backend", None) == beatrice_library.OPEN:
+                val = self._open_block(val)
         if key in self.settings.boolData:
             previous = getattr(self.settings, key)
             if val == "true":
@@ -373,17 +501,11 @@ class VoiceChangerManager(ServerDeviceCallbacks):
                 self.reset_audio_stream()
         elif key in self.settings.intData:
             if key == "modelSlotIndex":
-                try:
-                    newVal = int(val)
-                    newVal = newVal % 1000
-                except:
-                    newVal = re.sub("^\d+", "", val)  # 先頭の数字を取り除く。
+                newVal = self._slot_key(val)
                 logger.info(f"[Voice Changer] model slot is changed {self.settings.modelSlotIndex} -> {newVal}")
                 self.generateVoiceChanger(newVal)
                 # キャッシュ設定の反映
-                for k, v in self.stored_setting.items():
-                    if k != "modelSlotIndex":
-                        self.update_settings(k, v)
+                self._restore_settings()
             else:
                 newVal = int(val)
 

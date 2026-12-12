@@ -41,6 +41,7 @@ class RVCModelSlot(ModelSlot):
     speakers: dict = field(default_factory=lambda: {0: "target"})
 
     version: str = "v2"
+    precision: str = "auto"
 
 
 @dataclass
@@ -135,6 +136,16 @@ class BeatriceModelSlot(ModelSlot):
 
 
 @dataclass
+class BeatriceV2ModelSlot(ModelSlot):
+    voiceChangerType: VoiceChangerType = "BeatriceV2"
+    modelFile: str = ""
+    version: str = "2.0.0-rc.0"
+    samplingRate: int = 48000
+    dstId: int = 0
+    defaultTune: int = 0
+
+
+@dataclass
 class LLVCModelSlot(ModelSlot):
     voiceChangerType: VoiceChangerType = "LLVC"
     modelFile: str = ""
@@ -158,6 +169,7 @@ ModelSlots: TypeAlias = Union[
     DDSPSVCModelSlot,
     DiffusionSVCModelSlot,
     BeatriceModelSlot,
+    BeatriceV2ModelSlot,
     LLVCModelSlot,
     EasyVCModelSlot,
 ]
@@ -168,7 +180,8 @@ def loadSlotInfo(model_dir: str, slotIndex: int | StaticSlot) -> ModelSlots:
     jsonFile = os.path.join(slotDir, "params.json")
     if not os.path.exists(jsonFile):
         return ModelSlot()
-    jsonDict = json.load(open(jsonFile, encoding="utf-8"))
+    with open(jsonFile, encoding="utf-8") as stream:
+        jsonDict = json.load(stream)
     slotInfoKey = list(ModelSlot.__annotations__.keys())
     slotInfo = ModelSlot(**{k: v for k, v in jsonDict.items() if k in slotInfoKey})
     if slotInfo.voiceChangerType == "RVC":
@@ -189,6 +202,9 @@ def loadSlotInfo(model_dir: str, slotIndex: int | StaticSlot) -> ModelSlots:
     elif slotInfo.voiceChangerType == "Diffusion-SVC":
         slotInfoKey.extend(list(DiffusionSVCModelSlot.__annotations__.keys()))
         return DiffusionSVCModelSlot(**{k: v for k, v in jsonDict.items() if k in slotInfoKey})
+    elif slotInfo.voiceChangerType == "BeatriceV2":
+        slotInfoKey.extend(list(BeatriceV2ModelSlot.__annotations__.keys()))
+        return BeatriceV2ModelSlot(**{k: v for k, v in jsonDict.items() if k in slotInfoKey})
     elif slotInfo.voiceChangerType == "Beatrice":
         slotInfoKey.extend(list(BeatriceModelSlot.__annotations__.keys()))
         if slotIndex == "Beatrice-JVS":  # STATIC Model

@@ -1,6 +1,7 @@
 """Qt event loop, asynchronous control actions and tray lifecycle."""
 
 import argparse
+from dataclasses import replace
 import os
 from pathlib import Path
 import sys
@@ -8,7 +9,7 @@ import sys
 from PyQt6.QtCore import QEvent, QObject, QRunnable, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QFontDatabase
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
-from qfluentwidgets import InfoBar, InfoBarPosition, MessageBox, Theme, setTheme, setThemeColor
+from qfluentwidgets import FluentIcon, InfoBar, InfoBarPosition, MessageBox, Theme, setTheme, setThemeColor
 
 from .runtime import Settings, ServerController, probe_endpoint, read_settings, save_settings
 from .view import ServerWindowView
@@ -51,6 +52,9 @@ class ServerWindow(ServerWindowView):
         self._ready = False
         self._state_epoch = 0
         self._last_logs = None
+        self._last_state = None
+        self._control_state = None
+        self._host_present = False
         self.tray = None
         self.tray_actions = {}
         self.refresh_timer = None
@@ -59,27 +63,26 @@ class ServerWindow(ServerWindowView):
         self.lan_switch.setChecked(self.settings.bind_lan)
         self.download_switch.setChecked(self.settings.skip_downloads)
         self.client_switch.setChecked(self.settings.open_client)
-        self.theme_combo.currentIndexChanged.connect(
-            lambda index: setTheme((Theme.AUTO, Theme.LIGHT, Theme.DARK)[index])
-        )
+        self.theme_combo.setCurrentIndex(self.settings.theme)
+        if self.settings.theme:
+            setTheme((Theme.AUTO, Theme.LIGHT, Theme.DARK)[self.settings.theme])
+        self.theme_combo.currentIndexChanged.connect(self._theme_changed)
+        self.pause_button.toggled.connect(self._pause_logs)
         if preview:
             self.status_title.setText("服务已就绪")
             self.status_badge.setText("●  在线")
             self.status_badge.setTextColor("#138468", "#65d6b6")
-            self.status_detail.setText("本机服务连接正常。打开客户端，选择模型与音频设备后即可开始变声。")
+            self.status_detail.setText("本机 Host 已连接，推理服务运行正常。")
             self.owner_value.setText("由控制台管理")
-            self.model_value.setText("等待选择模型")
-            self.start_button.setEnabled(False)
-            self.stop_button.setEnabled(False)
-            self.client_button.setEnabled(False)
-            self.copy_url_button.setEnabled(False)
-            self.log_folder_button.setEnabled(False)
+            self.model_value.setText("槽位 10 · 已加载")
+            self.device_value.setText("CUDA:0")
+            self.start_button.hide()
+            self.download_switch.setEnabled(False)
             self.logs.setPlainText(
-                "[预览] Voice Changer Server\n"
-                "[预览] 服务地址  http://127.0.0.1:18888\n"
-                "[预览] 服务状态  已就绪\n"
-                "[预览] 等待在客户端中选择模型与音频设备。\n\n"
-                "此画面为界面预览，未启动服务、网络探测或音频设备。"
+                "[预览]  Host      http://127.0.0.1:18888\n"
+                "[预览]  Worker    VCC · Ready\n"
+                "[预览]  Model     Slot 10 · CUDA:0\n\n"
+                "离线预览，未启动服务或音频设备。"
             )
             return
         self.start_button.clicked.connect(self.start_server)
@@ -93,28 +96,45 @@ class ServerWindow(ServerWindowView):
         self._create_tray()
         self._update_controls()
         self.refresh_timer = QTimer(self)
-        self.refresh_timer.setInterval(1800)
+        self.refresh_timer.setInterval(3000)
+        self.stackedWidget.currentChanged.connect(lambda _: self.refresh())
         self.refresh_timer.timeout.connect(self.refresh)
         self.refresh_timer.start()
         QTimer.singleShot(0, self.refresh)
+
+    def _theme_changed(self, index):
+        setTheme((Theme.AUTO, Theme.LIGHT, Theme.DARK)[index])
+        self.settings = replace(self.settings, theme=index)
+        if not self.preview:
+            self._save()
+
+    def _pause_logs(self, paused):
+        self.pause_button.setText("继续更新" if paused else "暂停滚动")
+        self.pause_button.setIcon(FluentIcon.PLAY if paused else FluentIcon.PAUSE)
+        self.log_note.setText("已暂停更新" if paused else "最近 240 行")
+        if not paused:
+            self.refresh()
+
+    def _save(self):
+        try:
+            save_settings(self.root, self.settings)
+        except Exception as exc:
+            self._notify("无法保存设置", str(exc))
 
     def _settings_changed(self, *_):
         self._state_epoch += 1
         self.settings = Settings(
             port=self.port_spin.value(), bind_lan=self.lan_switch.isChecked(),
             skip_downloads=self.download_switch.isChecked(),
-            open_client=self.client_switch.isChecked(),
+            open_client=self.client_switch.isChecked(), theme=self.theme_combo.currentIndex(),
         )
         self.address_value.setText(f"127.0.0.1:{self.settings.port}")
-        try:
-            save_settings(self.root, self.settings)
-        except Exception as exc:
-            self._notify("无法保存设置", str(exc))
-        self._ready = False
+        self._save()
+        self._ready = self._host_present = False
         self._update_controls()
         self.refresh()
 
-    def _submit(self, action, callback, *, operation=None):
+    def _submit(self, action, callback, *, operation=None, probe=False):
         if operation:
             self._operation = operation
             self._update_controls()
@@ -126,7 +146,8 @@ class ServerWindow(ServerWindowView):
                 self._operation = None
             if not self._quitting:
                 callback(value)
-                self._update_controls()
+                if operation:
+                    self._update_controls()
 
         def failed(message):
             if operation:
@@ -140,10 +161,15 @@ class ServerWindow(ServerWindowView):
             if not self._quitting:
                 self.status_title.setText("操作未完成")
                 self.status_detail.setText(message)
+                self.status_badge.setText("●  需要检查")
+                self.status_badge.setTextColor("#ba4427", "#f0997f")
+                self._last_state = None
                 self._notify("操作未完成", message)
                 self._update_controls()
 
         def finished():
+            if probe:
+                self._probing = False
             self._workers.discard(task)
             if self._quitting and not self._workers:
                 self._finish_quit()
@@ -160,16 +186,19 @@ class ServerWindow(ServerWindowView):
         self._probing = True
         port = self.settings.port
         epoch = self._state_epoch
+        visible_logs = self._logs_visible()
+        host_first = not self.settings.bind_lan and (not self._ready or self._host_present)
 
         def read():
-            return probe_endpoint(port, timeout=1.0), self.controller.read_logs(max_lines=240)
+            return (probe_endpoint(port, timeout=1.0, host_first=host_first),
+                    self.controller.read_logs(max_lines=240) if visible_logs else None)
 
         def apply(result):
             if epoch != self._state_epoch or self._operation:
                 return
             state, logs = result
             self._show_state(state)
-            if logs != self._last_logs:
+            if logs is not None and logs != self._last_logs and self._logs_visible():
                 bar = self.logs.verticalScrollBar()
                 at_bottom = bar.value() >= bar.maximum() - 4
                 previous = bar.value()
@@ -177,28 +206,55 @@ class ServerWindow(ServerWindowView):
                 bar.setValue(bar.maximum() if at_bottom else previous)
                 self._last_logs = logs
 
-        task = self._submit(read, apply)
-        # Only one probe is allowed in flight, including when a port is edited.
-        task.signals.finished.connect(self._probe_finished)
+        # Register completion before dispatch. A local snapshot can finish
+        # before start() returns and would otherwise leave polling blocked.
+        self._submit(read, apply, probe=True)
 
-    def _probe_finished(self):
-        self._probing = False
+    def _logs_visible(self):
+        return self.logs.isVisible() and not self.isMinimized() and not self.pause_button.isChecked()
+
+    def _tune_polling(self, starting=False):
+        if self.refresh_timer is None:
+            return
+        hidden = not self.isVisible() or self.isMinimized()
+        interval = 1200 if starting else 15000 if hidden else 3000 if self._ready else 5000
+        if self.refresh_timer.interval() != interval:
+            self.refresh_timer.setInterval(interval)
 
     def _show_state(self, state):
         self._ready = state.ready
+        self._host_present = bool(state.worker)
         owned = self.controller.running
+        unavailable = state.worker in ("absent", "stopped", "failed")
+        self._tune_polling(not state.ready and not unavailable and (owned or state.worker == "starting"))
+        if not owned or unavailable:
+            self._auto_open = False
+        snapshot = (state, owned, self.controller.exit_code, self._state_epoch)
+        if snapshot == self._last_state:
+            return
+        self._last_state = snapshot
         self.address_value.setText(f"127.0.0.1:{state.port}")
-        self.owner_value.setText("由控制台管理" if owned else "外部进程" if state.ready else "未启动")
-        self.model_value.setText("模型已加载" if state.model_ready else "等待选择模型" if state.ready else "等待服务")
+        self.owner_value.setText("由控制台管理" if owned else "外部进程" if state.ready or state.worker else "未启动")
+        self.model_value.setText(
+            f"槽位 {state.slot} · 已加载" if state.model_ready and state.slot is not None else
+            "模型已加载" if state.model_ready else "正在同步" if state.model_ready is None else
+            "等待选择模型" if state.ready else "等待服务")
+        self.device_value.setText(state.device.upper() or ("未报告" if state.ready else "等待服务"))
         if state.ready:
             self.status_title.setText("服务已就绪")
             self.status_badge.setText("●  在线")
             self.status_badge.setTextColor("#138468", "#65d6b6")
             self.status_detail.setText(
-                "连接正常。在客户端中选择模型与音频设备后即可开始变声。" if owned else
-                "检测到已运行的变声服务。可以打开客户端；此控制台不会停止外部进程。"
+                "本机 Host 已连接，推理服务运行正常。" if owned and state.worker else
+                "局域网兼容服务已就绪。请仅在可信网络使用。" if owned else
+                "已连接外部服务。请在原启动器中停止服务。"
             )
-        elif owned:
+        elif unavailable:
+            self.status_title.setText("推理服务不可用")
+            self.status_badge.setText("●  离线")
+            self.status_badge.setTextColor("#ba4427", "#f0997f")
+            self.status_detail.setText("Host 仍在运行。请检查权重与日志，修复后重启服务。")
+        elif owned or state.worker in ("starting", "stopping"):
             self.status_title.setText("正在启动服务")
             self.status_badge.setText("●  启动中")
             self.status_badge.setTextColor("#9c690c", "#efc070")
@@ -224,24 +280,34 @@ class ServerWindow(ServerWindowView):
     def _update_controls(self):
         owned = bool(self.controller and self.controller.running)
         idle = self._operation is None and not self._quitting
-        self.start_button.setEnabled(idle and not owned and not self._ready)
+        state = (owned, idle, self._operation, self._ready, self._host_present, self.lan_switch.isChecked())
+        if state == self._control_state:
+            return
+        self._control_state = state
+        self.start_button.setEnabled(idle and not owned and not self._ready and not self._host_present)
         self.stop_button.setEnabled(idle and owned)
         self.client_button.setEnabled(idle and self._ready)
+        self.start_button.setVisible(not self._ready and not owned)
+        self.client_button.setVisible(self._ready)
+        self.stop_button.setVisible(owned)
         for name, button in (("start", self.start_button), ("stop", self.stop_button), ("client", self.client_button)):
             if name in self.tray_actions:
                 self.tray_actions[name].setEnabled(button.isEnabled())
         self.start_button.setText("正在启动…" if self._operation == "start" else "启动服务")
         self.stop_button.setText("正在停止…" if self._operation == "stop" else "停止服务")
-        for control in (self.port_spin, self.lan_switch, self.download_switch, self.client_switch):
+        self.download_switch.setEnabled(idle and not owned and self.lan_switch.isChecked())
+        for control in (self.port_spin, self.lan_switch, self.client_switch):
             control.setEnabled(idle and not owned)
 
     def start_server(self):
-        if self._operation or self._quitting or self.controller.running:
+        if self._operation or self._quitting or self.controller.running or self._ready or self._host_present:
             return
         self._state_epoch += 1
         settings = self.settings
         self._auto_open = settings.open_client
         self.status_title.setText("正在启动服务")
+        self.status_badge.setText("●  启动中")
+        self.status_badge.setTextColor("#9c690c", "#efc070")
         self.status_detail.setText("正在准备运行环境，请稍候。")
         self._submit(lambda: self.controller.start(settings), self._show_state, operation="start")
 
@@ -289,7 +355,7 @@ class ServerWindow(ServerWindowView):
         menu.addSeparator()
         for name, text, handler in (("start", "启动服务", self.start_server),
                                     ("stop", "停止服务", self.stop_server),
-                                    ("client", "打开客户端", self.open_client)):
+                                    ("client", "打开网页版", self.open_client)):
             action = QAction(text, menu)
             action.triggered.connect(handler)
             menu.addAction(action)
@@ -310,6 +376,7 @@ class ServerWindow(ServerWindowView):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+        self.refresh()
 
     def request_exit(self):
         if self._quitting:
@@ -377,7 +444,7 @@ def main(argv=None):
     app.setApplicationName("Voice Changer Server")
     app.setOrganizationName("Voice Changer")
     setTheme(Theme.LIGHT if offline else Theme.AUTO)
-    setThemeColor("#3478d4")
+    setThemeColor("#6045df")
     window = ServerWindow(args.root, preview=offline)
     window.show()
     if offline:
@@ -387,8 +454,8 @@ def main(argv=None):
         assert window.logs.document().maximumBlockCount() == 240
         window.resize(window.minimumSize())
         app.processEvents()
-        assert window.start_button.isVisible() and window.logs.isVisible()
-        window.resize(1100, 840)
+        assert window.client_button.isVisible() and window.logs.isVisible()
+        window.resize(1050, 760)
         app.processEvents()
         if args.preview:
             args.preview.parent.mkdir(parents=True, exist_ok=True)

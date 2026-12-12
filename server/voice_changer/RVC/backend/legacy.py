@@ -12,6 +12,7 @@ from Exceptions import (
 )
 from mods.log_control import VoiceChangaerLogger
 from voice_changer.RVC.backend.base import RvcBackendConfig, RvcInferenceRequest
+from voice_changer.RVC.backend.exceptions import RvcIndexLoadError
 from voice_changer.RVC.backend.metrics import (
     RollingInferenceMetrics,
     cuda_memory_snapshot,
@@ -56,6 +57,7 @@ class LegacyRvcBackend:
                 self.settings.gpu,
                 self.settings.f0Detector,
             )
+            self.pipeline.set_index_enabled(self.settings.indexRatio != 0)
         except PipelineCreateException:
             logger.exception("[Voice Changer][RVC Backend] Legacy pipeline creation failed")
             raise
@@ -79,6 +81,7 @@ class LegacyRvcBackend:
         self.pitchf_buffer = None
         self.feature_buffer = None
         self.prev_vol = 0.0
+        self._pcm48_resampler_ready = False
 
     def reset_stream(self) -> None:
         self._reset_stream_state()
@@ -96,6 +99,13 @@ class LegacyRvcBackend:
     def update_settings(self, key: str, value: int | float | str) -> None:
         if key == "gpu":
             self.set_device(int(value))
+        elif key == "indexRatio" and self.pipeline is not None:
+            # RVCr2 serializes updates with inference. Prepare the matrix here,
+            # before the next block, and let the host roll back a failed update.
+            try:
+                self.pipeline.set_index_enabled(float(value) != 0)
+            except (MemoryError, OverflowError, RuntimeError, ValueError) as exc:
+                raise RvcIndexLoadError("Could not reconstruct the Legacy index") from exc
         elif key == "f0Detector" and self.pipeline is not None:
             pitch_extractor = PitchExtractorManager.getPitchExtractor(
                 str(value), self.settings.gpu
@@ -126,6 +136,9 @@ class LegacyRvcBackend:
         input_size = new_data.shape[0]
         new_data = new_data.astype(np.float32) / 32768.0
         new_feature_length = input_size // 160
+        # A loaded index may be enabled mid-stream, so preserve its history
+        # even at zero mix. A pipeline without an index never reads features.
+        keep_features = self.pipeline is not None and self.pipeline.index is not None
 
         if self.audio_buffer is not None:
             self.audio_buffer = np.concatenate([self.audio_buffer, new_data], 0)
@@ -133,22 +146,10 @@ class LegacyRvcBackend:
                 self.pitchf_buffer = np.concatenate(
                     [self.pitchf_buffer, np.zeros(new_feature_length)], 0
                 )
-            self.feature_buffer = np.concatenate(
-                [
-                    self.feature_buffer,
-                    np.zeros(
-                        [new_feature_length, self.config.slot.embChannels]
-                    ),
-                ],
-                0,
-            )
         else:
             self.audio_buffer = new_data
             if self.config.slot.f0:
                 self.pitchf_buffer = np.zeros(new_feature_length)
-            self.feature_buffer = np.zeros(
-                [new_feature_length, self.config.slot.embChannels]
-            )
 
         convert_size = input_size + crossfade_size + sola_search_frame + extra_frame
         if convert_size % 160 != 0:
@@ -158,7 +159,8 @@ class LegacyRvcBackend:
             * self.config.slot.samplingRate
         )
 
-        if self.audio_buffer.shape[0] < convert_size:
+        pad_history = self.audio_buffer.shape[0] < convert_size
+        if pad_history:
             self.audio_buffer = np.concatenate(
                 [np.zeros([convert_size]), self.audio_buffer]
             )
@@ -166,21 +168,27 @@ class LegacyRvcBackend:
                 self.pitchf_buffer = np.concatenate(
                     [np.zeros([convert_size // 160]), self.pitchf_buffer]
                 )
-            self.feature_buffer = np.concatenate(
-                [
-                    np.zeros(
-                        [convert_size // 160, self.config.slot.embChannels]
-                    ),
-                    self.feature_buffer,
-                ]
-            )
 
         convert_offset = -convert_size
         feature_offset = convert_offset // 160
         self.audio_buffer = self.audio_buffer[convert_offset:]
         if self.config.slot.f0:
             self.pitchf_buffer = self.pitchf_buffer[feature_offset:]
-        self.feature_buffer = self.feature_buffer[feature_offset:]
+        if keep_features:
+            # Pipeline's index search consumes float32. Build only the retained
+            # suffix, with the same front padding on a cold or expanded stream.
+            prev = self.feature_buffer
+            rows = convert_size // 160
+            available = 0 if prev is None else len(prev)
+            if not pad_history:
+                rows = min(rows, available + new_feature_length)
+            self.feature_buffer = np.zeros(
+                (rows, self.config.slot.embChannels), dtype=np.float32
+            )
+            end = rows - new_feature_length
+            retained = min(available, end)
+            if retained > 0:
+                self.feature_buffer[end - retained:end] = np.asarray(prev[-retained:])
 
         crop_offset = -(input_size + crossfade_size)
         crop_end = -crossfade_size
@@ -212,19 +220,38 @@ class LegacyRvcBackend:
         )
         return result
 
+    def _resample_input(self, audio: np.ndarray, rate: int) -> np.ndarray:
+        # Legacy resamples each block independently. The first 48 kHz block
+        # still primes resampy's JIT even if the user starts in silence.
+        pcm48 = rate == 48000 and audio.ndim == 1 and audio.dtype == np.int16 and len(audio) >= 3
+        if pcm48 and self._pcm48_resampler_ready and not np.any(audio):
+            return np.zeros(len(audio) // 3, dtype=np.float32)
+        samples = cast(
+            np.ndarray,
+            resampy.resample(audio, rate, 16000, filter="kaiser_fast"),
+        )
+        if pcm48:
+            self._pcm48_resampler_ready = True
+        return samples
+
+    def _silent_window(self, request: RvcInferenceRequest, out_size: int) -> np.ndarray:
+        # Match the model's output duration without resampling zeros. The
+        # internal 16 kHz window includes extra history, which is not output.
+        rate = request.output_sample_rate
+        model_frames = out_size * rate // self.config.slot.samplingRate
+        # Guard against rounding down block, overlap and search independently
+        # at 16 kHz. Legacy SOLA also slices by the original frame counts,
+        # even if the selected output rate is lower than the input rate.
+        window = len(request.audio) + request.crossfade_frame + request.sola_search_frame
+        input_rate = request.input_sample_rate
+        converted = (window * rate + input_rate - 1) // input_rate
+        return np.zeros(max(model_frames, converted, window), dtype=np.float32)
+
     def _infer(self, request: RvcInferenceRequest) -> np.ndarray:
         if not self._ready or self.pipeline is None:
             raise PipelineNotInitializedException()
 
-        received_data = cast(
-            np.ndarray,
-            resampy.resample(
-                request.audio,
-                request.input_sample_rate,
-                16000,
-                filter="kaiser_fast",
-            ),
-        )
+        received_data = self._resample_input(request.audio, request.input_sample_rate)
         crossfade_frame = int(
             request.crossfade_frame / request.input_sample_rate * 16000
         )
@@ -239,9 +266,9 @@ class LegacyRvcBackend:
         data = self._generate_input(
             received_data, crossfade_frame, sola_search_frame, extra_frame
         )
-        audio, pitchf, feature, convert_size, vol, out_size = data
+        audio, pitchf, feature, _, vol, out_size = data
         if vol < self.settings.silentThreshold:
-            return np.zeros(convert_size).astype(np.int16) * np.sqrt(vol)
+            return self._silent_window(request, out_size)
 
         audio_tensor = torch.from_numpy(audio).to(
             device=self.pipeline.device, dtype=torch.float32
@@ -284,7 +311,7 @@ class LegacyRvcBackend:
             )
             self.device_manager.setForceTensor(True)
             self.load_model()
-            return np.zeros(convert_size, dtype=np.int16)
+            return self._silent_window(request, out_size)
 
     def get_model_info(self) -> dict[str, Any]:
         pipeline_info = (

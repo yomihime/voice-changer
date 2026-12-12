@@ -24,7 +24,8 @@ class Settings:
     port: int = 18888
     bind_lan: bool = False
     skip_downloads: bool = False
-    open_client: bool = True
+    open_client: bool = False
+    theme: int = 0
 
     def __post_init__(self):
         if type(self.port) is not int or not 1 <= self.port <= 65535:
@@ -45,7 +46,8 @@ def read_settings(root: Path) -> Settings:
         for field, key in (("bind_lan", "bindLan"), ("skip_downloads", "skipDownloads"), ("open_client", "openClient")):
             value = saved.get(key, getattr(defaults, field))
             values[field] = value if type(value) is bool else getattr(defaults, field)
-        return Settings(port=port, **values)
+        theme = saved.get("theme", 0)
+        return Settings(port=port, theme=theme if type(theme) is int and 0 <= theme <= 2 else 0, **values)
     except (OSError, ValueError):
         return Settings()
 
@@ -59,7 +61,7 @@ def save_settings(root: Path, settings: Settings) -> None:
             temporary = Path(stream.name)
             json.dump({"port": settings.port, "bindLan": settings.bind_lan,
                        "skipDownloads": settings.skip_downloads,
-                       "openClient": settings.open_client}, stream, indent=2)
+                       "openClient": settings.open_client, "theme": settings.theme}, stream, indent=2)
             stream.write("\n")
         temporary.replace(path)
     finally:
@@ -71,8 +73,11 @@ def save_settings(root: Path, settings: Settings) -> None:
 class EndpointState:
     kind: str
     port: int
-    model_ready: bool = False
+    model_ready: bool | None = False
     error: str = ""
+    worker: str = ""
+    slot: int | None = None
+    device: str = ""
 
     @property
     def ready(self) -> bool:
@@ -109,13 +114,52 @@ def _tcp_open(port: int, timeout: float) -> bool:
         return False
 
 
-def probe_endpoint(port: int, timeout: float = 1.0) -> EndpointState:
+def _probe_host(port: int, timeout: float) -> EndpointState | None:
+    """Prefer the small cached Host snapshot. Legacy endpoints still use /info."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        connection.request("GET", "/api/v1/status", headers={"Accept": "application/json"})
+        response = connection.getresponse()
+        if response.status != 200:
+            return None
+        data = response.read(65537)
+        if len(data) > 65536:
+            return None
+        snapshot = json.loads(data)
+        if not (isinstance(snapshot, dict) and snapshot.get("service_id") == "voice-changer-host"
+                and type(snapshot.get("api_version")) is int and snapshot["api_version"] == 1
+                and isinstance(snapshot.get("instance_id"), str) and snapshot["instance_id"]
+                and isinstance(snapshot.get("worker"), dict)):
+            return None
+        worker = snapshot["worker"].get("state")
+        if worker in ("absent", "stopped", "failed", "starting", "stopping"):
+            return EndpointState("HostUnavailable", port, worker=worker)
+        model = snapshot.get("model")
+        if worker != "ready" or not isinstance(model, dict):
+            return None
+        ready = model.get("ready") if type(model.get("ready")) is bool else None
+        slot = model.get("slot")
+        device = model.get("device")
+        return EndpointState("VCClientReady" if ready else "VCClientNoModel", port, ready,
+                             worker=worker, slot=slot if type(slot) is int and slot >= 0 else None,
+                             device=device[:32] if isinstance(device, str) else "")
+    except (ValueError, http.client.HTTPException):
+        return None
+    finally:
+        connection.close()
+
+
+def probe_endpoint(port: int, timeout: float = 1.0, *, host_first: bool = False) -> EndpointState:
     Settings(port=port)
     if timeout <= 0:
         raise ValueError("timeout must be positive")
     # http.client neither follows redirects nor consults proxy environment vars.
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
+        if host_first:
+            state = _probe_host(port, timeout)
+            if state is not None:
+                return state
         connection.request("GET", "/info", headers={"Accept": "application/json"})
         response = connection.getresponse()
         if response.status != 200:
@@ -133,6 +177,8 @@ def probe_endpoint(port: int, timeout: float = 1.0) -> EndpointState:
         ready = isinstance(pipeline, dict) and pipeline.get("ready") is True
         return EndpointState("VCClientReady" if ready else "VCClientNoModel", port, ready)
     except (OSError, http.client.HTTPException) as error:
+        if isinstance(error, ConnectionRefusedError):
+            return EndpointState("Closed", port, error=str(error))
         occupied = _tcp_open(port, min(timeout, 0.25))
         kind = ("HttpTimeout" if isinstance(error, TimeoutError) else "TcpOnly") if occupied else "Closed"
         return EndpointState(kind, port, error=str(error))
@@ -208,6 +254,8 @@ class ServerController:
         self._state_lock = threading.Lock()
         self._process = None
         self._owner = None
+        self._host_log = None
+        self._log_cache = {}
 
     @property
     def running(self) -> bool:
@@ -225,27 +273,32 @@ class ServerController:
         with self._mutation_lock:
             if self.running:
                 raise RuntimeError("当前控制台已经启动了服务，请先停止它。")
-            state = probe_endpoint(settings.port)
+            state = probe_endpoint(settings.port, host_first=True)
             if state.ready:
                 return state
             if state.kind != "Closed":
                 raise RuntimeError(f"端口 {settings.port} 已被占用或没有响应，请更换端口。")
             psutil = _process_library()
-            script = self.root / "scripts/windows.ps1"
+            script = self.root / ("scripts/windows.ps1" if settings.bind_lan else "scripts/launch.py")
             if not script.is_file():
                 raise FileNotFoundError(script)
             save_settings(self.root, settings)
-            powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-            command = [str(powershell), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-                       "-Action", "start", "--", "-p", str(settings.port), "--host",
-                       "0.0.0.0" if settings.bind_lan else "127.0.0.1"]
-            if settings.skip_downloads:
-                command.append("--skip-downloads")
             environment = os.environ.copy()
             environment.update(PYTHONUTF8="1", PYTHONUNBUFFERED="1")
+            if settings.bind_lan:
+                powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                command = [str(powershell), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                           "-Action", "start", "--", "-p", str(settings.port), "--host", "0.0.0.0"]
+                if settings.skip_downloads:
+                    command.append("--skip-downloads")
+            else:
+                # Same launch path, environment preparation and lifetime as Start.bat -ServerOnly.
+                command = [sys.executable, str(script), "--port", str(settings.port)]
+                environment.update(UV_CACHE_DIR=str(self.root / ".runtime/cache"), VC_PANEL_PIPE="1")
             with (self.runtime_directory / "server.stdout.log").open("wb") as stdout, \
                     (self.runtime_directory / "server.stderr.log").open("wb") as stderr:
-                process = subprocess.Popen(command, cwd=self.root, env=environment, stdin=subprocess.DEVNULL,
+                process = subprocess.Popen(command, cwd=self.root, env=environment,
+                                           stdin=subprocess.DEVNULL if settings.bind_lan else subprocess.PIPE,
                                            stdout=stdout, stderr=stderr,
                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             try:
@@ -256,6 +309,7 @@ class ServerController:
                 raise RuntimeError(f"服务启动后立即退出，代码 {process.returncode}。") from None
             with self._state_lock:
                 self._process, self._owner = process, owner
+                self._host_log = None if settings.bind_lan else self.root / f".runtime/launcher/host-{settings.port}.log"
             return EndpointState("Starting", settings.port)
 
     def stop(self) -> bool:
@@ -264,6 +318,20 @@ class ServerController:
                 process, owner = self._process, self._owner
             if process is None or owner is None:
                 return False
+            if self._host_log is not None and process.poll() is None:
+                # The launcher's dedicated pipe controls only its own Host. A reused
+                # service has no such pipe and the launcher exits on its own.
+                try:
+                    if process.stdin and not process.stdin.closed:
+                        process.stdin.write(b"\n")
+                        process.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    process.wait(timeout=35)
+                except subprocess.TimeoutExpired as exc:
+                    # An in-progress first installation must be allowed to finish.
+                    raise RuntimeError("已请求停止，正在等待安装或服务退出，请稍后查看日志。") from exc
             if process.poll() is None:
                 _stop_tree(owner, _process_library())
                 process.wait(timeout=10)
@@ -282,16 +350,33 @@ class ServerController:
         if max_lines < 1:
             return ""
         sections = []
-        for name in ("server.stdout.log", "server.stderr.log"):
+        paths = [self.runtime_directory / name for name in ("server.stdout.log", "server.stderr.log")]
+        host_log = self._host_log
+        if host_log:
+            paths.append(host_log)
+        current = {}
+        for path in paths:
             try:
-                with (self.runtime_directory / name).open("rb") as stream:
-                    stream.seek(0, os.SEEK_END)
-                    size = stream.tell()
-                    # Bound work even when a server has been running for days.
-                    stream.seek(max(0, size - 128 * 1024))
-                    lines = stream.read().decode("utf-8-sig", errors="replace").splitlines()
+                stat = path.stat()
+                key = (path, stat.st_ino, stat.st_size, stat.st_mtime_ns, max_lines)
+                lines = self._log_cache.get(key)
+                if lines is None:
+                    with path.open("rb") as stream:
+                        stream.seek(max(0, stat.st_size - 64 * 1024))
+                        tail = stream.read(64 * 1024)
+                    lines = tail.decode("utf-8-sig", errors="replace").splitlines()[-max_lines:]
+                current[key] = lines
                 if lines:
-                    sections.append(f"[{name}]\n" + "\n".join(lines[-max_lines:]))
+                    sections.append((path.name, lines))
             except OSError:
                 continue
-        return "\n\n".join(sections)
+        self._log_cache = current
+        # Allocate spare lines to busier logs, while keeping stderr visible.
+        remaining = max_lines
+        limits = {}
+        for i, (name, lines) in enumerate(sorted(sections, key=lambda item: len(item[1]))):
+            count = min(len(lines), remaining // (len(sections) - i))
+            limits[name] = count
+            remaining -= count
+        return "\n\n".join(f"[{name}]\n" + "\n".join(lines[-limits[name]:])
+                           for name, lines in sections if limits[name])

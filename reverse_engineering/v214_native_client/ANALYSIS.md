@@ -1,20 +1,4 @@
-# 来源检索与逆向分析
-
-## 源码检索结论
-
-在本次检查范围内没有找到能直接构建附件的原生客户端源码。
-
-| 已检查来源 | 结果 |
-| --- | --- |
-| [upstream/master](https://github.com/w-okada/voice-changer/tree/f1caf8e7c39fd0d6866202be27bf142790191a51) | 749 个树项；未发现匹配的 Tauri/Cargo 原生项目 |
-| [upstream/dev](https://github.com/w-okada/voice-changer/tree/be1dbf2feaa968588dfc6e2f4992fd149675d9c7) | 1062 个树项；未发现匹配的 Tauri/Cargo 原生项目 |
-| [upstream/v.2](https://github.com/w-okada/voice-changer/tree/bec5bd04d1ba081dd3c60b274de3f9132d443d17) | 38 个树项，主要是文档、许可证、教程、notebook；没有客户端源代码 |
-| GitHub branches/tags API | 存在 v.2 分支，但未列出 2.1.4-alpha 标签 |
-| w-okada 公开仓库第一页（100 项） | 未找到明确对应的 vcclient-native-client 仓库；没有据此断言其他所有仓库都不存在源码 |
-| [Issue #1521](https://github.com/w-okada/voice-changer/issues/1521) | 用户同样询问 2.x 源码；当前评论没有提供源码链接。这是辅助线索，不是维护者闭源声明 |
-| [Hugging Face 发布目录](https://huggingface.co/wok000/vcclient000/tree/main) | 有 2.1.4-alpha 的 Windows CUDA、DML、Mac 发行包 |
-
-API 结果保存在 `evidence/`，其中树结果 `truncated=false`。结论是“尚未找到公开源码”，不是“证明所有 2.x 源码永久不公开”。
+# VCClient 2.1.4-alpha 接口与兼容性
 
 ## 实际结构
 
@@ -106,13 +90,3 @@ voice-changer-native-client-win.exe
 | 客户端音频转换 | `/api/voice-changer/convert_chunk`、`convert_chunk_bulk` 和 Socket.IO 相关代码 |
 
 因此，直接覆盖当前 `client/demo` 编译产物不能保证功能工作。后续适合分两步：先在此独立目录基于原版服务端修改界面；再把 UI 拆回维护性更好的组件，并以 `VCRestClient`、音频协议和全局状态为边界接入当前 fork。这里没有修改用户已经进行中的界面改动。
-
-## 验证边界
-
-- 官方 ZIP 哈希与附件 EXE 哈希均匹配。
-- 96 个原始提取文件 SHA-256 校验通过，ZIP 解压同时校验 CRC。
-- 27 份原始/格式化 JS 通过 Node 模块语法检查。
-- 主入口依赖文件存在，开发副本构建通过。
-- 独立 HTTP 服务返回首页/版本文件 200、无后端 API 503、缺失文件 404、静态写请求 405。
-- 浏览器真实渲染出 `Realtime Voice Changer Client ver 2.1.4-alpha cuda`、模型列表和设置入口；截图为 `evidence/preview-without-backend.png`。
-- 本次只验证静态显示，没有将预览连接到用户正在运行的服务端，没有测试实时变声或原生桥接行为。

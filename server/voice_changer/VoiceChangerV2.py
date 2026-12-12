@@ -45,6 +45,17 @@ STREAM_OUTPUT_FILE = os.path.join(TMP_DIR, "out.wav")
 logger = VoiceChangaerLogger.get_instance().getLogger()
 
 
+def _sola_offset(overlap: np.ndarray, previous: np.ndarray, crossfade: int) -> int:
+    # Exact digital silence gives equal zero scores at every offset. Keep
+    # argmax's first-match behaviour and still crossfade the previous tail.
+    if (crossfade > 0 and len(previous) == crossfade and len(overlap) >= crossfade
+            and not np.any(overlap) and np.isfinite(previous).all()):
+        return 0
+    numerator = np.convolve(overlap, np.flip(previous), "valid")
+    denominator = np.sqrt(np.convolve(overlap ** 2, np.ones(crossfade), "valid") + 1e-3)
+    return int(np.argmax(numerator / denominator))
+
+
 @dataclass
 class VoiceChangerV2Settings:
     inputSampleRate: int = 48000  # 48000 or 24000
@@ -112,7 +123,7 @@ class VoiceChangerV2(VoiceChangerIF):
             self.voiceChanger = model
             self.voiceChanger.setSamplingRate(self.settings.inputSampleRate, self.settings.outputSampleRate)
             # if model.voiceChangerType == "Beatrice" or model.voiceChangerType == "LLVC":
-            if model.voiceChangerType == "Beatrice":
+            if model.voiceChangerType in ("Beatrice", "BeatriceV2"):
                 self.noCrossFade = True
             else:
                 self.noCrossFade = False
@@ -330,9 +341,7 @@ class VoiceChangerV2(VoiceChangerIF):
         offset = 0
         if crossfade and hasattr(self, "sola_buffer"):
             overlap = audio[:crossfade + search]
-            numerator = np.convolve(overlap, np.flip(self.sola_buffer), "valid")
-            denominator = np.sqrt(np.convolve(overlap ** 2, np.ones(crossfade), "valid") + 1e-3)
-            offset = int(np.argmax(numerator / denominator))
+            offset = _sola_offset(overlap, self.sola_buffer, crossfade)
         result = audio[offset:offset + block].astype(np.float64)
         if crossfade:
             if hasattr(self, "sola_buffer"):
@@ -382,25 +391,15 @@ class VoiceChangerV2(VoiceChangerIF):
                     t.record("inference")
 
                     if hasattr(self, "sola_buffer") is True:
-                        np.set_printoptions(threshold=10000)
                         audio_offset = -1 * (sola_search_frame + crossfade_frame + block_frame)
                         audio = audio[audio_offset:]
 
                         # SOLA algorithm from https://github.com/yxlllc/DDSP-SVC, https://github.com/liujing04/Retrieval-based-Voice-Conversion-WebUI
-                        cor_nom = np.convolve(
+                        sola_offset = _sola_offset(
                             audio[: crossfade_frame + sola_search_frame],
-                            np.flip(self.sola_buffer),
-                            "valid",
+                            self.sola_buffer,
+                            crossfade_frame,
                         )
-                        cor_den = np.sqrt(
-                            np.convolve(
-                                audio[: crossfade_frame + sola_search_frame] ** 2,
-                                np.ones(crossfade_frame),
-                                "valid",
-                            )
-                            + 1e-3
-                        )
-                        sola_offset = int(np.argmax(cor_nom / cor_den))
                         sola_end = sola_offset + block_frame
                         output_wav = audio[sola_offset:sola_end].astype(np.float64)
                         output_wav[:crossfade_frame] *= self.np_cur_strength

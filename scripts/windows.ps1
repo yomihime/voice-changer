@@ -10,32 +10,35 @@ Set-StrictMode -Version Latest
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $repoRoot
 $env:PYTHONUTF8 = '1'
+. (Join-Path $PSScriptRoot 'windows-launcher.ps1')
 
 function Get-VerifiedArchive($Url, $Sha256, $Archive, $Destination) {
     if (!(Test-Path -LiteralPath $Archive)) {
         $partial = "$Archive.partial"
         Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $partial -TimeoutSec 600
-        if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ne $Sha256) {
+        if ((Get-VCFileSha256 (Resolve-Path -LiteralPath $partial).Path) -ne $Sha256) {
             throw "Download checksum mismatch: $Url"
         }
         Move-Item -LiteralPath $partial -Destination $Archive -Force
     }
-    if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Sha256) {
+    if ((Get-VCFileSha256 (Resolve-Path -LiteralPath $Archive).Path) -ne $Sha256) {
         throw "Cached download checksum mismatch: $Archive"
     }
     Expand-Archive -LiteralPath $Archive -DestinationPath $Destination -Force
 }
 
 try {
-    if ($Action -notin @('install', 'gui-install', 'start', 'build', 'check')) { throw "Unknown action: $Action" }
+    if ($Action -notin @('install', 'gui-install', 'start', 'launch', 'build', 'check')) { throw "Unknown action: $Action" }
+    $entry = @('scripts/manage.py', $Action)
+    if ($Action -eq 'launch') { $entry = @('scripts/launch.py') }
     if (![Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
         throw 'This installation profile requires Windows x64 and an NVIDIA GPU.'
     }
     $versions = Get-Content -LiteralPath 'scripts/runtime-versions.json' -Raw | ConvertFrom-Json
     # Portable packages contain a complete interpreter; no bootstrap/network needed.
     if (Test-Path -LiteralPath '.runtime/portable/python.exe') {
-        if ($Action -notin @('start', 'check')) { throw 'Use a source checkout for installation or building.' }
-        & '.runtime/portable/python.exe' 'scripts/manage.py' $Action @ExtraArgs
+        if ($Action -notin @('start', 'launch', 'check')) { throw 'Use a source checkout for installation or building.' }
+        & '.runtime/portable/python.exe' @entry @ExtraArgs
         exit $LASTEXITCODE
     }
     $env:UV_CACHE_DIR = Join-Path $repoRoot '.runtime/cache'
@@ -57,7 +60,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Virtual environment creation failed.' }
     }
     # manage.py needs only the standard library before installation.
-    & '.venv/Scripts/python.exe' 'scripts/manage.py' $Action @ExtraArgs
+    & '.venv/Scripts/python.exe' @entry @ExtraArgs
     exit $LASTEXITCODE
 } catch {
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red

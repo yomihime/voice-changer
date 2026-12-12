@@ -23,7 +23,7 @@ class RMVPEOnnxPitchExtractor(PitchExtractor):
         self.onnxProviders = onnxProviders
         self.onnxProviderOptions = onnxProviderOptions
 
-        so = onnxruntime.SessionOptions()
+        so = DeviceManager.onnx_options(onnxProviders)
         so.log_severity_level = 3
         self.onnx_session = onnxruntime.InferenceSession(self.file, sess_options=so, providers=onnxProviders, provider_options=onnxProviderOptions)
 

@@ -604,6 +604,11 @@ class ServerDevice:
 
         data["serverAudioInputDevices"] = self.serverAudioInputDevices
         data["serverAudioOutputDevices"] = self.serverAudioOutputDevices
+        data["serverDeviceRuntimeInfo"] = self.runtime_info()
+        return data
+
+    def runtime_info(self):
+        """Read live counters without enumerating the OS audio devices."""
         try:
             active = bool(self._active_streams) and all(
                 bool(getattr(stream, "active", False))
@@ -616,7 +621,7 @@ class ServerDevice:
             state = "stopping"
         elif state == "active" and not active:
             state = "error"
-        data["serverDeviceRuntimeInfo"] = {
+        return {
             "epoch": self._device_epoch,
             "state": state,
             "active": active,
@@ -641,7 +646,6 @@ class ServerDevice:
             "lastCallbackError": self._last_callback_error,
             "lastLoopError": self._last_loop_error,
         }
-        return data
 
     def update_settings(self, key: str, val: str | int | float):
         if key in EditableServerDeviceSettings["intData"]:

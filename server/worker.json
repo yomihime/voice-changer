@@ -1,0 +1,7 @@
+{
+  "manifest_version": 1,
+  "engine_id": "vcc",
+  "entry": "vcc_worker.py",
+  "ipc_version": 1,
+  "capabilities": ["legacy_http", "socket_io", "client_device", "server_device"]
+}

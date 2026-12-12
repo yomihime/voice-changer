@@ -1,0 +1,6 @@
+# Direct Host dependencies from server/requirements/windows-cuda.lock.
+# The VCC worker uses its own environment and requirements.
+httpx==0.28.1
+starlette==1.6.0
+uvicorn==0.52.4
+websockets==17.1

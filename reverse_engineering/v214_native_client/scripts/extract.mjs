@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const input = path.resolve(process.argv[2] || 'E:/AI/voice-changer-native-client-win.exe');
+const input = path.resolve(process.argv[2] || 'voice-changer-native-client-win.exe');
 const b = fs.readFileSync(input);
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 if (b.toString('ascii', 0, 2) !== 'MZ') throw new Error('Not a PE file');
@@ -62,7 +62,7 @@ for (const s of sections.filter(s => s.name === '.rdata')) {
   }
 }
 fs.mkdirSync(path.join(root,'evidence'),{recursive:true});
-const report = {input,size:b.length,sha256:hash(b),machine:hex(b.readUInt16LE(pe+4)),imageBase:hex(imageBase),entryPoint:hex(imageBase+b.readUInt32LE(opt+16)),peTimestamp:new Date(b.readUInt32LE(pe+8)*1000).toISOString(),sections,assets};
+const report = {input:path.basename(input),size:b.length,sha256:hash(b),machine:hex(b.readUInt16LE(pe+4)),imageBase:hex(imageBase),entryPoint:hex(imageBase+b.readUInt32LE(opt+16)),peTimestamp:new Date(b.readUInt32LE(pe+8)*1000).toISOString(),sections,assets};
 fs.writeFileSync(path.join(root,'evidence','binary-report.json'),JSON.stringify(report,null,2)+'\n');
 fs.writeFileSync(path.join(root,'evidence','native-strings.json'),JSON.stringify(strings,null,2)+'\n');
 console.log(JSON.stringify(report,null,2));

@@ -55,8 +55,7 @@ class Pipeline(object):
         logger.info("GENERATE PITCH EXTRACTOR" + str(self.pitchExtractor))
 
         self.index = index
-        self.big_npy = index.reconstruct_n(0, index.ntotal) if index is not None else None
-        # self.feature = feature
+        self.big_npy = None
 
         self.targetSR = targetSR
         self.device = device
@@ -64,6 +63,14 @@ class Pipeline(object):
 
         self.sr = 16000
         self.window = 160
+
+    def set_index_enabled(self, enabled: bool) -> None:
+        # FAISS holds the searchable index. Its full float32 reconstruction
+        # costs another ntotal * d * 4 bytes and is only read during mixing.
+        if not enabled:
+            self.big_npy = None
+        elif self.index is not None and self.big_npy is None:
+            self.big_npy = self.index.reconstruct_n(0, self.index.ntotal)
 
     def getPipelineInfo(self):
         inferencerInfo = self.inferencer.getInferencerInfo() if self.inferencer else {}
@@ -149,7 +156,10 @@ class Pipeline(object):
 
         with Timer2("Pipeline-Exec", False) as t:  # NOQA
             # 16000のサンプリングレートで入ってきている。以降この世界は16000で処理。
-            search_index = self.index is not None and self.big_npy is not None and index_rate != 0
+            search_index = self.index is not None and index_rate != 0
+            if search_index and self.big_npy is None:
+                # Compatibility for callers outside LegacyRvcBackend.
+                self.set_index_enabled(True)
             # self.t_pad = self.sr * repeat  # 1秒
             # self.t_pad_tgt = self.targetSR * repeat  # 1秒　出力時のトリミング(モデルのサンプリングで出力される)
             audio = audio.unsqueeze(0)
@@ -158,7 +168,9 @@ class Pipeline(object):
 
             self.t_pad = round(self.sr * quality_padding_sec)  # 前後に音声を追加
             self.t_pad_tgt = round(self.targetSR * quality_padding_sec)  # 前後に音声を追加　出力時のトリミング(モデルのサンプリングで出力される)
-            audio_pad = F.pad(audio, (self.t_pad, self.t_pad), mode="reflect").squeeze(0)
+            if self.t_pad:
+                audio = F.pad(audio, (self.t_pad, self.t_pad), mode="reflect")
+            audio_pad = audio.squeeze(0)
             p_len = audio_pad.shape[0] // self.window
             sid = torch.tensor(sid, device=self.device).unsqueeze(0).long()
 
@@ -181,6 +193,9 @@ class Pipeline(object):
 
             # embedding
             feats = self.extractFeatures(feats, embOutputLayer, useFinalProj)
+            # Retrieval replaces feats below. Keep the unmodified embedding
+            # for unvoiced regions only when a pitch track is available.
+            original = feats if search_index and protect < 0.5 and pitchf is not None else None
             t.record("extract-feats")
 
             # Index - feature抽出
@@ -209,8 +224,6 @@ class Pipeline(object):
                 npy = np.concatenate([np.zeros([npyOffset, npy.shape[1]], dtype=np.float32), feature[:npyOffset:2].astype("float32"), npy])[-feats.shape[1]:]
                 feats = torch.from_numpy(npy).unsqueeze(0).to(self.device) * index_rate + (1 - index_rate) * feats
             feats = F.interpolate(feats.permute(0, 2, 1), scale_factor=2).permute(0, 2, 1)
-            if protect < 0.5 and search_index:
-                feats0 = feats.clone()
 
             # ピッチサイズ調整
             p_len = audio_pad.shape[0] // self.window
@@ -224,20 +237,13 @@ class Pipeline(object):
             if pitch is not None and pitchf is not None:
                 pitch = pitch[:, -feats_len:]
                 pitchf = pitchf[:, -feats_len:]
-            p_len = torch.tensor([feats_len], device=self.device).long()
-
             # pitchの推定が上手くいかない(pitchf=0)場合、検索前の特徴を混ぜる
             # pitchffの作り方の疑問はあるが、本家通りなので、このまま使うことにする。
             # https://github.com/w-okada/voice-changer/pull/276#issuecomment-1571336929
-            if protect < 0.5 and search_index:
-                pitchff = pitchf.clone()
-                pitchff[pitchf > 0] = 1
-                pitchff[pitchf < 1] = protect
-                pitchff = pitchff.unsqueeze(-1)
-                feats = feats * pitchff + feats0 * (1 - pitchff)
-                feats = feats.to(feats0.dtype)
-            p_len = torch.tensor([p_len], device=self.device).long()
-
+            if original is not None:
+                dry = F.interpolate(original.transpose(1, 2), scale_factor=2).transpose(1, 2)
+                mix = torch.where(pitchf >= 1, 1.0, protect).unsqueeze(-1)
+                feats = (feats * mix + dry * (1 - mix)).to(feats.dtype)
             # apply silent front for inference
             if type(self.inferencer) in [OnnxRVCInferencer, OnnxRVCInferencerNono]:
                 npyOffset = math.floor(silence_front * 16000) // 360
@@ -254,7 +260,9 @@ class Pipeline(object):
             audio1 = self.infer(feats, p_len, pitch, pitchf, sid, out_size)
             t.record("infer")
 
-            feats_buffer = feats.squeeze(0).detach().cpu()
+            # None signals that no index is installed. Avoid a device-to-host
+            # copy of the entire feature history for those streams.
+            feats_buffer = feats.squeeze(0).detach().cpu() if feature is not None else None
             if pitchf is not None:
                 pitchf_buffer = pitchf.squeeze(0).detach().cpu()
             else:

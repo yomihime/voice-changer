@@ -1,6 +1,30 @@
-## VCClient
+# VCClient
 
-VCClient は、AI を用いてリアルタイム音声変換を行うソフトウェアです。
+Windows 向けのリアルタイム変声アプリです。RVC の変換をローカルサーバーで実行します。用途に合わせて C++ 版または Tauri 版を選択してください。
+
+## はじめに
+
+モデルと共通ウェイトは別途用意してください。[Windows の準備とモデルの配置](docs/windows-setup.md) にインストール手順があります。ソースから使う場合は、リポジトリのルートで次のコマンドを実行してクライアントも取得します。
+
+```bat
+git submodule update --init client/frontend
+```
+
+| 目的 | ルートで実行するファイル |
+| --- | --- |
+| C++ 版で変声・録音 | [StartServer.bat](StartServer.bat) でサーバーを起動し、[StartClient.bat](StartClient.bat) でクライアントを開く |
+| Tauri 版とサーバーを同時に起動 | [Start.bat](Start.bat) |
+| サーバー管理画面を開く | `StartServer.bat -Gui` |
+| C++ 版を再ビルド | `client\frontend\native\Build.bat` |
+| サーバー ZIP と Tauri 版 EXE・インストーラーを作成 | [Build.bat](Build.bat) |
+
+**C++ 版**　初回は Visual Studio の C++ ビルド環境が必要です。起動後に「模型设置」でモデルを選び、F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/native/README.md) にバッファーの調整やモデル管理の手順があります。
+
+**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/TAURI.md) も参照してください。
+
+同じサーバーで複数のクライアントから同時に変声しないでください。クライアントを終了してもサーバーは動作を続けます。サーバーを起動したコンソールで Enter を押すと、そのコンソールが起動したサービスを停止できます。
+
+> **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
 
 ## この fork について
 
@@ -11,13 +35,11 @@ VCClient は、AI を用いてリアルタイム音声変換を行うソフト�
 - 原作者の 2.1.4-alpha 配布版の使い勝手を参考に、デスクトップ起動、依存環境の導入、ポータブル配布を整備します。
 - 独自バックエンド Hybrid は今後の検討対象です。現在は予約のみで、実装していません。Intel NPU 対応はこの新バックエンドで検討し、Legacy / Official には追加しません。
 
-使用方法は [Windows のインストール・起動・パッケージ作成](docs/windows-setup.md)、バックエンドの詳細は [RVC Official 統合](docs/rvc-upstream-integration.md)を参照してください。`start-client-windows.bat` で Server を起動し、上流の互換 UI を既定ブラウザで開きます。新しいデスクトップ Client は独立リポジトリの Tauri 2 で配布します。
-
-Recorder（音声収録ツール）は保守対象外です。ソースは履歴資料として残しています。
+旧 Docker・学習・録音ツールは [legacy/](legacy/README.md) にまとめています。既存のブラウザー版と新しいデスクトップ版の関係は [互換 UI の構成](docs/legacy-client-layout.md) を参照してください。
 
 ## ドキュメント
 
-- [独立新前端 voice-changer-client](https://github.com/yomihime/voice-changer-client)：`client/frontend` 子モジュールで参照し、開発・ビルド・Tauri 2 パッケージ作成はそのリポジトリ内で行います。
+- [デスクトップ版 voice-changer-client](https://github.com/yomihime/voice-changer-client)：`client/frontend` 子モジュールで参照し、開発・ビルド・Tauri 2 パッケージ作成はそのリポジトリ内で行います。
 
 - [インストール・起動・パッケージ作成](docs/windows-setup.md)
 - [ドキュメント一覧・ディレクトリ案内](docs/README.md)

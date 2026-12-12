@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("vcclient_manage", Path(__file__).resolve().parents[1] / "manage.py")
@@ -32,7 +33,8 @@ class DownloadIntegrityTest(unittest.TestCase):
 
 class DistributionBoundaryTest(unittest.TestCase):
     def test_client_launcher_is_packaged(self):
-        self.assertIn("start-client-windows.bat", manage.PACKAGE_SUPPORT_FILES)
+        self.assertIn("Start.bat", manage.PACKAGE_SUPPORT_FILES)
+        self.assertIn("scripts/windows/start-client-windows.bat", manage.PACKAGE_SUPPORT_FILES)
         self.assertIn("scripts/start-client.ps1", manage.PACKAGE_SUPPORT_FILES)
         self.assertIn("scripts/windows-launcher.ps1", manage.PACKAGE_SUPPORT_FILES)
 
@@ -60,7 +62,7 @@ class DistributionBoundaryTest(unittest.TestCase):
         self.assertNotIn("start-frontend-windows.bat", manage.PACKAGE_SUPPORT_FILES)
 
     def test_server_gui_is_packaged(self):
-        self.assertIn("server-gui-windows.bat", manage.PACKAGE_SUPPORT_FILES)
+        self.assertIn("scripts/windows/server-gui-windows.bat", manage.PACKAGE_SUPPORT_FILES)
         self.assertIn("scripts/server-gui.ps1", manage.PACKAGE_SUPPORT_FILES)
         for name in ("scripts/server_gui.py", "scripts/server_gui/app.py", "scripts/server_gui/view.py",
                      "scripts/server_gui/runtime.py", "scripts/server_gui/__init__.py",
@@ -106,12 +108,16 @@ class DistributionBoundaryTest(unittest.TestCase):
             root = Path(directory)
             keep = {
                 "server/MMVCServerSIO.py",
+                "host/__main__.py",
+                "server/vcc_worker.py",
                 "server/voice_changer/RVC/backend/hybrid.py",
                 "third_party/rvc/LICENSE",
                 "third_party/rvc/patches/runtime.patch",
             }
-            private = {"server/stored_setting.json", "server/model_dir/0/mia.pth", "server/pretrain/hubert.pt",
+            private = {"server/stored_setting.json", "server/model_dir/0/sample_voice.pth", "server/pretrain/hubert.pt",
                        "server/keys/private.key", "server/upload_dir/input.wav", ".architecture-refactor/notes.md",
+                       "server/voice_changer/AGENTS.md", "server/voice_changer/.agent-workspace/script.py",
+                       "server/voice_changer/user_notes.md", "server/voice_changer/config.json",
                        "Codex任务书.md", "server/voice_changer/RVC/__pycache__/module.pyc"}
             for name in keep | private:
                 target = root / name
@@ -120,6 +126,35 @@ class DistributionBoundaryTest(unittest.TestCase):
             with patch.object(manage, "ROOT", root):
                 actual = {p.relative_to(root).as_posix() for p in manage.application_files()}
             self.assertEqual(actual, keep)
+
+    def test_archive_requires_exact_contents_and_hashes(self):
+        import hashlib
+        manifest = {"files": {"Start.bat": hashlib.sha256(b"ok").hexdigest()}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "server.zip"
+            for payload, extra, error in ((b"ok", False, None), (b"ok", True, "file list"),
+                                          (b"changed", False, "checksum")):
+                with zipfile.ZipFile(path, "w") as bundle:
+                    bundle.writestr("vcclient-windows-cuda/Start.bat", payload)
+                    bundle.writestr("vcclient-windows-cuda/package-manifest.json", manage.manifest_bytes(manifest))
+                    if extra:
+                        bundle.writestr("vcclient-windows-cuda/AGENTS.md", b"private fixture")
+                if error:
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        manage.verify_archive(path, manifest)
+                else:
+                    manage.verify_archive(path, manifest)
+
+    def test_fixed_browser_file_list_and_support_files_exist(self):
+        root = manage.ROOT / "client/demo/dist"
+        files = (manage.ROOT / "scripts/windows/browser-files.txt").read_text().splitlines()
+        self.assertIn("index.html", files)
+        self.assertIn("index.js", files)
+        for name in files:
+            self.assertTrue((root / name).is_file(), name)
+            self.assertTrue((root / name).resolve().is_relative_to(root))
+        for name in manage.PACKAGE_SUPPORT_FILES:
+            self.assertTrue((manage.ROOT / name).is_file(), name)
 
     def test_installation_stamp_is_not_written_on_build_failure(self):
         with tempfile.TemporaryDirectory() as directory:

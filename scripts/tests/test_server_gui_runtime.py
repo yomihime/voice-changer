@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import importlib.util
 import json
 from pathlib import Path
 import tempfile
@@ -51,7 +52,7 @@ class SettingsTests(unittest.TestCase):
     def test_settings_roundtrip_and_old_bom(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            settings = runtime.Settings(19000, True, True, False)
+            settings = runtime.Settings(19000, True, True, False, theme=2)
             runtime.save_settings(root, settings)
             self.assertEqual(runtime.read_settings(root), settings)
             path = root / ".runtime/server-gui/settings.json"
@@ -77,6 +78,24 @@ class SettingsTests(unittest.TestCase):
 
 
 class EndpointTests(unittest.TestCase):
+    def test_host_snapshot_and_direct_server_fallback(self):
+        payload = {"service_id": "voice-changer-host", "api_version": 1, "instance_id": "fixture",
+                   "worker": {"state": "ready"}, "model": {"ready": True, "slot": 10, "device": "cuda:0"}}
+        with Endpoint(payload) as endpoint:
+            state = runtime.probe_endpoint(endpoint.port, host_first=True)
+        self.assertTrue(state.model_ready)
+        self.assertEqual((state.slot, state.device), (10, "cuda:0"))
+        payload["model"] = {"ready": None}
+        with Endpoint(payload) as endpoint:
+            self.assertIsNone(runtime.probe_endpoint(endpoint.port, host_first=True).model_ready)
+        payload["worker"]["state"] = "failed"
+        with Endpoint(payload) as endpoint:
+            state = runtime.probe_endpoint(endpoint.port, host_first=True)
+        self.assertFalse(state.ready)
+        self.assertEqual(state.worker, "failed")
+        with Endpoint(server_info(True)) as endpoint:
+            self.assertTrue(runtime.probe_endpoint(endpoint.port, host_first=True).ready)
+
     def test_identity_and_model_state_are_independent(self):
         for ready in (False, True, "true"):
             with Endpoint(server_info(ready)) as endpoint:
@@ -116,6 +135,7 @@ class ControllerTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         (self.root / "scripts").mkdir()
         (self.root / "scripts/windows.ps1").touch()
+        (self.root / "scripts/launch.py").touch()
         self.controller = runtime.ServerController(self.root)
 
     def test_external_server_never_becomes_owned(self):
@@ -169,6 +189,64 @@ class ControllerTests(unittest.TestCase):
             self.assertTrue(self.controller.stop())
             stop.assert_called_once_with(library.Process.return_value, library)
         self.assertFalse(self.controller.running)
+
+    def test_loopback_host_uses_owned_input_pipe_and_hidden_process(self):
+        process = Mock(pid=4321)
+        process.stdin.closed = False
+        process.poll.return_value = None
+        process.wait.side_effect = lambda timeout: setattr(process.poll, "return_value", 0)
+        with patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 19001)), \
+                patch.object(runtime, "_process_library"), patch.object(runtime, "_stop_tree") as stop, \
+                patch.object(runtime.subprocess, "Popen", return_value=process) as launch:
+            self.controller.start(runtime.Settings(port=19001))
+            args, opts = launch.call_args
+            self.assertEqual(args[0], [runtime.sys.executable, str(self.root.resolve() / "scripts/launch.py"), "--port", "19001"])
+            self.assertEqual(opts["stdin"], runtime.subprocess.PIPE)
+            self.assertEqual(opts["env"]["VC_PANEL_PIPE"], "1")
+            self.assertEqual(opts["creationflags"], getattr(runtime.subprocess, "CREATE_NO_WINDOW", 0))
+            self.assertTrue(self.controller.stop())
+            process.stdin.write.assert_called_once_with(b"\n")
+            process.stdin.close.assert_called_once()
+            stop.assert_not_called()
+
+    def test_stop_does_not_kill_a_slow_dependency_install(self):
+        process = Mock(pid=1234)
+        process.stdin.closed = False
+        process.poll.return_value = None
+        process.wait.side_effect = runtime.subprocess.TimeoutExpired("launch.py", 35)
+        with patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 19001)), \
+                patch.object(runtime, "_process_library"), patch.object(runtime, "_stop_tree") as stop, \
+                patch.object(runtime.subprocess, "Popen", return_value=process):
+            self.controller.start(runtime.Settings(port=19001))
+            with self.assertRaisesRegex(RuntimeError, "已请求停止"):
+                self.controller.stop()
+            self.assertTrue(self.controller.running)
+            process.stdin.write.assert_called_once_with(b"\n")
+            stop.assert_not_called()
+
+    def test_unchanged_logs_are_not_reopened(self):
+        self.controller.runtime_directory.mkdir(parents=True)
+        path = self.controller.runtime_directory / "server.stderr.log"
+        path.write_text("first")
+        self.assertIn("first", self.controller.read_logs())
+        with patch.object(Path, "open", side_effect=AssertionError("unchanged log reopened")):
+            self.assertIn("first", self.controller.read_logs())
+        path.write_text("second line")
+        self.assertIn("second line", self.controller.read_logs())
+        path.unlink()
+        self.assertEqual(self.controller.read_logs(), "")
+
+    @unittest.skipUnless(importlib.util.find_spec("psutil"), "Requires the process controller dependency")
+    def test_hidden_launcher_fixture_receives_stop_and_writes_log(self):
+        # The fixture has no network, GUI, model or device access.
+        (self.root / "scripts/launch.py").write_text(
+            "import sys\n"
+            "print('fixture', *sys.argv[1:])\n"
+            "if sys.stdin.readline() == '\\n': print('stopped cleanly')\n", encoding="utf-8")
+        with patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 19001)):
+            self.controller.start(runtime.Settings(port=19001))
+        self.assertTrue(self.controller.stop())
+        self.assertIn("fixture --port 19001\nstopped cleanly", self.controller.read_logs())
 
     def test_open_client_requires_identity_and_uses_browser(self):
         with patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("ForeignHttp", 18888)), \
