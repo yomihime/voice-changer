@@ -4,9 +4,10 @@ import logging
 import threading
 from uuid import uuid4
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from restapi.device_guard import client_device_access
 from voice_changer.VoiceChangerManager import VoiceChangerManager, AudioStreamBusyError
 from pydantic import BaseModel, Field
 
@@ -38,9 +39,9 @@ class MMVC_Rest_VoiceChanger:
         return (device.settings.serverAudioStated == 1 or bool(device._active_streams)
             or bool(getattr(device, '_device_owns_audio', False)))
 
-    def reset_audio(self):
-        with self.tlock:
-            if self.server_device_running():
+    def reset_audio(self, request: Request = None):
+        with self.tlock, client_device_access(self.voiceChangerManager, request) as allowed:
+            if not allowed or self.server_device_running():
                 return self.error(409, 'busy', 'Server Device owns the audio stream')
             try:
                 self.voiceChangerManager.reset_audio_stream(strict=True)
@@ -53,7 +54,7 @@ class MMVC_Rest_VoiceChanger:
             self.last_sequence = -1
             return {"stream_epoch": self.stream_epoch}
 
-    def test(self, voice: VoiceModel):
+    def test(self, voice: VoiceModel, request: Request = None):
         try:
             wav = base64.b64decode(voice.buffer, validate=True)
             if not wav or len(wav) % 2 or len(wav) > 480000:
@@ -61,8 +62,8 @@ class MMVC_Rest_VoiceChanger:
             samples = np.frombuffer(wav, dtype='<i2').copy()
         except (ValueError, TypeError):
             return self.error(400, 'invalid_audio', 'Invalid base64 audio')
-        with self.tlock:
-            if self.server_device_running():
+        with self.tlock, client_device_access(self.voiceChangerManager, request) as allowed:
+            if not allowed or self.server_device_running():
                 return self.error(409, 'busy', 'Server Device owns the audio stream')
             if voice.stream_epoch is not None:
                 if voice.stream_epoch != self.stream_epoch or voice.sequence is None or voice.sequence <= self.last_sequence:

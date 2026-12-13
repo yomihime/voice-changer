@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import socket
@@ -28,9 +29,27 @@ def parse_args():
     cli.add_argument("--frontend-dir", type=Path, default=root / ".runtime/frontend")
     cli.add_argument("--watch-stdin", action="store_true")
     cli.add_argument("--no-worker", action="store_true", help="Discover metadata only")
+    cli.add_argument("--lan", action="store_true", help="Prompt for a private IPv4 address for native HTTPS")
+    cli.add_argument("--lan-ip", help="Also serve native HTTPS on this private IPv4 address")
+    cli.add_argument("--tls-cert", type=Path, help="PEM chain with the LAN IP in its SAN")
+    cli.add_argument("--tls-key", type=Path, help="Private key for --tls-cert")
+    cli.add_argument("--lan-server-device", action="store_true", help="Allow LAN control of server audio devices")
     args = cli.parse_args()
     if not 1 <= args.port <= 65535:
         cli.error("port must be between 1 and 65535")
+    if bool(args.tls_cert) != bool(args.tls_key):
+        cli.error("--tls-cert and --tls-key must be supplied together")
+    if args.lan or args.lan_ip is not None:
+        from .lan import private_ipv4
+        if not sys.stdout.isatty():
+            cli.error("LAN mode requires an interactive console. Do not redirect the pairing token.")
+        try:
+            args.lan_ip = private_ipv4(
+                args.lan_ip if args.lan_ip is not None else input("Server private IPv4 address: ").strip())
+        except (EOFError, ValueError) as exc:
+            cli.error(str(exc) or "Missing LAN address")
+    elif args.lan_server_device or args.tls_cert:
+        cli.error("LAN options require --lan or --lan-ip")
     return Settings(
         str(args.instance_id), args.port, args.plugin_dir.resolve(),
         args.worker_python.absolute(), args.data_dir.resolve(),
@@ -40,17 +59,25 @@ def parse_args():
 
 async def serve(config, args):
     # Bind before importing anything in the worker or touching its data.
-    with socket.socket() as listener:
+    with ExitStack() as stack:
+        listener = stack.enter_context(socket.socket())
         listener.bind(("127.0.0.1", config.port))
         listener.listen()
         supervisor = Supervisor(config)
         async with httpx.AsyncClient(
             trust_env=False, timeout=httpx.Timeout(120, connect=3), follow_redirects=False,
         ) as client:
+            gateway = Gateway(supervisor, client)
             server = uvicorn.Server(uvicorn.Config(
-                Gateway(supervisor, client), lifespan="off", proxy_headers=False,
+                gateway, lifespan="off", proxy_headers=False,
                 access_log=False, log_level="warning", timeout_graceful_shutdown=3,
             ))
+            if args.lan_ip:
+                from .lan import make_server
+                remote = stack.enter_context(socket.socket())
+                remote.bind((args.lan_ip, config.port))
+                remote.listen()
+                lan = make_server(gateway, args)
 
             def watch_launcher():
                 while os.read(sys.stdin.fileno(), 1024):
@@ -62,7 +89,15 @@ async def serve(config, args):
             try:
                 if not args.no_worker:
                     await supervisor.control("start")
-                await server.serve(sockets=[listener])
+                if args.lan_ip:
+                    async with asyncio.TaskGroup() as tasks:
+                        tasks.create_task(lan.serve(sockets=[remote]))
+                        try:
+                            await server.serve(sockets=[listener])
+                        finally:
+                            lan.should_exit = True
+                else:
+                    await server.serve(sockets=[listener])
             finally:
                 await supervisor.control("stop")
 

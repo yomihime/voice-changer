@@ -31,6 +31,7 @@ async def app(scope, receive, send):
     if scope["path"] == "/slow-setting":
         await asyncio.sleep(.5)
     await JSONResponse({"ipc_version": 1, "pid": pid, "model": {"ready": False},
+                        "server_device": {"state": "stopped", "active": False, "ownsAudio": False, "requested": False},
                         "path": scope["path"]})(scope, receive, send)
 
 

@@ -11,8 +11,10 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+NATIVE_ZIP = "voice-changer-native-windows-x64.zip"
 sys.path.insert(0, str(ROOT / "scripts"))
 import launch
 
@@ -189,11 +191,75 @@ class DesktopEntryTest(unittest.TestCase):
 
     def test_build_dry_run_creates_no_output(self):
         self.make_client()
+        self.make_native()
         result = self.run_bat("Build.bat", "-DryRun")
         self.assertEqual(result.returncode, 0)
         self.assertIn("vcclient-windows-cuda.zip", result.stdout)
+        self.assertIn(NATIVE_ZIP, result.stdout)
         self.assertIn("NSIS", result.stdout)
         self.assertFalse((self.root / "dist").exists())
+        self.assertFalse((self.root / ".runtime").exists())
+
+    def test_independent_build_modes_do_not_require_other_clients(self):
+        result = self.run_bat("Build.bat", "-ServerOnly", "-DryRun")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn(NATIVE_ZIP, result.stdout)
+        result = self.run_bat("Build.bat", "-NativeOnly", "-DryRun")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("git submodule update --init", result.stdout)
+        self.make_client()
+        result = self.run_bat("Build.bat", "-ClientOnly", "-DryRun")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn(NATIVE_ZIP, result.stdout)
+        self.assertIn("NSIS", result.stdout)
+        self.assertFalse((self.root / "dist").exists())
+
+    def make_native(self, mode="Release"):
+        frontend = self.root / "client/frontend"
+        native = frontend / "native"
+        native.mkdir(parents=True)
+        (frontend / "LICENSE").write_bytes(b"project license")
+        (native / "Build.bat").write_text(
+            '@echo off\n'
+            'if not "%VC_BUILD_DIR%"=="%CD%\\.runtime\\native-release-x64" exit /b 2\n'
+            'echo %* | findstr /C:"-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" >nul || exit /b 3\n'
+            'mkdir "%VC_BUILD_DIR%\\config"\n'
+            f'echo CMAKE_BUILD_TYPE:STRING={mode}>"%VC_BUILD_DIR%\\CMakeCache.txt"\n'
+            'echo GUI>"%VC_BUILD_DIR%\\VoiceChangerNative.exe"\n'
+            'echo licenses>"%VC_BUILD_DIR%\\THIRD-PARTY-NOTICES.txt"\n'
+            'for %%F in (vc-native.exe config\\client.json user.wav VoiceChangerNative.pdb '
+            'AGENTS.md gui.cpp) do echo private>"%VC_BUILD_DIR%\\%%F"\nexit /b 0\n')
+
+    def test_native_release_is_isolated_and_contains_only_gui_and_licenses(self):
+        self.make_native()
+        dev = self.root / "client/frontend/build/native-x64"
+        dev.mkdir(parents=True)
+        (dev / "VoiceChangerNative.exe").write_bytes(b"dev")
+        result = self.run_bat("Build.bat", "-NativeOnly", env={**os.environ, "VC_BUILD_DIR": str(dev)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((dev / "VoiceChangerNative.exe").read_bytes(), b"dev")
+        output, = (self.root / "dist").iterdir()
+        self.assertEqual({file.name for file in output.iterdir()}, {NATIVE_ZIP, "SHA256SUMS"})
+        archive = output / NATIVE_ZIP
+        self.assertEqual((output / "SHA256SUMS").read_text().strip(),
+                         hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + NATIVE_ZIP)
+        with zipfile.ZipFile(archive) as package:
+            self.assertEqual(len(package.namelist()), 3)
+            self.assertEqual(package.read("VoiceChangerNative.exe").strip(), b"GUI")
+            self.assertEqual(package.read("licenses/VoiceChangerNative/LICENSE"), b"project license")
+            self.assertEqual(package.read("licenses/VoiceChangerNative/THIRD-PARTY-NOTICES.txt").strip(), b"licenses")
+
+    def test_native_build_rejects_debug_and_conflicting_modes(self):
+        self.make_native(mode="Debug")
+        for action, extra in (("Build.bat", "-ClientOnly"), ("Build.bat", "-ServerOnly"), ("Start.bat", "-DryRun")):
+            with self.subTest(action=action, extra=extra):
+                result = self.run_bat(action, "-NativeOnly", extra)
+                self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "dist").exists())
+        result = self.run_bat("Build.bat", "-NativeOnly")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires a Release build", result.stdout)
+        self.assertFalse(list((self.root / "dist").rglob("*.zip")))
 
     def make_tools(self):
         node = ROOT / ".runtime/node-v24.20.0-win-x64/node.exe"
@@ -229,6 +295,7 @@ class DesktopEntryTest(unittest.TestCase):
 
     def test_combined_build_copies_only_expected_artifacts_and_preserves_previous_binaries(self):
         exe = self.make_client()
+        self.make_native()
         exe.write_bytes(b"old exe")
         frontend = self.root / "client/frontend"
         (frontend / "src-tauri/tauri.conf.json").write_text('{"productName":"Demo Client","version":"1"}')
@@ -248,7 +315,7 @@ class DesktopEntryTest(unittest.TestCase):
         result = self.run_bat("Build.bat")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         output, = (self.root / "dist").iterdir()
-        expected = {exe.name, nsis, "vcclient-windows-cuda.zip"}
+        expected = {exe.name, nsis, NATIVE_ZIP, "vcclient-windows-cuda.zip"}
         self.assertEqual({path.name for path in output.iterdir()}, expected | {"SHA256SUMS"})
         self.assertEqual(set((output / "SHA256SUMS").read_text().splitlines()),
                          {hashlib.sha256((output / name).read_bytes()).hexdigest() + "  " + name for name in expected})

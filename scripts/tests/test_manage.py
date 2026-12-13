@@ -63,6 +63,8 @@ class DistributionBoundaryTest(unittest.TestCase):
 
     def test_server_gui_is_packaged(self):
         self.assertIn("StartServerGUI.bat", manage.PACKAGE_SUPPORT_FILES)
+        self.assertIn("StartServerLAN.bat", manage.PACKAGE_SUPPORT_FILES)
+        self.assertIn(manage.ROOT / "host/lan.py", manage.application_files())
         self.assertIn("scripts/windows/server-gui-windows.bat", manage.PACKAGE_SUPPORT_FILES)
         self.assertIn("scripts/server-gui.ps1", manage.PACKAGE_SUPPORT_FILES)
         for name in ("scripts/server_gui.py", "scripts/server_gui/app.py", "scripts/server_gui/view.py",

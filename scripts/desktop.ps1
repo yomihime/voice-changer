@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Build')][string]$Action,
-    [switch]$ServerOnly, [switch]$ClientOnly, [switch]$DryRun,
+    [switch]$ServerOnly, [switch]$ClientOnly, [switch]$NativeOnly, [switch]$DryRun,
     [ValidateRange(1, 65535)][int]$Port = 18888,
     [string]$DataDir, [string]$ProfileDir,
     [switch]$Browser, [switch]$DenyMedia, [switch]$Hidden
@@ -16,6 +16,8 @@ $release = Join-Path $frontend 'src-tauri/target/release'
 $exe = Join-Path $(if ($portable) { $root } else { $release }) 'voice-changer-client.exe'
 $bootstrap = Join-Path $PSScriptRoot 'windows.ps1'
 $stamp = Join-Path $root '.runtime/client-build.sha256'
+$nativeBuilder = Join-Path $frontend 'native/Build.bat'
+$nativeZip = 'voice-changer-native-windows-x64.zip'
 
 . (Join-Path $PSScriptRoot 'windows-launcher.ps1')
 
@@ -55,6 +57,53 @@ function Test-ClientStale {
         if ($file.LastWriteTimeUtc -gt $built) { return $true }
     }
     return $false
+}
+
+function Build-NativeClient {
+    # Keep the release cache separate from StartClient.bat and its user data.
+    $build = Join-Path $root '.runtime/native-release-x64'
+    $previous = $env:VC_BUILD_DIR
+    try {
+        $env:VC_BUILD_DIR = $build
+        & $nativeBuilder '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded' '-DUSE_MSVC_RUNTIME_LIBRARY_DLL=OFF'
+        if ($LASTEXITCODE) { throw 'Native client build or CTest failed.' }
+    } finally {
+        $env:VC_BUILD_DIR = $previous
+    }
+    if (!(Select-String -LiteralPath "$build/CMakeCache.txt" -Pattern '^CMAKE_BUILD_TYPE:STRING=Release$' -Quiet)) {
+        throw 'Native client packaging requires a Release build.'
+    }
+
+    # The ZIP can be extracted next to the server without replacing its LICENSE.
+    $files = [ordered]@{
+        'VoiceChangerNative.exe' = "$build/VoiceChangerNative.exe"
+        'licenses/VoiceChangerNative/LICENSE' = "$frontend/LICENSE"
+        'licenses/VoiceChangerNative/THIRD-PARTY-NOTICES.txt' = "$build/THIRD-PARTY-NOTICES.txt"
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $target = Join-Path $output $nativeZip
+    $zip = [IO.Compression.ZipFile]::Open("$target.partial", 'Create')
+    try {
+        foreach ($name in $files.Keys) {
+            $item = Get-Item -LiteralPath $files[$name]
+            if ($item.PSIsContainer -or !$item.Length -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Invalid native package input: $item"
+            }
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $item.FullName, $name)
+        }
+    } finally { $zip.Dispose() }
+    $zip = [IO.Compression.ZipFile]::OpenRead("$target.partial")
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        if ($zip.Entries.Count -ne $files.Count) { throw 'Unexpected native ZIP contents.' }
+        foreach ($name in $files.Keys) {
+            $stream = $zip.GetEntry($name).Open()
+            try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+            finally { $stream.Dispose() }
+            if ($digest -ne (Get-VCFileSha256 $files[$name])) { throw "Native ZIP verification failed: $name" }
+        }
+    } finally { $sha.Dispose(); $zip.Dispose() }
+    [IO.File]::Move("$target.partial", $target)
 }
 
 function Build-DesktopClient {
@@ -120,7 +169,10 @@ function Build-DesktopClient {
 }
 
 try {
-    if ($ServerOnly -and $ClientOnly) { throw 'Choose either -ServerOnly or -ClientOnly.' }
+    if ($NativeOnly -and $Action -ne 'Build') { throw 'Use Build.bat -NativeOnly or StartClient.bat.' }
+    if (($ServerOnly -and $ClientOnly) -or ($NativeOnly -and ($ClientOnly -or $ServerOnly))) {
+        throw 'Choose only one of -ServerOnly, -ClientOnly or -NativeOnly.'
+    }
     if ($Hidden -and !$DenyMedia) { throw '-Hidden requires -DenyMedia.' }
     if ($Browser -and ($ServerOnly -or $ClientOnly -or $DenyMedia -or $Hidden -or $ProfileDir)) {
         throw '-Browser is a separate launch mode.'
@@ -132,16 +184,22 @@ try {
     if ($ClientOnly -and $DataDir) { throw '-DataDir is a server option.' }
     if ($ServerOnly -and ($ProfileDir -or $Hidden -or $DenyMedia)) { throw 'Client options require a Client.' }
     if ($portable -and !$ClientOnly -and !(Test-Path -LiteralPath $exe)) { $ServerOnly = $true }
-    $withClient = !$ServerOnly -and !$Browser
+    $withClient = !$ServerOnly -and !$NativeOnly -and !$Browser
+    $withNative = $Action -eq 'Build' -and !$ServerOnly -and !$ClientOnly
+    $withServer = !$ClientOnly -and !$NativeOnly
     if ($Action -eq 'Start' -and $Port -eq 80) { throw 'Choose a port other than HTTP default port 80.' }
     $url = "http://127.0.0.1:$Port/"
     if ($withClient -and !$portable -and !(Test-Path -LiteralPath "$frontend/package-lock.json")) {
         throw 'Missing client/frontend. Run git submodule update --init client/frontend or use -ServerOnly.'
     }
     if ($Action -eq 'Build') {
+        if ($withNative -and !(Test-Path -LiteralPath $nativeBuilder -PathType Leaf)) {
+            throw 'Missing native client. Run git submodule update --init client/frontend.'
+        }
         $output = Join-Path $root ("dist/windows-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         Write-Host "Output: $output"
-        if (!$ClientOnly) { Write-Host 'Server: vcclient-windows-cuda.zip (Host + Worker)' }
+        if ($withServer) { Write-Host 'Server: vcclient-windows-cuda.zip (Host + Worker)' }
+        if ($withNative) { Write-Host "Native: $nativeZip (C++ Release + licenses)" }
         if ($withClient) { Write-Host 'Client: voice-changer-client.exe + NSIS installer' }
         if (!$DryRun) { New-Item -ItemType Directory -Path $output | Out-Null }
     } else {
@@ -164,7 +222,8 @@ try {
         Build-DesktopClient
     }
     if ($Action -eq 'Build') {
-        if (!$ClientOnly) {
+        if ($withNative) { Build-NativeClient }
+        if ($withServer) {
             & $bootstrap -Action build --output (Join-Path $output 'vcclient-windows-cuda.zip')
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
         }

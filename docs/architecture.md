@@ -36,7 +36,7 @@ flowchart TD
 
 ### サーバー管理画面
 
-[StartServerGUI.bat](../StartServerGUI.bat) は PyQt6 の管理画面を開きます。ローカルモードでは、この画面が起動した Host のインスタンスを確認してから Worker の再起動を要求します。既存サービスに接続した場合も状態を確認できますが、停止や再起動はできません。LAN モードは従来の互換サーバーを直接起動するため、C++ 版の接続にはローカルモードを使います。
+[StartServerGUI.bat](../StartServerGUI.bat) は PyQt6 の管理画面を開きます。ローカルモードでは、この画面が起動した Host のインスタンスを確認してから Worker の再起動を要求します。既存サービスに接続した場合も状態を確認できますが、停止や再起動はできません。GUI の LAN モードは従来の互換サーバーを直接起動します。C++ 版の LAN 接続には [StartServerLAN.bat](../StartServerLAN.bat) を使います。
 
 [システム資源の計測](../scripts/server_gui/diagnostics.py)と Worker の推論統計は別の情報です。前者は PC 全体の負荷と NVIDIA の GPU 0 を対象とします。後者は Worker が報告した推論時間や確保済み VRAM を示します。音声が遅れる場合は C++ 版のバッファー推移と RTF も確認してください。
 
@@ -44,10 +44,10 @@ flowchart TD
 
 [voice-changer-client](https://github.com/yomihime/voice-changer-client) は `client/frontend/` に配置する独立した Git サブモジュールです。
 
-- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカル Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
-- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
+- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
+- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
 
-従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) はサーバー ZIP と Tauri の EXE・インストーラーを別々に作成します。
+従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) はC++ 版のポータブル ZIP、サーバー ZIP、Tauri の EXE・インストーラーを別々に作成します。
 
 ### Host と VCC Worker
 
@@ -69,6 +69,10 @@ C++ クライアントは設定の適用または変換時にセッションを�
 
 Worker が停止していても管理 API は使用できます。変声処理を再開する際は Worker とモデルの準備を確認し、新しいストリームを開始します。既存の直接起動と LAN 用の手順は [Windows ガイド](windows-setup.md) を参照してください。
 
+### C++ 版の LAN 接続
+
+[LAN 入口](../host/lan.py)は明示的に指定したプライベート IPv4 で HTTPS を待ち受け、ローカルの Gateway とセッションを共有します。接続コードは起動ごとに生成し、Worker に転送しません。認証後も状態、`/info`、セッション取得・解放、音声、許可された設定変更だけに制限します。サーバーの実機制御は追加の起動オプションで許可します。[接続手順](windows-setup.md#native-lan)も参照してください。
+
 ### 音声の処理と終了
 
 | モード | 入出力と停止 |
@@ -83,7 +87,7 @@ RVC の音声処理では `VoiceChangerV2` が SOLA とクロスフェードを�
 
 ## ネイティブ版のモデル管理
 
-管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/native/README.md)も参照してください。
+管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md)も参照してください。
 
 - Worker が `/info` の `clientCapabilities.modelFormats` で登録可能な形式を通知します。各スロットの `descriptor` にモデルの種類、形式、バージョン、精度、対応バックエンド、調整項目、変換可能な精度を返します。実行中のプロバイダーと入力の受け渡し方法は `pipelineInfo.inferencer` で確認できます。
 - C++ 版はモデルとバックエンドの組み合わせに応じて操作を制限します。Legacy は対応する RVC PTH と ONNX、Official は対応する RVC PTH を扱います。選択したモデルで無効な設定はプリセットからも復元しません。古いサーバーには従来の操作だけを表示します。

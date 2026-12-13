@@ -174,31 +174,6 @@ class ServerQueueTest(unittest.TestCase):
         self.assertFalse(device._device_owns_audio)
         self.assertEqual(device._active_streams, ())
 
-    def test_missing_selected_device_stops_before_opening_any_stream(self):
-        for missing in ('input', 'output', 'monitor'):
-            with self.subTest(missing=missing):
-                device = ServerDevice(self.callbacks)
-                device.settings.serverAudioStated = 1
-                device.settings.serverInputDeviceId = 11
-                device.settings.serverOutputDeviceId = 12
-                device.settings.serverMonitorDeviceId = 13
-                device.settings.exclusiveMode = True
-                present = SimpleNamespace(hostAPI='Windows WASAPI')
-                device.getServerInputAudioDevice = Mock(return_value=None if missing == 'input' else present)
-                device.getServerOutputAudioDevice = Mock(side_effect=[
-                    None if missing == 'output' else present, None if missing == 'monitor' else present,
-                ])
-                with patch('voice_changer.Local.ServerDevice.sd') as audio, \
-                     patch('voice_changer.Local.ServerDevice.time.sleep', side_effect=InterruptedError):
-                    with self.assertRaises(InterruptedError):
-                        device.start()
-                audio.InputStream.assert_not_called()
-                audio.OutputStream.assert_not_called()
-                audio.Stream.assert_not_called()
-                self.assertEqual(device.settings.serverAudioStated, 0)
-                self.assertEqual(device._device_state, 'error')
-                self.assertFalse(device._device_owns_audio)
-
     def test_older_hosts_keep_server_device_preparation_without_claiming_epoch_support(self):
         manager = VoiceChangerManager.__new__(VoiceChangerManager)
         for host in [SimpleNamespace(), SimpleNamespace(voiceChanger=SimpleNamespace(), reset_stream=Mock())]:
@@ -218,6 +193,149 @@ class ServerQueueTest(unittest.TestCase):
         with self.assertRaises(AudioStreamBusyError):
             manager.changeVoice(samples)
         self.assertIs(manager.on_request(samples)[0], samples)
+
+
+class ServerDeviceStartTest(unittest.TestCase):
+    def setUp(self):
+        self.callbacks = Mock()
+        self.callbacks.get_processing_sampling_rate.return_value = 48000
+        self.device = ServerDevice(self.callbacks)
+        self.device.settings.serverInputDeviceId = 11
+        self.device.settings.serverOutputDeviceId = 12
+        self.device.settings.serverMonitorDeviceId = 13
+        self.device.settings.exclusiveMode = True
+        self.audio = self.enterContext(patch('voice_changer.Local.ServerDevice.sd'))
+        self.probe = self.enterContext(patch('voice_changer.Local.ServerDevice.checkSamplingRate', return_value=True))
+        self.enumerate = self.enterContext(patch('voice_changer.Local.ServerDevice.list_audio_device'))
+        self.enumerate.return_value = self.endpoints()
+
+    @staticmethod
+    def endpoints():
+        def endpoint(index, name):
+            return SimpleNamespace(index=index, name=name, hostAPI='Windows WASAPI',
+                                   maxInputChannels=1, maxOutputChannels=2)
+        return [endpoint(11, 'Mic')], [endpoint(12, 'Output'), endpoint(13, 'Monitor')]
+
+    def assert_closed(self):
+        self.audio.InputStream.assert_not_called()
+        self.audio.OutputStream.assert_not_called()
+        self.audio.Stream.assert_not_called()
+        self.assertEqual(self.device.settings.serverAudioStated, 0)
+        self.assertFalse(self.device.runtime_info()['ownsAudio'])
+        self.assertFalse(self.device.runtime_info()['active'])
+
+    def test_missing_or_reassigned_endpoint_after_reinitialization_never_probed(self):
+        for group, index in [(0, 0), (1, 0), (1, 1)]:
+            for change in ('missing', 'name', 'hostAPI'):
+                with self.subTest(group=group, index=index, change=change):
+                    self.enumerate.return_value = self.endpoints()
+                    self.device.get_info()
+                    self.assertEqual(self.device.update_settings('serverAudioStated', '1')['serverAudioStated'], 1)
+                    def replace():
+                        devices = self.enumerate.return_value[group]
+                        if change == 'missing':
+                            devices.pop(index)
+                        else:
+                            setattr(devices[index], change, 'Replacement')
+                    self.audio._initialize.side_effect = replace
+                    self.device._start_once()
+                    self.probe.assert_not_called()
+                    self.assert_closed()
+                    runtime = self.device.runtime_info()
+                    self.assertEqual(runtime['state'], 'error')
+                    self.assertIn('selected server audio device', runtime['lastLoopError'])
+
+    def test_stop_while_first_rate_probe_is_blocked_retains_ownership_until_return(self):
+        entered, release = threading.Event(), threading.Event()
+        def blocked(*args):
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return True
+        self.probe.side_effect = blocked
+        self.device.update_settings('serverAudioStated', 1)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            opening = pool.submit(self.device._start_once)
+            try:
+                self.assertTrue(entered.wait(2))
+                status = self.device.update_settings('serverAudioStated', '0')['serverDeviceRuntimeInfo']
+                self.assertEqual(status['state'], 'stopping')
+                self.assertTrue(status['ownsAudio'])
+                self.assertFalse(status['active'])
+                self.assertEqual(self.device.update_settings('serverAudioStated', 1)['serverAudioStated'], 0)
+            finally:
+                release.set()
+            opening.result(timeout=2)
+        self.probe.assert_called_once_with(11, 44100, 'input')
+        self.callbacks.setInputSamplingRate.assert_not_called()
+        self.callbacks.reset_audio_stream.assert_not_called()
+        self.assertEqual(self.device.runtime_info()['state'], 'stopped')
+        self.assert_closed()
+
+    def test_same_endpoints_start_and_stop_with_and_without_monitor(self):
+        for monitor, api in [(-1, 'MME'), (13, 'MME'), (13, 'Windows WASAPI')]:
+            with self.subTest(monitor=monitor, api=api):
+                self.enumerate.return_value = self.endpoints()
+                self.enumerate.return_value[1][1].hostAPI = api
+                self.device.update_settings('serverMonitorDeviceId', monitor)
+                self.device.update_settings('serverAudioStated', 1)
+                active = []
+                def stop():
+                    active.append(self.device.runtime_info())
+                    self.device.update_settings('serverAudioStated', 0)
+                    return True
+                self.device.checkSettingChanged = stop
+                self.device._start_once()
+                self.assertEqual(len(active), 1)
+                self.assertTrue(active[0]['active'] and active[0]['ownsAudio'])
+                self.assertEqual(self.device.runtime_info()['state'], 'stopped')
+                self.assertFalse(self.device.runtime_info()['ownsAudio'])
+                if monitor == 13 and api == 'Windows WASAPI':
+                    self.assertEqual(self.audio.Stream.call_args.kwargs['device'], (11, 13))
+                else:
+                    self.assertEqual(self.audio.InputStream.call_args.kwargs['device'], 11)
+                    outputs = [call.kwargs['device'] for call in self.audio.OutputStream.call_args_list]
+                    self.assertEqual(outputs, [12] if monitor == -1 else [12, 13])
+                self.audio.reset_mock()
+
+    def test_stop_during_last_stream_open_never_activates_the_streams(self):
+        self.device.update_settings('serverAudioStated', 1)
+        def stop():
+            self.device.update_settings('serverAudioStated', 0)
+            return Mock(active=True)
+        self.audio.OutputStream.return_value.__enter__.side_effect = stop
+        self.device._start_once()
+        self.audio.OutputStream.return_value.__exit__.assert_called_once()
+        self.audio.Stream.return_value.__exit__.assert_called_once()
+        runtime = self.device.runtime_info()
+        self.assertEqual(runtime['epoch'], 0)
+        self.assertEqual(runtime['state'], 'stopped')
+        self.assertFalse(runtime['active'] or runtime['ownsAudio'])
+
+    def test_switch_to_client_after_failed_start_reopens_client_access(self):
+        from restapi.device_guard import client_device_access
+        self.device.update_settings("enableServerAudio", 1)
+        self.device.update_settings("serverAudioStated", 1)
+        self.probe.side_effect = RuntimeError("unsupported rate")
+        self.device._start_once()
+        self.assert_closed()
+        from threading import RLock
+        manager = Mock(serverDevice=self.device, _model_registration_lock=RLock())
+        request = Mock(headers={"x-vcc-client-only": "1"})
+        with client_device_access(manager, request) as allowed:
+            self.assertFalse(allowed)
+        self.device.update_settings("enableServerAudio", 0)
+        self.assertEqual(self.device.runtime_info()["state"], "stopped")
+        self.assertEqual(self.device.runtime_info()["lastLoopError"], "unsupported rate")
+        with client_device_access(manager, request) as allowed:
+            self.assertTrue(allowed)
+
+    def test_failed_rate_probe_releases_ownership_and_clears_request(self):
+        self.device.update_settings('serverAudioStated', 1)
+        self.probe.side_effect = RuntimeError("test failure")
+        self.device._start_once()
+        self.assert_closed()
+        self.assertEqual(self.device.runtime_info()['lastLoopError'], 'test failure')
+        self.assertEqual(self.device.runtime_info()['state'], 'error')
 
 
 if __name__ == '__main__':

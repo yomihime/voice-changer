@@ -171,6 +171,14 @@ class Gateway:
         ):
             snapshot = self.worker.snapshot()
             snapshot["audio_session"] = {"version": 1, "busy": self.session.busy}
+            if "lan" in request.scope:
+                snapshot["lan"] = request.scope["lan"]
+                snapshot["model_management"] = None
+                for item in (snapshot, *snapshot["engines"]):
+                    item["capabilities"] = [
+                        name for name in item["capabilities"]
+                        if name == "client_device" or (name == "server_device" and snapshot["lan"]["server_device_control"])
+                    ]
             if path.endswith("/engines"):
                 snapshot = {"engines": snapshot["engines"]}
             return JSONResponse(snapshot, headers={"Cache-Control": "no-store"})
@@ -218,6 +226,10 @@ class Gateway:
             raw += b"?" + scope["query_string"]
         headers = forward(scope["headers"])
         headers.extend((k.encode(), v.encode()) for k, v in endpoint.headers().items())
+        if route is not None and "lan" in scope and not scope["lan"]["server_device_control"]:
+            # Add this only after stripping all user-provided x-vcc-* headers.
+            # The Worker must recheck ownership at the point of mutation.
+            headers.append((b"x-vcc-client-only", b"1"))
         try:
             url = httpx.URL(f"http://127.0.0.1:{endpoint.port}").copy_with(raw_path=raw)
             if route == MODEL_ROUTE:

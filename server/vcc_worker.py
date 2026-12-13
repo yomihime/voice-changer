@@ -55,7 +55,7 @@ def status(manager):
             "device": pipeline.get("device"),
             "error": "backend_error" if info.get("backendError") else None,
         },
-        "server_device": {
+        "server_device": {"requested": manager.serverDevice.settings.serverAudioStated != 0} | {
             key: runtime[key] for key in (
                 "state", "active", "ownsAudio", "epoch", "queueDropCount", "queueUnderflowCount",
                 "outputQueueBlocks", "monitorQueueBlocks", "queueCapacityBlocks",

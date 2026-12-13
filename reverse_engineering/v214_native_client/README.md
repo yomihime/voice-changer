@@ -1,6 +1,6 @@
 # VCClient 2.1.4-alpha 前端参考资料
 
-当前客户端的源码和构建入口见 [client/frontend](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/README.md)。本目录用于复核 Web 资源的来源和接口。这里的文件是发行版构建产物及其摘录，不包含原始 TSX 或 Rust 工程。
+当前客户端的源码和构建入口见 [client/frontend](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/README.md)。本目录用于复核 Web 资源的来源和接口。这里的文件是发行版构建产物及其摘录，不包含原始 TSX 或 Rust 工程。
 
 ## 已确认的来源
 

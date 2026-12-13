@@ -1,0 +1,260 @@
+"""Opt-in native client transport. Never expose the loopback proxy to the LAN."""
+
+import asyncio
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
+import ipaddress
+import os
+from pathlib import Path
+import re
+import secrets
+import ssl
+import sys
+import tempfile
+
+from starlette.datastructures import Headers
+from starlette.requests import ClientDisconnect, Request
+import uvicorn
+
+from .gateway import error
+
+
+NETWORKS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+SESSION = "/api/v1/session/"
+GET = {"/api/v1/status", "/info"}
+POST = {SESSION + name for name in ("acquire", "release", "reset_audio", "test", "update_settings")}
+FORM = "application/x-www-form-urlencoded"
+INTS = {
+    "modelSlotIndex": (0, 499), "gpu": (-1, 255), "tran": (-24, 24), "dstId": (0, 255),
+    "serverReadChunkSize": (8, 375), "extraConvertSize": (0, 480000), "crossFadeOverlapSize": (0, 48000),
+}
+DEVICE_INTS = {
+    "serverInputDeviceId": (0, 65535), "serverOutputDeviceId": (0, 65535),
+    "serverMonitorDeviceId": (-1, 65535), "serverAudioStated": (0, 1), "enableServerAudio": (0, 1),
+    "inputSampleRate": (48000, 48000), "outputSampleRate": (48000, 48000),
+}
+
+
+def private_ipv4(value):
+    ip = ipaddress.IPv4Address(value)
+    if not any(ip in network for network in NETWORKS):
+        raise ValueError("Expected a private IPv4 address (10/8, 172.16/12 or 192.168/16)")
+    return str(ip)
+
+
+def allowed_setting(body, device):
+    # The native client emits exactly two ASCII fields. Reject duplicate
+    # keys, escaping and alternate encodings before the Worker's form parser.
+    match = re.fullmatch(rb"key=([a-zA-Z0-9]+)&val=([a-zA-Z0-9_.:-]{1,40})", body)
+    if not match:
+        return False
+    key, value = (field.decode("ascii") for field in match.groups())
+    limits = INTS.get(key) or (device and DEVICE_INTS.get(key))
+    if limits:
+        return bool(re.fullmatch("-?[0-9]+", value) and limits[0] <= int(value) <= limits[1])
+    if key == "f0Detector":
+        return value in {"rmvpe_onnx", "rmvpe", "fcpe", "harvest", "dio", "crepe", "crepe_tiny", "crepe_full", "pm"}
+    if key == "beatriceSelection":
+        return bool(re.fullmatch("[0-4]?[0-9]{1,2}:beatrice(-open)?", value))
+    if device and key == "serverAudioSampleRate":
+        return value in {"16000", "32000", "44100", "48000", "96000", "192000"}
+    maximum = {"protect": 0.5, "indexRatio": 1}.get(key)
+    if device and key in {"serverInputAudioGain", "serverOutputAudioGain", "serverMonitorAudioGain"}:
+        maximum = 10
+    if maximum is None:
+        return False
+    try:
+        return 0 <= float(value) <= maximum
+    except ValueError:
+        return False
+
+
+class LanGateway:
+    def __init__(self, gateway, ip, port, token, device):
+        self.gateway, self.device = gateway, device
+        self.auth = b"Bearer " + token.encode("ascii")
+        self.authorities = {f"{ip}:{port}"}
+        if port == 443:
+            self.authorities.add(ip)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "websocket":
+            return await send({"type": "websocket.close", "code": 1008})
+        headers = Headers(scope=scope)
+        try:
+            private_ipv4(scope["client"][0])
+        except (TypeError, ValueError):
+            return await error("invalid_peer", 403)(scope, receive, send)
+        if (scope["scheme"] != "https" or len(headers.getlist("host")) != 1
+                or headers["host"] not in self.authorities or "origin" in headers
+                or "upgrade" in headers or scope["query_string"]):
+            return await error("invalid_request", 400)(scope, receive, send)
+        auth = headers.getlist("authorization")
+        if len(auth) != 1 or not secrets.compare_digest(self.auth, auth[0].encode("latin1")):
+            return await error("unauthorized", 401)(scope, receive, send)
+        path = scope["path"]
+        if (path not in {"GET": GET, "POST": POST}.get(scope["method"], ())
+                or scope["raw_path"] != path.encode("ascii")):
+            return await error("not_found", 404)(scope, receive, send)
+
+        # WinHTTP sets a definite length. Bound the body before acquiring
+        # the shared session, including peers that stop sending midway.
+        size = headers.get("content-length", "0")
+        limit = 655360 if path == SESSION + "test" else (512 if path in POST else 0)
+        if ("transfer-encoding" in headers or "content-encoding" in headers
+                or not re.fullmatch("[0-9]{1,8}", size) or int(size) > limit):
+            return await error("invalid_size", 413)(scope, receive, send)
+        form = path == SESSION + "update_settings"
+        if path in POST and headers.getlist("content-type") != [FORM if form else "application/json"]:
+            return await error("invalid_type", 415)(scope, receive, send)
+        try:
+            async with asyncio.timeout(5):
+                body = await Request(scope, receive).body()
+        except ClientDisconnect:
+            return
+        except TimeoutError:
+            return await error("request_timeout", 408)(scope, receive, send)
+        if len(body) != int(size):
+            return await error("invalid_size", 400)(scope, receive, send)
+        if form and not allowed_setting(body, self.device):
+            return await error("setting_denied", 403)(scope, receive, send)
+        if not self.device and path in POST and path != SESSION + "release":
+            # Tuning and slot selection also affect a local Server Device.
+            # Don't reserve the channel or change its settings while in use.
+            runtime = self.gateway.worker.snapshot()["server_device"]
+            if (not isinstance(runtime, dict) or runtime.get("state") != "stopped"
+                    or runtime.get("requested") is not False or runtime.get("active") is not False
+                    or runtime.get("ownsAudio") is not False):
+                return await error("session_busy", 409)(scope, receive, send)
+
+        async def replay():
+            return {"type": "http.request", "body": body}
+
+        # Keep LAN credentials, cookies and client-supplied proxy headers
+        # outside the loopback API, the Worker and their diagnostics.
+        allowed = {b"x-vcc-instance", b"x-vcc-generation", b"x-vcc-session", b"content-type", b"content-length"}
+        local = [(k, v) for k, v in scope["headers"] if k in allowed]
+        local.append((b"host", f"127.0.0.1:{self.gateway.worker.config.port}".encode()))
+        await self.gateway({**scope, "headers": local, "lan": {"server_device_control": self.device}}, replay, send)
+
+
+def _dpapi(data, *, encrypt):
+    """Wrap the PEM password for the current Windows user, without UI."""
+    import ctypes as ct
+    from ctypes import wintypes
+
+    class Blob(ct.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ct.c_void_p)]
+
+    crypto = ct.WinDLL("crypt32", use_last_error=True)
+    transform = crypto.CryptProtectData if encrypt else crypto.CryptUnprotectData
+    transform.argtypes = [ct.POINTER(Blob), ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p,
+                          wintypes.DWORD, ct.POINTER(Blob)]
+    transform.restype = wintypes.BOOL
+    free = ct.WinDLL("kernel32").LocalFree
+    free.argtypes = [ct.c_void_p]
+    free.restype = ct.c_void_p
+    buffer = ct.create_string_buffer(data)
+    source, result = Blob(len(data), ct.addressof(buffer)), Blob()
+    if not transform(ct.byref(source), None, None, None, None, 1, ct.byref(result)):
+        raise ct.WinError(ct.get_last_error())
+    try:
+        return ct.string_at(result.data, result.size)
+    finally:
+        free(result.data)
+
+
+def _generate(folder, address):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, str(address))])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5)).not_valid_after(now + timedelta(days=365))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(address)]), critical=False)
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([x509.ExtendedKeyUsageOID.SERVER_AUTH]), critical=True)
+            .sign(key, hashes.SHA256()))
+    password = secrets.token_hex(32).encode("ascii")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+        stage = Path(tmp) / "identity"
+        stage.mkdir()
+        (stage / "server.cer").write_bytes(cert.public_bytes(serialization.Encoding.DER))
+        (stage / "server.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        (stage / "server.key").write_bytes(key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.BestAvailableEncryption(password)))
+        (stage / "password.dpapi").write_bytes(_dpapi(password, encrypt=True))
+        stage.rename(folder)
+
+
+def tls_context(ip, cert_file, key_file):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+
+    address = ipaddress.IPv4Address(ip)
+    password = None
+    if cert_file is None:
+        if sys.platform != "win32":
+            raise ValueError("Automatic LAN certificates require Windows. Supply --tls-cert and --tls-key.")
+        folder = Path(os.environ["LOCALAPPDATA"]) / "VoiceChanger" / "LAN" / ip
+        if not folder.exists():
+            _generate(folder, address)
+        cert_file, key_file = folder / "server.pem", folder / "server.key"
+        password = _dpapi((folder / "password.dpapi").read_bytes(), encrypt=False)
+    cert = x509.load_pem_x509_certificate(cert_file.read_bytes())
+    now = datetime.now(timezone.utc)
+    if not cert.not_valid_before_utc <= now < cert.not_valid_after_utc:
+        raise ValueError(f"Certificate not valid now. Replace the LAN certificate: {cert_file}")
+    try:
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        addresses = names.get_values_for_type(x509.IPAddress)
+    except x509.ExtensionNotFound:
+        addresses = []
+    if address not in addresses:
+        raise ValueError("LAN certificate must contain the selected IPv4 address as an IP SAN")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(cert_file, key_file, password)
+    if password is not None:
+        public = folder / "server.cer"
+        if public.read_bytes() != cert.public_bytes(serialization.Encoding.DER):
+            raise ValueError(f"Certificate export mismatch: {public}")
+        print(f"Public certificate for client trust: {public}")
+    print("Certificate SHA-256:", cert.fingerprint(hashes.SHA256()).hex())
+    return context
+
+
+class LanServer(uvicorn.Server):
+    # The loopback server owns Ctrl+C and shuts down both listeners.
+    capture_signals = nullcontext
+
+
+def make_server(gateway, args):
+    if not sys.stdout.isatty():
+        raise ValueError("LAN mode requires an interactive console. Do not redirect the pairing token.")
+    tls = tls_context(args.lan_ip, args.tls_cert, args.tls_key)
+    token = secrets.token_hex(32)
+    app = LanGateway(gateway, args.lan_ip, args.port, token, args.lan_server_device)
+
+    async def announce():
+        # Print once, after the Worker's startup output. This also lets the
+        # operator distinguish an available listener from a ready engine.
+        if gateway.worker.state == "starting":
+            return
+        config.callback_notify = None
+        print("VCC Worker:", gateway.worker.state)
+        print("Remote Server Device control:", "ENABLED" if args.lan_server_device else "disabled")
+        print("Copy to trusted clients only. Ctrl+C stops both listeners and expires the token.")
+        if sys.stdout.isatty():
+            print(f"{args.lan_ip}:{args.port} {token}", flush=True)
+
+    config = uvicorn.Config(app, ssl_context_factory=lambda *_: tls, proxy_headers=False,
+                            ws="none", http="h11", access_log=False, log_level="warning",
+                            callback_notify=announce, timeout_notify=1,
+                            lifespan="off", timeout_graceful_shutdown=3, limit_concurrency=32)
+    return LanServer(config)

@@ -2,11 +2,12 @@ import json
 import os
 import logging
 from typing import Union
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi import UploadFile, File, Form
 
+from restapi.device_guard import client_device_access
 from restapi.mods.FileUploader import upload_file, concat_file_chunks
 from voice_changer.VoiceChangerManager import AudioStreamBusyError, VoiceChangerManager
 from voice_changer.model_families import model_formats
@@ -81,10 +82,14 @@ class MMVC_Rest_Fileuploader:
         except Exception as e:
             print("[Voice Changer] get_performance ex:", e)
 
-    def post_update_settings(self, key: str = Form(...), val: Union[int, str, float] = Form(...)):
+    def post_update_settings(self, key: str = Form(...), val: Union[int, str, float] = Form(...),
+                             request: Request = None):
         try:
-            print("[Voice Changer] update configuration:", key, val)
-            info = self.voiceChangerManager.update_settings(key, val)
+            with client_device_access(self.voiceChangerManager, request, switching=key == "serverAudioStated") as allowed:
+                if not allowed:
+                    return JSONResponse(status_code=409, content={"error": {"code": "session_busy"}})
+                print("[Voice Changer] update configuration:", key, val)
+                info = self.voiceChangerManager.update_settings(key, val)
             json_compatible_item_data = jsonable_encoder(info)
             return JSONResponse(content=json_compatible_item_data)
         except Exception as e:

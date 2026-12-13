@@ -11,7 +11,7 @@
 
 > **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
 
-C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/native/README.md#リアルタイムモード)もご覧ください。
+C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md#リアルタイムモード)もご覧ください。
 
 ソース版では `git submodule update --init client/frontend` で独立したクライアントを取得します。
 ルートの **Start.bat** をダブルクリックすると、ローカル Host と VCC Worker を起動し、Tauri Client を開きます。
@@ -29,7 +29,8 @@ C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動で�
 | `Start.bat -Port 18889` | ポートを指定して両方を起動 |
 | `Start.bat -Browser` | Host と上流互換 UI をブラウザーで開く |
 | `Start.bat -DryRun` | 起動先を表示。ダウンロードや起動は行わない |
-| `Build.bat` | サーバー ZIP と独立した Client の EXE・インストーラーを作成 |
+| `Build.bat` | サーバー ZIP、C++ 版 ZIP、Tauri 版の EXE とインストーラーをまとめて作成 |
+| `Build.bat -NativeOnly` | C++ 版のポータブル ZIP と SHA-256 一覧のみを作成 |
 
 ポートに既存の Host または互換 VCC が応答する場合、識別後にそのまま利用します。既存サービスの停止操作は行いません。
 別のサービスが使用中の場合は終了コード 2 で停止します。Host は IPv4 ループバック専用です。
@@ -70,7 +71,7 @@ Start.bat -Port 18889 -DataDir "D:\VC Test\server" -ProfileDir "D:\VC Test\clien
 事前にインストールだけ行う場合は `scripts\windows\install-windows.bat` を実行してください。
 初回はダウンロードと CUDA 検証に時間がかかります。インターネット接続のない環境では、依存関係を含む配布用 ZIP を利用してください。
 
-**C++ 版** には Visual Studio C++ Build Tools（x64）、Windows SDK、CMake 3.24 以上、Ninja、テスト用の Python 3.10 以上が必要です。`StartClient.bat` は EXE がない場合に初回ビルドを行います。ソースを更新した後はクライアントを終了してから `client\frontend\native\Build.bat` を実行してください。出力先は `client/frontend/build/native-x64/` です。ルートの `Build.bat` の配布対象には含まれません。
+**C++ 版** には Visual Studio C++ Build Tools（x64）、Windows SDK、CMake 3.24 以上、Ninja、テスト用の Python 3.10 以上が必要です。`StartClient.bat` は EXE がない場合に初回ビルドを行います。ソースを更新した後はクライアントを終了してから `client\frontend\native\Build.bat` を実行してください。開発用の出力先は `client/frontend/build/native-x64/` です。配布用の `Build.bat -NativeOnly` は `.runtime/native-release-x64/` で別途ビルドし、CTest に合格した Release 版を ZIP にまとめます。Node.js、Rust、CUDA は不要です。
 
 **Tauri 版** の初回ビルドには Node.js 24.20 以降の 24.x、npm 11、Rust 1.94 以降 (MSVC x64)、
 Visual Studio C++ Build Tools と Windows SDK が必要です。
@@ -108,7 +109,7 @@ npm run dev
 ```
 
 接続設定と必要な Node 環境は新リポジトリの README を参照してください。
-ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/TAURI.md) を参照してください。
+ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/TAURI.md) を参照してください。
 
 ## Voice Changer Server GUI
 
@@ -149,9 +150,22 @@ GPLv3 / 商用ライセンスの条件と構成の詳細は [Server GUI](server-
 設定は引き続き `.runtime/server-gui/settings.json` を使用します。
 ローカルモードでは `StartServer.bat` と同様に Host と Worker を起動します。既存のローカルサービスを検出した場合は再利用し、停止操作の対象にはしません。モデルと共通ウェイトはあらかじめ用意してください。起動時の自動ダウンロードは行いません。
 
-LAN モードでは従来の `scripts/windows.ps1 -Action start` で互換サーバーを直接起動します。共通ウェイトの自動ダウンロードを省くには「跳过下载」を使います。LAN 接続では従来の HTTPS と allowed-origins の設定を使用してください。C++ 版のセッション保護にはローカルモードが必要です。
+LAN モードでは従来の `scripts/windows.ps1 -Action start` で互換サーバーを直接起動します。共通ウェイトの自動ダウンロードを省くには「跳过下载」を使います。LAN 接続では従来の HTTPS と allowed-origins の設定を使用してください。C++ 版を別の PC から接続する場合は、下記の専用入口を使ってください。
 
 `.venv` は単独で移動しないでください。ソースディレクトリを移動した場合は環境を作り直すか、下記のポータブルパッケージを使用してください。
+
+<a id="native-lan"></a>
+### C++ 版を別の PC から接続する
+
+同じ信頼できる LAN 内の 2 台を使用します。サーバーの Python 環境、モデルとウェイトは先に用意してください。既に同じポートで動作中のサービスがあれば、そちらの起動元で停止するか、別のポートを選びます。
+
+1. サーバー PC で [StartServerLAN.bat](../StartServerLAN.bat) を開き、その PC のプライベート IPv4 アドレスを指定します。例は `StartServerLAN.bat --lan-ip 192.168.1.10 --port 18888` です。この IP では HTTPS、同じ PC の `127.0.0.1` では従来の HTTP が利用できます。GUI の LAN 設定は従来の互換サーバー専用です。
+2. クライアント PC の Windows が信頼するサーバー証明書が必要です。既存の証明書を使う場合は `--tls-cert server.pem --tls-key server.key` を追加し、証明書の IP SAN に手順 1 の IP を含めます。指定を省くと Windows の現在のユーザー用に自己署名証明書を生成します。
+3. 自己署名の場合は、表示された `server.cer` **だけ**をクライアント PC に渡します。`Get-FileHash .\server.cer -Algorithm SHA256` の値とサーバー画面の指紋を別経路で照合し、発行元と用途を確認した場合だけ Windows の現在のユーザーの信頼済みルートに登録します。信頼設定は自動変更しません。秘密鍵と `password.dpapi` は渡さないでください。不要になった証明書は同じ指紋を確認して信頼を解除します。
+4. サーバーのコンソールに表示された `IP:ポート 接続コード` の行を信頼できる経路で渡します。C++ 版の右上のポート番号または歯車 →「サーバー接続と音声デバイス」→「LAN 接続コードを貼り付け」を押します。接続先を確認してモデルを選択します。接続コードはクライアント設定に保存しません。サーバー再起動後は新しいコードが必要です。
+5. 通常の変声ではクライアント側のマイクと出力を使います。サーバー PC の実機入出力の制御も許可する場合に限り、手順 1 で `--lan-server-device` を追加します。終了するにはサーバーのコンソールで Ctrl+C を押します。
+
+接続コードを持つユーザーは音声の変換、モデルの選択とパラメーターの変更ができ、モデル名・設定・パス情報・デバイス名を参照できます。コードをログやスクリーンショットで公開しないでください。モデルの登録・削除・ダウンロード、Worker の再起動は LAN から行えません。自動生成した証明書の有効期間は 365 日です。再発行時はサービスを停止し、`%LOCALAPPDATA%\VoiceChanger\LAN\<IP>` の対象フォルダーを退避してから再起動し、新しい指紋を照合してください。
 
 ### 実行環境のチェック
 
@@ -168,21 +182,27 @@ Legacy / Official のモジュール読み込み、リサンプリング、HTTPS
 | ファイル | 内容 |
 | --- | --- |
 | `vcclient-windows-cuda.zip` | Host、Worker、Python、CUDA 関連ライブラリ、互換 UI、GUI、ライセンス、起動スクリプト |
+| `voice-changer-native-windows-x64.zip` | C++ 版の `VoiceChangerNative.exe` と `licenses/VoiceChangerNative/` 内のライセンス・第三者表記 |
 | `voice-changer-client.exe` | 独立した Tauri Client |
 | `Voice Changer Client_*_x64-setup.exe` | Client の NSIS インストーラー |
 | `SHA256SUMS` | 生成ファイルの SHA-256 |
 
 サーバー ZIP はコピー先の Python で CUDA とアプリケーションのインポートを確認し、
 圧縮後に全ファイルの名前と SHA-256 を `package-manifest.json` と照合します。
-個人モデル、共通ウェイト、保存設定、アップロード、録音、秘密鍵、作業資料、Tauri Client は含めません。
-Client の EXE とインストーラーはコピー元とハッシュを照合します。
+個人モデル、共通ウェイト、保存設定、アップロード、録音、秘密鍵、作業資料、C++ 版と Tauri 版のクライアントは含めません。
+C++ 版 ZIP の全 3 ファイルと、Tauri 版の EXE・インストーラーは元ファイルと SHA-256 を照合します。
 
-**配布先** では ZIP を短いパスに展開し、`vcclient-windows-cuda/Start.bat` を実行します。
+**C++ 版** は書き込み可能な場所に ZIP を展開し、`VoiceChangerNative.exe` を実行します。インストールは不要です。音声変換にはモデルを読み込んだサーバーが別途必要です。サーバー管理画面からも起動したい場合は、サーバーの `StartServerGUI.bat` と同じディレクトリに EXE と `licenses/` を展開します。
+
+**サーバー** は `vcclient-windows-cuda.zip` を短いパスに展開し、`vcclient-windows-cuda/Start.bat` を実行します。
 `voice-changer-client.exe` をこの BAT と同じディレクトリに置けば両方が起動します。
 ZIP 単体ではサーバーのみ起動します。Python、Node.js、Rust のインストールは不要です。
 
+対象を絞る場合は、サーバーだけなら `-ServerOnly`、C++ 版だけなら `-NativeOnly`、Tauri 版だけなら `-ClientOnly` を指定します。`-DryRun` は出力予定を表示するだけです。
+
 ```bat
 Build.bat -ServerOnly
+Build.bat -NativeOnly
 Build.bat -ClientOnly
 Build.bat -DryRun
 scripts\windows\build-windows.bat --output dist\vcclient-test.zip
