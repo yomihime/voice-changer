@@ -1,46 +1,125 @@
 # 現在の構成と開発方針
 
-## 製品の構成
+## Windows 版の構成
 
-新フロントエンドは公開リポジトリ
-[voice-changer-client](https://github.com/yomihime/voice-changer-client) で独立して開発し、
-このリポジトリからは `client/frontend` Git submodule として固定コミットを参照します。
-2.1.4-alpha 配布版の復元成果を参考に、ページ・状態管理・API を分割して保守します。
-開発・テスト・ビルドは新リポジトリ内で完結し、本リポジトリのインストールや
-配布処理は新フロントエンドをビルド・同梱しません。新デスクトップ版は Tauri 2 を使用します。
-新フロントエンドは外部 2.x Server 用で、既存 Server の `/info` API との互換
-アダプターは未実装です。`client/frontend` 以外の `client/` は上流原版に戻しました。
-下図の `client/demo` / `client/lib` は既存 Server 用のブラウザ経路です。
-fork の Electron シェルは撤去し、互換 UI は上流の配布済み `client/demo/dist` を使用します。
-
-VCClient は、画面・音声デバイス・モデル管理と、推論バックエンドを組み合わせたリアルタイム音声変換アプリケーションです。
+`Start.bat` が [起動制御](../scripts/launch.py) を呼び出します。新規起動では Host の応答と Worker の起動結果を確認してから、独立した Tauri 2 クライアントに接続先を渡します。モデルが未選択でも管理用の画面を開けます。既に識別済みの互換サービスがある場合は、それを再利用します。
 
 ```mermaid
 flowchart TD
-    Launcher[Windows ランチャー] --> Server[Python Server]
-    Launcher --> Browser[既定ブラウザ]
-    Browser --> UI[client/demo 上流互換画面]
-    UI --> Client[client/lib 音声処理・通信]
-    Client --> API[REST / Socket.IO]
-    Server --> API
-    API --> Manager[VoiceChangerManager]
-    Device[Server Device] --> Manager
-    Manager --> Host[VoiceChangerV2 音声宿主]
-    Host --> RVC[RVCr2]
-    RVC --> Legacy[Legacy]
-    RVC --> Official[Official adapter]
-    Official --> Upstream[third_party/rvc]
+    Start[Start.bat] --> Launcher[scripts/launch.py]
+    Server[StartServer.bat] --> Launcher
+    GUI[StartServerGUI.bat] -->|ローカルモード| Launcher
+    GUI -->|準備完了後にポートを渡す| Native
+    GUI -->|LAN モード| LAN[互換サーバー]
+    Native[C++ / WASAPI] -->|WinHTTP / セッション| Host
+    Launcher -->|新規起動と終了管理| Host
+    Launcher -->|接続先を指定| Client[Tauri 2 / WebView2]
+    Client --> Backend[BackendClient / LegacyVccAdapter]
+    Backend --> Proxy[Rust ローカルプロキシ]
+    Proxy -->|制御と音声| Host
+    Browser[互換 UI] -->|REST / Socket.IO| Host
+    subgraph HostProcess[Host プロセス]
+        Host[Gateway] --> Supervisor[Supervisor]
+        Supervisor --> Manifest[worker.json]
+    end
+    subgraph WorkerProcess[VCC Worker プロセス]
+        API[既存の REST / Socket.IO] --> Manager[VoiceChangerManager]
+        ServerDevice[Server Device] --> Manager
+        Manager --> Audio[VoiceChangerV2 / RVCr2]
+        Audio --> Legacy
+        Audio --> Official
+        Official --> Upstream[third_party/rvc]
+    end
+    Host -->|ローカル転送| API
+    Supervisor -->|起動・状態取得・終了| WorkerProcess
 ```
 
-この図は現在の RVC 経路です。Manager は他のモデルも扱い、モデルにより旧 `VoiceChanger` または `VoiceChangerV2` を使用します。
+### サーバー管理画面
 
-| 区分 | 意味 |
+[StartServerGUI.bat](../StartServerGUI.bat) は PyQt6 の管理画面を開きます。ローカルモードでは、この画面が起動した Host のインスタンスを確認してから Worker の再起動を要求します。既存サービスに接続した場合も状態を確認できますが、停止や再起動はできません。GUI の LAN モードは従来の互換サーバーを直接起動します。C++ 版の LAN 接続には [StartServerLAN.bat](../StartServerLAN.bat) を使います。
+
+[システム資源の計測](../scripts/server_gui/diagnostics.py)と Worker の推論統計は別の情報です。前者は PC 全体の負荷と NVIDIA の GPU 0 を対象とします。後者は Worker が報告した推論時間や確保済み VRAM を示します。音声が遅れる場合は C++ 版のバッファー推移と RTF も確認してください。
+
+### クライアント
+
+[voice-changer-client](https://github.com/yomihime/voice-changer-client) は `client/frontend/` に配置する独立した Git サブモジュールです。
+
+- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
+- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
+
+従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) はC++ 版のポータブル ZIP、サーバー ZIP、Tauri の EXE・インストーラーを別々に作成します。
+
+### Host と VCC Worker
+
+[Host](../host/__main__.py) は既定で `127.0.0.1:18888` を使用します。推論ライブラリはインポートせず、[マニフェスト](../server/worker.json) を確認して [VCC Worker](../server/vcc_worker.py) を別プロセスで起動します。Worker はデータディレクトリを作業場所とし、モデル、設定、サーバー側の入出力を管理します。現在は VCC 用のエントリのみを認識します。
+
+標準のローカル起動では同じ Python 環境の別プロセスを使います。軽量な実行環境を使う場合は [Host の直接依存](../host/requirements.txt) を用意し、`python -m host --worker-python <推論用のpython.exe>` で推論側の Python を指定できます。Host と Worker の通信には専用パイプで交換した接続情報とループバックを使います。管理情報を取得できない間は古い値を現在値として表示しません。
+
+| 接続先 | 役割 |
 | --- | --- |
-| Client Device / Server Device | 音声の収録・再生をブラウザ側とサーバ側のどちらで行うか |
-| Legacy / Official | RVC の推論実装の選択。既定は Legacy |
-| VoiceChanger / VoiceChangerV2 | モデルを呼び出す音声宿主の世代。Legacy / Official とは別の区分 |
+| `GET /api/v1/hello`、`GET /api/v1/status` | Host の識別、Worker の世代・状態、モデルと音声の状態 |
+| `POST /api/v1/session/acquire`、`release` | 現在の Host インスタンスと Worker 世代に紐づく音声セッションの取得・解放 |
+| `POST /api/v1/session/{reset_audio,test,update_settings}` | 所有者のリクエストのみを Worker の互換 API に転送 |
+| `GET /api/v1/engines` | エンジンの検出結果と対応機能 |
+| `WS /api/v1/events` | 状態スナップショットの購読 |
+| `POST /api/v1/worker/start`、`stop`、`restart` | 状態取得時の `instance_id` を `X-VCC-Instance` に指定して操作 |
+| `/info`、`/update_settings`、`/test`、`/reset_audio`、`/socket.io/` など | Worker が処理する既存の VCC 通信 |
 
-RVC の入力は音声宿主からバックエンドに渡し、結果を宿主で SOLA・クロスフェードして出力します。バックエンド側で同じ接続処理を重ねません。ブラウザ内推論を使用する Web edition は別経路で、現在の Windows / RVC 主線の検証範囲には含めません。
+C++ クライアントは設定の適用または変換時にセッションを取得します。Host は処理中の通信を保護し、解放後も最後の応答が完了するまで次の取得を待たせます。旧 REST の変換とリセットには明示的な終了通知がないため、最後の通信後も 12 秒間保護します。Socket.IO では接続中も保護します。旧クライアント同士の通信には従来の世代管理を使います。管理者による Worker 停止・再起動は引き続き可能です。
+
+Worker が停止していても管理 API は使用できます。変声処理を再開する際は Worker とモデルの準備を確認し、新しいストリームを開始します。既存の直接起動と LAN 用の手順は [Windows ガイド](windows-setup.md) を参照してください。
+
+### C++ 版の LAN 接続
+
+[LAN 入口](../host/lan.py)は明示的に指定したプライベート IPv4 で HTTPS を待ち受け、ローカルの Gateway とセッションを共有します。接続コードは起動ごとに生成し、Worker に転送しません。認証後も状態、`/info`、セッション取得・解放、音声、許可された設定変更だけに制限します。サーバーの実機制御は追加の起動オプションで許可します。[接続手順](windows-setup.md#native-lan)も参照してください。
+
+### 音声の処理と終了
+
+| モード | 入出力と停止 |
+| --- | --- |
+| C++ / WASAPI | 変換と再生に独立したキューを使用。トレイ格納後も処理を継続し、終了時に変換と録音を停止 |
+| Tauri / Client Device | Tauri 内の Web Audio と AudioWorklet が入力、主出力、モニターを管理。Client を閉じるとそのストリームが終了 |
+| Server Device | Worker の ServerDevice が入出力を管理。制御画面を閉じても継続し、明示停止、デバイス障害、Worker 終了で停止 |
+
+Client Device の VCC 互換通信はモノラル Int16 PCM を Base64 にして HTTP で送ります。事前処理と実際の入力を分け、ストリームの世代と連番で古い応答や重複を検出します。主出力とモニターにはそれぞれ独立したゲインがあります。メーターはアプリ内の電平を示し、機器から聞こえる音量は測定しません。
+
+RVC の音声処理では `VoiceChangerV2` が SOLA とクロスフェードを担当します。Legacy / Official は推論実装の選択です。現在の Official は VCC Worker 内のアダプターで、独立した配布用プラグインの作成は今後の課題です。
+
+## ネイティブ版のモデル管理
+
+管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md)も参照してください。
+
+- Worker が `/info` の `clientCapabilities.modelFormats` で登録可能な形式を通知します。各スロットの `descriptor` にモデルの種類、形式、バージョン、精度、対応バックエンド、調整項目、変換可能な精度を返します。実行中のプロバイダーと入力の受け渡し方法は `pipelineInfo.inferencer` で確認できます。
+- C++ 版はモデルとバックエンドの組み合わせに応じて操作を制限します。Legacy は対応する RVC PTH と ONNX、Official は対応する RVC PTH を扱います。選択したモデルで無効な設定はプリセットからも復元しません。古いサーバーには従来の操作だけを表示します。
+- モデル管理には Host の排他セッションと `POST /api/v1/session/models` を使用します。変換時には Worker が元スロットのリビジョンと出力先の空きを確認し、CPU で変換します。専用の作業ディレクトリでモデルと関連ファイルを検査した後、再度両スロットを確認して新しいスロットに登録します。元の登録と読み込み中のモデルを保持します。
+- [モデル種別の登録表](../server/voice_changer/model_families.py)には RVC と BeatriceV2 があります。追加時には種別ごとにメタデータ、ファイル検査、関連リソース、変換可否を定義します。推論側の読み込みとストリーム処理、クライアント側のモデル選択とパラメーター表示も個別に実装・検証してください。未対応のスロットは占有中として扱います。
+
+### RVC の埋め込み設定
+
+Legacy では、入力音声から特徴を抽出するモデルをスロットごとに変更できます。変換用の重みや検索インデックスは書き換えません。学習時と異なる特徴を使うと音色や発音が変わるため、通常はモデルの既定値から試してください。
+
+1. Worker が[候補の定義](../server/voice_changer/RVC/embedder/profiles.py)とローカルのファイルを照合し、`embedderOptions` で通知します。標準と日本語の HuBERT は 256 次元で L9 と最終射影、768 次元で L12 を使います。ContentVec 500 は両方、Whisper Tiny と Applio HuBERT は 768 次元に対応します。
+2. C++ 版は選択した識別子とスロットのリビジョンを送ります。[モデル管理処理](../server/voice_changer/model_library.py)が現在のスロットとバックエンドを確認します。ウェイトのパスは Worker が決定します。
+3. [Legacy](../server/voice_changer/RVC/backend/legacy.py) は検索インデックスの次元を確認し、変換履歴を分離して合成音で試験します。成功後に `override_embedder` を保存して切り替え、クライアントが保存値と実際の適用値を再取得します。試験に失敗した場合は変更前の設定を維持します。
+
+再読み込み時に保存済みの候補が使えない場合はモデルの標準設定で動作します。再度使うには必要なファイルを[共通ウェイトの配置先](windows-setup.md)に戻して読み込み直します。上書きを解除するには既定値を選んで保存します。
+
+### 静的 INT8 と Beatrice 2
+
+> **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
+
+- RVC の静的 INT8 変換には、元の PTH と利用者が選んだ校正用 WAV を使います。クライアントは `begin` で元のスロットとリビジョンを指定し、`calibration` のみを分割送信します。`commit` で出力先と `precision=int8` を渡します。校正音声は通常終了時・変換失敗時に一時ディレクトリとともに削除されます。モデルの構成ファイルには含めません。
+- Worker の子プロセスが CPU で FP32 グラフを作成し、HuBERT と必要に応じて RMVPE で実音声から校正入力を生成します。最大 12 区間の MinMax 校正後、Conv を S8S8 QDQ で量子化し、CPU で出力の長さと有限性を検査します。音声処理全体が INT8 になるわけではありません。初期デバイスは CPU で、選択を `rvcInt8Gpu` に保持します。
+- BeatriceV2 は 2.0.0-rc.0 用です。ZIP 内の TOML、話者数、固定名の重み 5 個を検査し、重みだけを一時展開します。モデルから DLL やコードは読み込みません。両エンジンとも 48 kHz モノラルの連続入力を処理し、VoiceChangerV2 での SOLA は省きます。
+- `beatrice-open` は CPU 用の実験版です。[公開トレーナー](https://huggingface.co/fierce-cats/beatrice-trainer/blob/f34836de014b86956096878aecb8d3b17feaaa0b/trainer.py)の処理をもとに、[PyTorch の推論処理](../server/voice_changer/Beatrice/open_network.py)と[連続音声の処理](../server/voice_changer/Beatrice/open_stream.py)を実装しています。トレーナーの MIT ライセンス表示はソースにあります。追加の DLL は不要です。履歴 240 ms、先読み 60 ms、つなぎ目 10 ms を使い、リセット時は入力履歴、合成の位相とノイズ、出力の重なり部分を破棄します。先読みと入出力機器の遅延は RTF に含まれません。
+- `beatrice` は任意の互換アダプターです。通常は無効で、DLL とモデルは同梱しません。Windows x64 / AVX2 で、利用者が信頼できる `vc_beatrice_rc0.dll` を `server/plugins/beatrice/` に置くか、環境変数 `VC_BEATRICE_DLL` に絶対パスを明示した場合に限り、サーバー再起動後に検出できます。環境変数を優先し、ビルド先 `.runtime/beatrice/` は自動探索しません。必要なエクスポートは `vc_beatrice_open`、`vc_beatrice_reset`、`vc_beatrice_process`、`vc_beatrice_close` です。VST や静的ライブラリをそのまま使うことはできません。[上流のライセンスに関する注意](https://github.com/prj-beatrice/beatrice-vst/blob/main/LICENSES_BUNDLED.txt)と各モデルの利用条件を確認してください。どちらのエンジンも使えない場合、既存の ZIP とスロット情報は保持し、新規登録と選択は無効にします。
+
+| エンジン | ブロック長の保存先 | 初期値（128 フレーム単位） | 時間 |
+| --- | --- | ---: | ---: |
+| PyTorch（実験版） | `beatriceOpenReadChunkSize` | 60 | 160 ms |
+| 任意の DLL | `beatriceReadChunkSize` | 30 | 80 ms |
+
+クライアントは `/info` の各スロットの `descriptor.backends` から候補を取得します。初回は PyTorch の実験版を優先します。利用可能なエンジンが 1 つだけなら選択メニューは表示しません。停止中に排他セッションの `update_settings` で `key=beatriceSelection` と `val=31:beatrice-open` のようにスロット番号とエンジンを一緒に渡します。新しいモデルを読み込んでから切り替え、同一スロットでは現在の話者と音程を引き継ぎます。選択したエンジンは `beatriceBackend` に保存され、動作中のエンジンは `pipelineInfo.backend` で確認できます。RVC のブロック長とデバイス設定は保持します。推論の統計、排他制御、バッファーの監視とリセットには既存の経路を使います。
 
 ## 保守の範囲
 
@@ -61,4 +140,3 @@ Hybrid は現在、将来の実装場所を示す予約です。選択可能な�
 
 - [Official 統合仕様](rvc-upstream-integration.md)
 - [固定上流の更新手順](rvc-upstream-update.md)
-- [過去の構成図](archive/diagrams/voice-changer-architecture.html)（作成時点の参考資料）

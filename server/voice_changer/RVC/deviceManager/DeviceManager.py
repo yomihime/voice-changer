@@ -33,6 +33,15 @@ class DeviceManager(object):
                 dev = torch.device("cpu")
         return dev
 
+    @staticmethod
+    def onnx_options(providers):
+        # Each realtime stream runs both a pitch session and a decoder.
+        # Do not keep two machine-wide thread pools spinning between blocks.
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = 4 if providers[0] == "CPUExecutionProvider" else 1
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        return options
+
     def getOnnxExecutionProvider(self, gpu: int):
         availableProviders = onnxruntime.get_available_providers()
         devNum = torch.cuda.device_count()

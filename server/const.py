@@ -13,6 +13,7 @@ VoiceChangerType: TypeAlias = Literal[
     "RVC",
     "Diffusion-SVC",
     "Beatrice",
+    "BeatriceV2",
     "LLVC",
     "EasyVC",
 ]

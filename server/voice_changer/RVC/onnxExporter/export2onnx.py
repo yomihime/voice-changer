@@ -1,7 +1,7 @@
-import os
+import inspect
 import json
+import os
 import torch
-from onnxsim import simplify
 import onnx
 from const import TMP_DIR, EnumInferenceTypes
 from data.ModelSlot import RVCModelSlot
@@ -58,13 +58,18 @@ def export2onnx(gpu: int, modelSlot: RVCModelSlot):
 
 
 def _export2onnx(input_model, output_model, output_model_simple, is_half, metadata):
-    cpt = torch.load(input_model, map_location="cpu")
-    if is_half:
-        dev = torch.device("cuda", index=0)
-    else:
-        dev = torch.device("cpu")
+    from onnxsim import simplify
 
-    # EnumInferenceTypesのままだとシリアライズできないのでテキスト化
+    cpt = torch.load(input_model, map_location="cpu", weights_only=True)
+    export_graph(cpt, output_model, is_half, metadata, device="cuda:0" if is_half else "cpu")
+    model_simp, check = simplify(onnx.load(output_model, load_external_data=False))
+    if not check:
+        raise ValueError("Invalid simplified ONNX")
+    model_simp.metadata_props.add(key="metadata", value=json.dumps(metadata))
+    onnx.save(model_simp, output_model_simple)
+
+
+def export_graph(cpt, output_model, is_half, metadata, *, device="cpu"):
     if metadata["modelType"] == EnumInferenceTypes.pyTorchRVC.value:
         net_g_onnx = SynthesizerTrnMs256NSFsid_ONNX(*cpt["config"], is_half=is_half)
     elif metadata["modelType"] == EnumInferenceTypes.pyTorchWebUI.value:
@@ -78,69 +83,47 @@ def _export2onnx(input_model, output_model, output_model_simple, is_half, metada
     elif metadata["modelType"] == EnumInferenceTypes.pyTorchRVCv2Nono.value:
         net_g_onnx = SynthesizerTrnMs768NSFsid_nono_ONNX(*cpt["config"])
     else:
-        print(
-            "unknwon::::: ",
-            metadata["modelType"],
-            EnumInferenceTypes.pyTorchRVCv2.value,
-        )
+        raise ValueError("Unsupported RVC model type")
 
-    net_g_onnx.eval().to(dev)
-    net_g_onnx.load_state_dict(cpt["weight"], strict=False)
+    # Training-only posterior encoder is absent from inference checkpoints.
+    del net_g_onnx.enc_q
+    weights = {k: v for k, v in cpt["weight"].items() if not k.startswith("enc_q.")}
+    net_g_onnx.load_state_dict(weights, strict=True)
+    net_g_onnx.eval()
+    # Fold in float32 before casting. Otherwise every block normalizes all
+    # decoder weights on providers without a half-precision ReduceL2 fold.
+    net_g_onnx.dec.remove_weight_norm()
+    net_g_onnx.flow.remove_weight_norm()
+    net_g_onnx.to(device)
     if is_half:
         net_g_onnx = net_g_onnx.half()
-    
-    featsLength = 64
 
-    if is_half:
-        feats = torch.HalfTensor(1, featsLength, metadata["embChannels"]).to(dev)
-    else:
-        feats = torch.FloatTensor(1, featsLength, metadata["embChannels"]).to(dev)
-    p_len = torch.LongTensor([featsLength]).to(dev)
-    sid = torch.LongTensor([0]).to(dev)
-
+    # Trace just above the encoder's 11-frame relative attention window.
+    frames = 12
+    dtype = torch.float16 if is_half else torch.float32
+    feats = torch.zeros(1, frames, metadata["embChannels"], dtype=dtype, device=device)
+    p_len = torch.tensor([frames], device=device)
+    sid = torch.tensor([0], device=device)
+    axes = {"feats": {1: "frames"}, "audio": {0: "samples"}}
     if metadata["f0"] is True:
-        pitch = torch.zeros(1, featsLength, dtype=torch.int64).to(dev)
-        pitchf = torch.FloatTensor(1, featsLength).to(dev)
+        pitch = torch.zeros(1, frames, dtype=torch.int64, device=device)
+        pitchf = torch.full((1, frames), 120.0, dtype=torch.float32, device=device)
         input_names = ["feats", "p_len", "pitch", "pitchf", "sid"]
-        inputs = (
-            feats,
-            p_len,
-            pitch,
-            pitchf,
-            sid,
-        )
-
+        inputs = (feats, p_len, pitch, pitchf, sid)
+        axes.update(pitch={1: "frames"}, pitchf={1: "frames"})
     else:
         input_names = ["feats", "p_len", "sid"]
-        inputs = (
-            feats,
-            p_len,
-            sid,
-        )
-
-    output_names = [
-        "audio",
-    ]
+        inputs = (feats, p_len, sid)
 
     torch.onnx.export(
         net_g_onnx,
         inputs,
         output_model,
-        dynamic_axes={
-            "feats": [1],
-            "pitch": [1],
-            "pitchf": [1],
-        },
+        dynamic_axes=axes,
         do_constant_folding=False,
         opset_version=17,
         verbose=False,
         input_names=input_names,
-        output_names=output_names,
+        output_names=["audio"],
+        **({"dynamo": False} if "dynamo" in inspect.signature(torch.onnx.export).parameters else {}),
     )
-
-    model_onnx2 = onnx.load(output_model)
-    model_simp, check = simplify(model_onnx2)
-    meta = model_simp.metadata_props.add()
-    meta.key = "metadata"
-    meta.value = json.dumps(metadata)
-    onnx.save(model_simp, output_model_simple)

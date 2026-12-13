@@ -140,6 +140,11 @@ class RVCr2(VoiceChangerModel):
         self._map_f0_for_backend(candidate_settings, kind)
         return self._replace_backend(kind, candidate_settings)
 
+    def reset_stream(self):
+        with self._lifecycle_lock:
+            self.backend.reset_stream()
+            self._stream_generation += 1
+
     def setSamplingRate(self, inputSampleRate, outputSampleRate):
         with self._lifecycle_lock:
             if (self.inputSampleRate, self.outputSampleRate) == (inputSampleRate, outputSampleRate):
@@ -215,6 +220,14 @@ class RVCr2(VoiceChangerModel):
                 logger.exception("[Voice Changer][RVC] Setting update failed: %s", exc)
                 return False
             return True
+
+    def change_embedder(self, key, persist):
+        with self._lifecycle_lock:
+            if self.backend.name != "legacy" or not self.backend.get_model_info().get("ready"):
+                raise ValueError("Legacy RVC is not ready")
+            self.backend.change_embedder(key, persist)
+            self.slotInfo.override_embedder = key
+            self._stream_generation += 1
 
     def get_stream_generation(self):
         """Changes when stream history is invalidated, independently of acceptance."""

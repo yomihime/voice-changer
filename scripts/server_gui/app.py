@@ -1,22 +1,26 @@
 """Qt event loop, asynchronous control actions and tray lifecycle."""
 
 import argparse
+from dataclasses import replace
 import os
 from pathlib import Path
 import sys
+from time import monotonic
 
 from PyQt6.QtCore import QEvent, QObject, QRunnable, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QFontDatabase
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
-from qfluentwidgets import InfoBar, InfoBarPosition, MessageBox, Theme, setTheme, setThemeColor
+from qfluentwidgets import FluentIcon, InfoBar, InfoBarPosition, MessageBox, Theme, setTheme, setThemeColor
 
-from .runtime import Settings, ServerController, probe_endpoint, read_settings, save_settings
+from .diagnostics import repair_available, run_diagnostic, sample_system, scan_environment
+from .i18n import Message
+from .runtime import EndpointState, Settings, ServerController, probe_endpoint, read_settings, save_settings
 from .view import ServerWindowView
 
 
 class _Signals(QObject):
     result = pyqtSignal(object)
-    error = pyqtSignal(str)
+    error = pyqtSignal(object)
     finished = pyqtSignal()
 
 
@@ -30,7 +34,10 @@ class _Task(QRunnable):
         try:
             self.signals.result.emit(self.action())
         except Exception as exc:
-            self.signals.error.emit("\n".join([str(exc), *getattr(exc, "__notes__", [])]))
+            text = exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], Message) else str(exc)
+            for note in getattr(exc, "__notes__", []):
+                text = Message("{0}\n{1}", Message(text) if not isinstance(text, Message) else text, note)
+            self.signals.error.emit(text)
         finally:
             self.signals.finished.emit()
 
@@ -51,6 +58,11 @@ class ServerWindow(ServerWindowView):
         self._ready = False
         self._state_epoch = 0
         self._last_logs = None
+        self._last_state = None
+        self._control_state = None
+        self._host_present = False
+        self._endpoint = None
+        self._refresh_pending = False
         self.tray = None
         self.tray_actions = {}
         self.refresh_timer = None
@@ -58,63 +70,231 @@ class ServerWindow(ServerWindowView):
         self.address_value.setText(f"127.0.0.1:{self.settings.port}")
         self.lan_switch.setChecked(self.settings.bind_lan)
         self.download_switch.setChecked(self.settings.skip_downloads)
-        self.client_switch.setChecked(self.settings.open_client)
-        self.theme_combo.currentIndexChanged.connect(
-            lambda index: setTheme((Theme.AUTO, Theme.LIGHT, Theme.DARK)[index])
-        )
+        self.auto_client.setCurrentIndex(2 if self.settings.open_native else int(self.settings.open_client))
+        self.auto_client.setItemEnabled(2, not self.settings.bind_lan)
+        self.mode_value.setText("局域网兼容" if self.settings.bind_lan else "仅本机")
+        self.language_combo.setCurrentIndex(self.settings.language)
+        self.apply_language(self.settings.language)
+        self.language_combo.currentIndexChanged.connect(self._language_changed)
+        self.theme_combo.setCurrentIndex(self.settings.theme)
+        if self.settings.theme:
+            setTheme((Theme.AUTO, Theme.LIGHT, Theme.DARK)[self.settings.theme])
+        self.theme_combo.currentIndexChanged.connect(self._theme_changed)
+        self.apply_theme()
+        self.pause_button.toggled.connect(self._pause_logs)
+        self._sampling = self._scanning = False
+        self._last_sample = None
+        self._repair_available = not preview and repair_available(self.root)
+        self.logs.textChanged.connect(self._latest_line)
         if preview:
             self.status_title.setText("服务已就绪")
             self.status_badge.setText("●  在线")
-            self.status_badge.setTextColor("#138468", "#65d6b6")
-            self.status_detail.setText("本机服务连接正常。打开客户端，选择模型与音频设备后即可开始变声。")
+            self.status_badge.setStyleSheet("color: #65d6b6")
+            self.status_detail.setText("打开客户端，选择音频设备即可开始变声。")
             self.owner_value.setText("由控制台管理")
-            self.model_value.setText("等待选择模型")
-            self.start_button.setEnabled(False)
-            self.stop_button.setEnabled(False)
-            self.client_button.setEnabled(False)
-            self.copy_url_button.setEnabled(False)
-            self.log_folder_button.setEnabled(False)
-            self.logs.setPlainText(
-                "[预览] Voice Changer Server\n"
-                "[预览] 服务地址  http://127.0.0.1:18888\n"
-                "[预览] 服务状态  已就绪\n"
-                "[预览] 等待在客户端中选择模型与音频设备。\n\n"
-                "此画面为界面预览，未启动服务、网络探测或音频设备。"
-            )
+            self._service_labels(EndpointState("VCClientReady", 18888, True, worker="ready",
+                                               host_pid=4260, worker_pid=6184, mean_ms=31.8,
+                                               p95_ms=46.2, failures=0, allocated_mib=1824), True)
+            self.model_value.setText(Message("槽位 {0} · 已加载", 10))
+            self.device_value.setText("CUDA:0")
+            self.start_button.hide()
+            from math import sin
+            for i in range(30):
+                for j, (item, note) in enumerate(zip(self.metrics, (
+                    "处理器利用率", "14.4 / 32.0 GiB", "NVIDIA GPU 0", "7.2 / 24.0 GiB",
+                ))):
+                    value = (23, 45, 57, 30)[j] + (11, 2, 17, 4)[j] * sin(i * .73 + j) * sin((i - 29) * 1.51)
+                    item.sample(value, note)
+            self.sensor_note.setText("离线预览  ·  示例数据")
+            self.download_switch.setEnabled(False)
+            self._preview_log()
             return
+        self.refresh_button.clicked.connect(self._request_refresh)
+        self.native_button.clicked.connect(self.open_native)
+        self.retry_button.clicked.connect(self.retry_worker)
+        self.log_source.currentIndexChanged.connect(self._change_log)
         self.start_button.clicked.connect(self.start_server)
         self.stop_button.clicked.connect(self.stop_server)
         self.client_button.clicked.connect(self.open_client)
         self.copy_url_button.clicked.connect(self.copy_url)
         self.log_folder_button.clicked.connect(self.open_log_folder)
         self.port_spin.valueChanged.connect(self._settings_changed)
-        for switch in (self.lan_switch, self.download_switch, self.client_switch):
+        self.auto_client.currentIndexChanged.connect(self._settings_changed)
+        for switch in (self.lan_switch, self.download_switch):
             switch.checkedChanged.connect(self._settings_changed)
+        self.scan_button.clicked.connect(self._scan)
+        self.verify_button.clicked.connect(lambda: self._diagnose(False))
+        self.repair_button.clicked.connect(lambda: self._diagnose(True))
         self._create_tray()
         self._update_controls()
         self.refresh_timer = QTimer(self)
-        self.refresh_timer.setInterval(1800)
+        self.refresh_timer.setInterval(3000)
+        self.stackedWidget.currentChanged.connect(self._page_changed)
+        self.sample_timer = QTimer(self)
+        self.sample_timer.setInterval(2000)
+        self.sample_timer.timeout.connect(self._sample)
+        self.sample_timer.start()
+        QTimer.singleShot(0, self._sample)
         self.refresh_timer.timeout.connect(self.refresh)
         self.refresh_timer.start()
         QTimer.singleShot(0, self.refresh)
 
-    def _settings_changed(self, *_):
-        self._state_epoch += 1
-        self.settings = Settings(
-            port=self.port_spin.value(), bind_lan=self.lan_switch.isChecked(),
-            skip_downloads=self.download_switch.isChecked(),
-            open_client=self.client_switch.isChecked(),
+    def _preview_log(self):
+        prefix = self.translated("预览")
+        self.logs.setPlainText(
+            f"[{prefix}]  Host      http://127.0.0.1:18888\n"
+            f"[{prefix}]  Worker    VCC · Ready\n"
+            f"[{prefix}]  Model     Slot 10 · CUDA:0\n\n"
+            + self.translated("离线预览，未启动服务或音频设备。")
         )
-        self.address_value.setText(f"127.0.0.1:{self.settings.port}")
+
+    def _language_changed(self, index):
+        self.settings = replace(self.settings, language=index)
+        self.apply_language(index)
+        if self.preview:
+            self._preview_log()
+        else:
+            self._save()
+
+    def _theme_changed(self, index):
+        setTheme((Theme.AUTO, Theme.LIGHT, Theme.DARK)[index])
+        self.apply_theme()
+        self.settings = replace(self.settings, theme=index)
+        if not self.preview:
+            self._save()
+
+    def _pause_logs(self, paused):
+        self.bind_text(self.pause_button.setText, "继续更新" if paused else "暂停更新")
+        self.pause_button.setIcon(FluentIcon.PLAY if paused else FluentIcon.PAUSE)
+        self.log_note.setText("已暂停更新" if paused else "最近 240 行")
+        if not paused:
+            self._request_refresh()
+
+    def _latest_line(self):
+        line = self.logs.document().lastBlock()
+        while line.isValid() and not line.text().strip():
+            line = line.previous()
+        text = line.text().strip()
+        # Service output is user data, even if it matches a UI translation key.
+        self.latest.setText(Message("{0}", text) if text else "暂无日志")
+        self.latest.setToolTip(text[:500])
+
+    def _page_changed(self, _):
+        if self.stackedWidget.currentWidget() is self.env_page:
+            self._scan()
+        else:
+            self._sample()
+        self._request_refresh()
+
+    def _sample(self):
+        if self._sampling or self._quitting or not self.dashboard.isVisible() or self.isMinimized():
+            return
+        now = monotonic()
+        if self._last_sample and now - self._last_sample < 1.7:
+            return
+        if self._last_sample and now - self._last_sample > 5:
+            for metric in self.metrics:
+                metric.graph.points.clear()
+        self._last_sample = now
+        self._sampling = True
+
+        def update(result):
+            name, values = result
+            self.sensor_note.setText(Message("整机占用  ·  {0}  ·  每 2 秒采样", name or Message("未检测到 NVIDIA 读数")))
+            for item, (value, note) in zip(self.metrics, values):
+                item.sample(value, note)
+
+        self._submit(sample_system, update, background="sampling")
+
+    def _scan(self):
+        if self._scanning or self._quitting or self._operation in ("check", "repair"):
+            return
+        self._scanning = True
+        self.scan_button.setEnabled(False)
+        self.check_note.setText("正在核对依赖版本与本地文件…")
+        self._submit(lambda: scan_environment(self.root, self.controller.native_path),
+                     self.show_checks, background="scanning")
+
+    def _diagnose(self, repair):
+        if (self._operation or self._quitting or self.controller.running
+                or not self._endpoint or self._endpoint.kind != "Closed"):
+            return
+        if repair:
+            if not self._repair_available:
+                return
+            dialog = MessageBox(
+                self.translated("修复当前项目的 Python 依赖？"),
+                self.translated("将联网安装缺失的依赖，并把不匹配的版本调整到锁文件指定的版本，随后执行 CUDA 验证。"
+                                "下载可能达到数 GB。请先关闭其他使用此环境的程序。不会下载模型、权重或驱动。"),
+                self,
+            )
+            dialog.yesButton.setText(self.translated("开始修复"))
+            dialog.cancelButton.setText(self.translated("取消"))
+            if not dialog.exec():
+                return
+        port = self.settings.port
+        self.outcome.hide()
+        self.bind_text(self.report.setPlainText, "正在修复依赖，随后将执行验证…" if repair else "正在验证推理环境，请稍候…")
+
+        def done(result):
+            ok, output = result
+            label = "依赖修复与验证" if repair else "推理验证"
+            status = "通过" if ok else "失败，请查看输出"
+            self.outcome.setText(Message("{0}{1}", Message(label), Message(status)))
+            self.outcome.show()
+            self._bindings.pop(self.report.setPlainText, None)
+            self.report.setPlainText(output)
+            self.report.verticalScrollBar().setValue(self.report.verticalScrollBar().maximum())
+            self._scan()
+            self._request_refresh()
+
+        self._submit(lambda: run_diagnostic(self.root, port, repair), done,
+                     operation="repair" if repair else "check")
+
+    def _save(self):
         try:
             save_settings(self.root, self.settings)
         except Exception as exc:
             self._notify("无法保存设置", str(exc))
-        self._ready = False
-        self._update_controls()
-        self.refresh()
 
-    def _submit(self, action, callback, *, operation=None):
+    def _settings_changed(self, *_):
+        self._state_epoch += 1
+        lan = self.lan_switch.isChecked()
+        if lan and self.auto_client.currentIndex() == 2:
+            self.auto_client.blockSignals(True)
+            self.auto_client.setCurrentIndex(0)
+            self.auto_client.blockSignals(False)
+        self.auto_client.setItemEnabled(2, not lan)
+        self.settings = replace(
+            self.settings, port=self.port_spin.value(), bind_lan=lan, skip_downloads=self.download_switch.isChecked(),
+            open_client=self.auto_client.currentIndex() == 1, open_native=self.auto_client.currentIndex() == 2,
+            theme=self.theme_combo.currentIndex(),
+        )
+        self._endpoint = None
+        self.mode_value.setText("局域网兼容" if lan else "仅本机")
+        self.address_value.setText(f"127.0.0.1:{self.settings.port}")
+        self._save()
+        self._ready = self._host_present = False
+        self._update_controls()
+        self._request_refresh()
+
+    def _request_refresh(self):
+        if self._probing or self._operation:
+            self._refresh_pending = True
+        else:
+            self.refresh()
+
+    def _change_log(self, index):
+        self._last_logs = None
+        self.find_log.clear()
+        self.logs.clear()
+        self.bind_text(self.logs.setPlaceholderText, ("暂无启动日志。", "本次尚无 Host 日志。", "暂无启动输出。", "暂无错误输出。")[index])
+        if self.pause_button.isChecked():
+            self.pause_button.setChecked(False)
+        else:
+            self._request_refresh()
+
+    def _submit(self, action, callback, *, operation=None, probe=False, background=None):
         if operation:
             self._operation = operation
             self._update_controls()
@@ -126,9 +306,22 @@ class ServerWindow(ServerWindowView):
                 self._operation = None
             if not self._quitting:
                 callback(value)
-                self._update_controls()
+                if operation:
+                    self._update_controls()
 
         def failed(message):
+            if background:
+                if background == "scanning":
+                    self.check_note.setText(Message("扫描失败  ·  {0}", message))
+                else:
+                    self.sensor_note.setText("资源采样暂不可用")
+                return
+            if operation in ("check", "repair"):
+                self._operation = None
+                self.bind_text(self.report.setPlainText, message)
+                self._update_controls()
+                self._request_refresh()
+                return
             if operation:
                 self._operation = None
                 self._auto_open = False
@@ -138,15 +331,33 @@ class ServerWindow(ServerWindowView):
                     self.refresh_timer.start()
                 self._show_window()
             if not self._quitting:
+                if operation in ("native", "client", "retry"):
+                    self._notify("操作未完成", message)
+                    self._update_controls()
+                    self._request_refresh()
+                    return
                 self.status_title.setText("操作未完成")
                 self.status_detail.setText(message)
+                self.status_badge.setText("●  需要检查")
+                self.status_badge.setStyleSheet("color: #f0997f")
+                self._last_state = None
                 self._notify("操作未完成", message)
                 self._update_controls()
 
         def finished():
+            if background == "sampling":
+                self._sampling = False
+            elif background == "scanning":
+                self._scanning = False
+                self.scan_button.setEnabled(self._operation not in ("check", "repair"))
+            if probe:
+                self._probing = False
             self._workers.discard(task)
             if self._quitting and not self._workers:
                 self._finish_quit()
+            elif self._refresh_pending and not self._operation and not self._probing:
+                self._refresh_pending = False
+                self.refresh()
 
         task.signals.result.connect(result)
         task.signals.error.connect(failed)
@@ -160,16 +371,20 @@ class ServerWindow(ServerWindowView):
         self._probing = True
         port = self.settings.port
         epoch = self._state_epoch
+        visible_logs = self._logs_visible()
+        source = self.log_source.currentIndex()
+        host_first = not self.settings.bind_lan and (not self._ready or self._host_present)
 
         def read():
-            return probe_endpoint(port, timeout=1.0), self.controller.read_logs(max_lines=240)
+            return (probe_endpoint(port, timeout=1.0, host_first=host_first),
+                    self.controller.read_logs(max_lines=240, source=source) if visible_logs else None)
 
         def apply(result):
             if epoch != self._state_epoch or self._operation:
                 return
             state, logs = result
             self._show_state(state)
-            if logs != self._last_logs:
+            if source == self.log_source.currentIndex() and logs is not None and logs != self._last_logs and self._logs_visible():
                 bar = self.logs.verticalScrollBar()
                 at_bottom = bar.value() >= bar.maximum() - 4
                 previous = bar.value()
@@ -177,80 +392,225 @@ class ServerWindow(ServerWindowView):
                 bar.setValue(bar.maximum() if at_bottom else previous)
                 self._last_logs = logs
 
-        task = self._submit(read, apply)
-        # Only one probe is allowed in flight, including when a port is edited.
-        task.signals.finished.connect(self._probe_finished)
+        # Register completion before dispatch. A local snapshot can finish
+        # before start() returns and would otherwise leave polling blocked.
+        self._submit(read, apply, probe=True)
 
-    def _probe_finished(self):
-        self._probing = False
+    def _logs_visible(self):
+        return ((self.dashboard.isVisible() or self.logs.isVisible())
+                and not self.isMinimized() and not self.pause_button.isChecked())
+
+    def _tune_polling(self, starting=False):
+        if self.refresh_timer is None:
+            return
+        hidden = not self.isVisible() or self.isMinimized()
+        interval = 1200 if starting else 15000 if hidden else 3000 if self._ready else 5000
+        if self.refresh_timer.interval() != interval:
+            self.refresh_timer.setInterval(interval)
+
+    def _service_labels(self, state, owned):
+        self.mode_value.setText("本机 Host" if state.worker else "兼容模式" if state.ready and not owned else
+                                "局域网兼容" if self.settings.bind_lan else "仅本机")
+        if state.worker:
+            host = "在线"
+            worker = {
+                "ready": "运行中", "starting": "启动中", "stopping": "停止中",
+                "absent": "未安装", "stopped": "已停止",
+                "failed": "异常退出" if state.error == "worker_exit" else "启动失败",
+            }.get(state.worker, "未知")
+        elif state.ready:
+            host, worker = "兼容服务", "直接连接"
+        elif owned or state.kind == "Starting":
+            host, worker = "准备中", "等待 Host"
+        elif state.kind == "Closed":
+            host = worker = "未启动"
+        else:
+            host, worker = "无法识别", "未知"
+        if state.host_pid:
+            host = Message("{0}    PID {1}", Message(host), state.host_pid)
+        if state.worker_pid:
+            worker = Message("{0}    PID {1}", Message(worker), state.worker_pid)
+        elif state.worker_exit is not None and state.worker == "failed":
+            worker = Message("{0}    退出码 {1}", Message(worker), state.worker_exit)
+        for label, value, fmt in zip(
+            self.stats, (state.mean_ms, state.p95_ms, state.failures, state.allocated_mib),
+            ("{:.1f} ms", "{:.1f} ms", "{}", "{:.0f} MiB"),
+        ):
+            label.setText("—" if value is None else fmt.format(value))
+        self.host_value.setText(host)
+        self.worker_value.setText(worker)
+
+    def _owns_endpoint(self):
+        state = self._endpoint
+        if not self.controller or not self.controller.running:
+            return False
+        return not state or not state.instance or bool(self.controller.owns_host(state))
 
     def _show_state(self, state):
+        self._endpoint = state
         self._ready = state.ready
-        owned = self.controller.running
+        self._host_present = bool(state.worker)
+        owned = self._owns_endpoint()
+        unavailable = state.worker in ("absent", "stopped", "failed")
+        self._tune_polling(not state.ready and not unavailable and (owned or state.worker == "starting"))
+        if not owned or unavailable:
+            self._auto_open = False
+        snapshot = (state, owned, self.controller.exit_code, self._state_epoch)
+        if snapshot == self._last_state:
+            return
+        self._last_state = snapshot
+        self._service_labels(state, owned)
         self.address_value.setText(f"127.0.0.1:{state.port}")
-        self.owner_value.setText("由控制台管理" if owned else "外部进程" if state.ready else "未启动")
-        self.model_value.setText("模型已加载" if state.model_ready else "等待选择模型" if state.ready else "等待服务")
+        self.owner_value.setText("由控制台管理" if owned else "外部进程" if state.ready or state.worker else "")
+        self.model_value.setText(
+            Message("槽位 {0} · 已加载", state.slot) if state.model_ready and state.slot is not None else
+            "模型已加载" if state.model_ready else "正在同步" if state.ready and state.model_ready is None else
+            "等待选择模型" if state.ready else "等待服务")
+        self.device_value.setText(state.device.upper() or ("未报告" if state.ready else "等待服务"))
         if state.ready:
-            self.status_title.setText("服务已就绪")
+            self.status_title.setText("服务已就绪" if state.model_ready else "等待选择模型" if state.model_ready is False else "服务已连接")
             self.status_badge.setText("●  在线")
-            self.status_badge.setTextColor("#138468", "#65d6b6")
+            self.status_badge.setStyleSheet("color: #65d6b6")
             self.status_detail.setText(
-                "连接正常。在客户端中选择模型与音频设备后即可开始变声。" if owned else
-                "检测到已运行的变声服务。可以打开客户端；此控制台不会停止外部进程。"
+                "推理进程正在运行，模型信息暂不可用。" if state.error == "telemetry_unavailable" else
+                "请打开客户端选择模型。" if not state.model_ready and state.model_ready is not None and owned else
+                "打开客户端，选择音频设备即可开始变声。" if owned and state.worker else
+                "局域网兼容服务已就绪。请仅在可信网络使用。" if owned else
+                "已连接外部服务。请在原启动器中停止服务。"
             )
-        elif owned:
+        elif unavailable:
+            self.status_title.setText("推理服务不可用")
+            self.status_badge.setText("●  需处理")
+            self.status_badge.setStyleSheet("color: #f0997f")
+            reason = {
+                "invalid_manifest": "请检查 server/worker.json 的格式。",
+                "missing_entry": "缺少 server/vcc_worker.py，请检查安装文件。",
+                "worker_launch": "无法创建进程，请检查 Python 环境与依赖。",
+                "worker_startup": "初始化失败，请检查依赖、权重和 Host 日志。",
+                "worker_protocol": "通信版本不匹配，请核对服务文件。",
+                "worker_timeout": "初始化超时，请检查 Host 日志。",
+                "worker_exit": "推理进程意外退出，请查看 Host 日志。",
+            }.get(state.error, "Host 仍在线，请检查推理服务文件和日志。")
+            self.status_detail.setText(reason if owned else "外部 Host 仍在线，请在原启动器中恢复推理进程。")
+        elif state.worker == "stopping":
+            self.status_title.setText("正在停止推理进程")
+            self.status_badge.setText("●  停止中")
+            self.status_badge.setStyleSheet("color: #efc070")
+            self.status_detail.setText("请稍候，Host 仍可用于查看状态。")
+        elif owned or state.worker == "starting":
             self.status_title.setText("正在启动服务")
             self.status_badge.setText("●  启动中")
-            self.status_badge.setTextColor("#9c690c", "#efc070")
+            self.status_badge.setStyleSheet("color: #efc070")
             self.status_detail.setText("正在等待服务就绪，首次启动可能需要准备依赖资源。")
         elif state.kind == "Closed":
             exit_code = self.controller.exit_code
             failed = isinstance(exit_code, int) and exit_code != 0
-            self.status_title.setText(f"服务已退出 · 代码 {exit_code}" if failed else "尚未启动")
+            self.status_title.setText(Message("服务已退出 · 代码 {0}", exit_code) if failed else "启动变声服务")
             self.status_badge.setText("●  已退出" if failed else "●  待机")
-            self.status_badge.setTextColor("#ba4427" if failed else "#5c6675", "#f0997f" if failed else "#bdc5cf")
-            self.status_detail.setText("服务异常退出，请查看下方日志后重新启动。" if failed else
+            self.status_badge.setStyleSheet("color: #f0997f" if failed else "color: #bdc5cf")
+            self.status_detail.setText("服务异常退出，请查看运行日志后重新启动。" if failed else
                                        "启动本地服务，然后打开客户端开始使用。")
         else:
             self.status_title.setText("连接需要检查")
             self.status_badge.setText("●  无法连接")
-            self.status_badge.setTextColor("#ba4427", "#f0997f")
-            self.status_detail.setText(state.error or "此端口没有返回可识别的变声服务信息，请检查日志或更换端口。")
+            self.status_badge.setStyleSheet("color: #f0997f")
+            self.status_detail.setText(Message("端口 {0} 已占用或无响应，请在启动设置中更换端口。", state.port))
         self._update_controls()
         if self._auto_open and state.ready:
             self._auto_open = False
-            self.open_client()
+            if self.settings.open_native:
+                self.open_native()
+            else:
+                self.open_client()
 
     def _update_controls(self):
-        owned = bool(self.controller and self.controller.running)
+        owned = self._owns_endpoint()
         idle = self._operation is None and not self._quitting
-        self.start_button.setEnabled(idle and not owned and not self._ready)
+        endpoint = self._endpoint
+        can_retry = bool(owned and endpoint and endpoint.instance and endpoint.worker in ("absent", "failed", "stopped"))
+        native = self._ready and self._host_present
+        conflict = bool(endpoint and not owned and not self._ready and not self._host_present
+                        and endpoint.kind not in ("Closed", "Starting"))
+        can_check = bool(idle and not self.controller.running and endpoint and endpoint.kind == "Closed")
+        self.verify_button.setEnabled(can_check)
+        self.repair_button.setEnabled(can_check and self._repair_available)
+        self.scan_button.setEnabled(not self._scanning and self._operation not in ("check", "repair"))
+        self.check_hint.setText(
+            "正在执行，请等待任务结束。" if self._operation in ("check", "repair") else
+            "请先停止服务并确保端口空闲，再执行验证或修复。" if not can_check else
+            "验证会短暂使用显卡。修复仅处理 Python 依赖，需联网。" if self._repair_available else
+            "验证会短暂使用显卡。修复仅限带 uv 的源码环境，便携版请重新解压完整包。"
+        )
+        state = (owned, idle, self._operation, self._ready, self._host_present, self.lan_switch.isChecked(),
+                 can_retry, conflict)
+        if state == self._control_state:
+            return
+        self._control_state = state
+        self.start_button.setEnabled(idle and not owned and not self._ready and not self._host_present and not conflict)
+        self.refresh_button.setEnabled(idle)
+        self.retry_button.setVisible(can_retry)
+        self.retry_button.setEnabled(idle and can_retry)
+        self.native_button.setVisible(native)
+        self.native_button.setEnabled(idle and native)
         self.stop_button.setEnabled(idle and owned)
         self.client_button.setEnabled(idle and self._ready)
-        for name, button in (("start", self.start_button), ("stop", self.stop_button), ("client", self.client_button)):
+        self.start_button.setVisible(not self._ready and not owned and not self._host_present and not conflict)
+        self.settings_link.setVisible(conflict)
+        self.env_link.setVisible(can_retry or (not self._ready and not owned and not conflict and not self._host_present))
+        self.client_button.setVisible(self._ready)
+        self.stop_button.setVisible(owned)
+        for name, button in (("start", self.start_button), ("stop", self.stop_button), ("client", self.client_button),
+                             ("native", self.native_button), ("retry", self.retry_button)):
             if name in self.tray_actions:
                 self.tray_actions[name].setEnabled(button.isEnabled())
-        self.start_button.setText("正在启动…" if self._operation == "start" else "启动服务")
-        self.stop_button.setText("正在停止…" if self._operation == "stop" else "停止服务")
-        for control in (self.port_spin, self.lan_switch, self.download_switch, self.client_switch):
+        self.bind_text(self.start_button.setText, "正在启动…" if self._operation == "start" else "启动服务")
+        self.bind_text(self.stop_button.setText, "正在停止…" if self._operation == "stop" else "停止服务")
+        self.download_switch.setEnabled(idle and not owned and self.lan_switch.isChecked())
+        for control in (self.port_spin, self.lan_switch, self.auto_client):
             control.setEnabled(idle and not owned)
 
     def start_server(self):
-        if self._operation or self._quitting or self.controller.running:
+        if self._operation or self._quitting or self.controller.running or self._ready or self._host_present:
             return
         self._state_epoch += 1
         settings = self.settings
-        self._auto_open = settings.open_client
+        self._auto_open = settings.open_client or settings.open_native
+        self._service_labels(EndpointState("Starting", settings.port), True)
         self.status_title.setText("正在启动服务")
+        self.status_badge.setText("●  启动中")
+        self.status_badge.setStyleSheet("color: #efc070")
         self.status_detail.setText("正在准备运行环境，请稍候。")
         self._submit(lambda: self.controller.start(settings), self._show_state, operation="start")
+        self.log_source.setCurrentIndex(0)
+        self.pause_button.setChecked(False)
 
     def stop_server(self):
-        if self._operation or self._quitting or not self.controller.running:
+        if self._operation or self._quitting or not self._owns_endpoint():
             return
         self._state_epoch += 1
         self._auto_open = False
-        self._submit(self.controller.stop, lambda _: self.refresh(), operation="stop")
+        self._ready = False
+        self._endpoint = None
+        self._last_state = None
+        self.status_title.setText("正在停止服务")
+        self.status_detail.setText("正在等待服务退出并释放资源。")
+        self.status_badge.setText("●  停止中")
+        self.status_badge.setStyleSheet("color: #efc070")
+        self._submit(self.controller.stop, lambda _: self._request_refresh(), operation="stop")
+
+    def retry_worker(self):
+        state = self._endpoint
+        if (self._operation or self._quitting or not state or not self.retry_button.isEnabled()
+                or not self.controller.owns_host(state)):
+            return
+        self._state_epoch += 1
+        self._submit(lambda: self.controller.retry_worker(state), self._show_state, operation="retry")
+
+    def open_native(self):
+        if self._operation or self._quitting or not self._ready or not self._host_present:
+            return
+        port = self.settings.port
+        self._submit(lambda: self.controller.open_native(port), lambda _: None, operation="native")
 
     def open_client(self):
         if self._operation or self._quitting or not self._ready:
@@ -259,16 +619,16 @@ class ServerWindow(ServerWindowView):
         self._submit(lambda: self.controller.open_client(port), lambda _: None, operation="client")
 
     def _notify(self, title, message):
-        InfoBar.error(title=title, content=message, orient=Qt.Orientation.Horizontal, isClosable=True,
+        InfoBar.error(title=self.translated(title), content=self.translated(message), orient=Qt.Orientation.Horizontal, isClosable=True,
                       position=InfoBarPosition.TOP, duration=7000, parent=self)
 
     def copy_url(self):
         QApplication.clipboard().setText(f"http://127.0.0.1:{self.settings.port}/")
-        InfoBar.success(title="地址已复制", content=f"http://127.0.0.1:{self.settings.port}/",
+        InfoBar.success(title=self.translated("地址已复制"), content=f"http://127.0.0.1:{self.settings.port}/",
                         position=InfoBarPosition.TOP, duration=2000, parent=self)
 
     def open_log_folder(self):
-        folder = self.root / ".runtime" / "server-gui"
+        folder = self.root / ".runtime" / ("launcher" if self.log_source.currentIndex() == 1 else "server-gui")
         try:
             folder.mkdir(parents=True, exist_ok=True)
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
@@ -278,24 +638,29 @@ class ServerWindow(ServerWindowView):
 
     def _create_tray(self):
         if not QSystemTrayIcon.isSystemTrayAvailable():
-            self.tray_hint.setText("当前环境没有系统托盘。关闭窗口时将退出控制台。")
+            self.tray_hint.setText("系统托盘不可用，关闭窗口时退出控制台。")
             return
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
         self.tray.setToolTip("Voice Changer Server")
         menu = QMenu(self)
-        show_action = QAction("显示 Voice Changer Server", menu)
+        show_action = QAction(menu)
+        self.bind_text(show_action.setText, "显示 Voice Changer Server")
         show_action.triggered.connect(self._show_window)
         menu.addAction(show_action)
         menu.addSeparator()
         for name, text, handler in (("start", "启动服务", self.start_server),
                                     ("stop", "停止服务", self.stop_server),
-                                    ("client", "打开客户端", self.open_client)):
-            action = QAction(text, menu)
+                                    ("retry", "重试推理进程", self.retry_worker),
+                                    ("native", "打开 C++ 客户端", self.open_native),
+                                    ("client", "打开网页版", self.open_client)):
+            action = QAction(menu)
+            self.bind_text(action.setText, text)
             action.triggered.connect(handler)
             menu.addAction(action)
             self.tray_actions[name] = action
         menu.addSeparator()
-        exit_action = QAction("退出控制台", menu)
+        exit_action = QAction(menu)
+        self.bind_text(exit_action.setText, "退出控制台")
         exit_action.triggered.connect(self.request_exit)
         menu.addAction(exit_action)
         self.tray.setContextMenu(menu)
@@ -310,6 +675,7 @@ class ServerWindow(ServerWindowView):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+        self.refresh()
 
     def request_exit(self):
         if self._quitting:
@@ -320,9 +686,10 @@ class ServerWindow(ServerWindowView):
             return
         if self.controller and self.controller.running:
             self._show_window()
-            dialog = MessageBox("退出 Voice Changer Server", "退出时将停止由此控制台启动的服务。确定退出？", self)
-            dialog.yesButton.setText("停止服务并退出")
-            dialog.cancelButton.setText("取消")
+            dialog = MessageBox(self.translated("退出 Voice Changer Server"),
+                                self.translated("退出时将停止由此控制台启动的服务。确定退出？"), self)
+            dialog.yesButton.setText(self.translated("停止服务并退出"))
+            dialog.cancelButton.setText(self.translated("取消"))
             if not dialog.exec():
                 return
         self._quitting = True
@@ -358,6 +725,15 @@ class ServerWindow(ServerWindowView):
             QTimer.singleShot(0, self.hide)
 
 
+def configure_fonts(app):
+    if app.platformName() == "offscreen" and sys.platform == "win32":
+        # Windows' offscreen Qt plugin does not discover system fonts by itself.
+        fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+        for name in ("segoeui.ttf", "segoeuib.ttf", "msyh.ttc", "msyhbd.ttc", "YuGothM.ttc", "YuGothB.ttc"):
+            QFontDatabase.addApplicationFont(str(fonts / name))
+    app.setFont(QFont("Microsoft YaHei UI", 10))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Voice Changer Server control panel")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
@@ -367,18 +743,19 @@ def main(argv=None):
     offline = bool(args.preview or args.self_test)
     if offline:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    app = QApplication.instance() or QApplication(sys.argv[:1])
-    if offline and sys.platform == "win32":
-        # Windows' offscreen Qt plugin does not discover system fonts by itself.
-        fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
-        for name in ("segoeui.ttf", "segoeuib.ttf", "msyh.ttc", "msyhbd.ttc"):
-            QFontDatabase.addApplicationFont(str(fonts / name))
-    app.setFont(QFont("Microsoft YaHei UI", 10))
+    elif sys.platform == "win32":
+        # Give the launcher its own taskbar group instead of sharing pythonw's icon.
+        from ctypes import windll
+        windll.shell32.SetCurrentProcessExplicitAppUserModelID("VoiceChanger.Server")
+    existing = QApplication.instance()
+    app = existing or QApplication(sys.argv[:1])
+    configure_fonts(app)
     app.setApplicationName("Voice Changer Server")
     app.setOrganizationName("Voice Changer")
     setTheme(Theme.LIGHT if offline else Theme.AUTO)
-    setThemeColor("#3478d4")
+    setThemeColor("#00788a")
     window = ServerWindow(args.root, preview=offline)
+    app.setWindowIcon(window.windowIcon())
     window.show()
     if offline:
         app.processEvents()
@@ -387,8 +764,12 @@ def main(argv=None):
         assert window.logs.document().maximumBlockCount() == 240
         window.resize(window.minimumSize())
         app.processEvents()
-        assert window.start_button.isVisible() and window.logs.isVisible()
-        window.resize(1100, 840)
+        assert window.client_button.isVisible() and window.dashboard.isVisible()
+        window.links[1].click()
+        app.processEvents()
+        assert window.logs.isVisible()
+        window.back_button.click()
+        window.resize(1110, 785)
         app.processEvents()
         if args.preview:
             args.preview.parent.mkdir(parents=True, exist_ok=True)
@@ -397,6 +778,12 @@ def main(argv=None):
             print(f"Preview saved: {args.preview}")
         print("Voice Changer Server UI self-test passed (offline).")
         window.close()
+        # In offscreen mode there is no event loop to dispose of the bound widgets.
+        # Destroy them before Python finalizes the Windows Qt plugins.
+        from PyQt6 import sip
+        sip.delete(window)
+        if existing is None:
+            sip.delete(app)
         return 0
     return app.exec()
 

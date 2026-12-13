@@ -1,6 +1,49 @@
-## VCClient
+# VCClient
 
-VCClient は、AI を用いてリアルタイム音声変換を行うソフトウェアです。
+<img src="scripts/server_gui/voice-changer.png" width="96" height="96" alt="Voice Changer Server">
+
+Windows 向けのリアルタイム変声アプリです。RVC の変換をローカルサーバーで実行します。用途に合わせて C++ 版または Tauri 版を選択してください。
+
+## はじめに
+
+モデルと共通ウェイトは別途用意してください。[Windows の準備とモデルの配置](docs/windows-setup.md) にインストール手順があります。ソースから使う場合は、リポジトリのルートで次のコマンドを実行してクライアントも取得します。
+
+```bat
+git submodule update --init client/frontend
+```
+
+| 目的 | ルートで実行するファイル |
+| --- | --- |
+| 画面からサーバーと C++ 版を起動 | [StartServerGUI.bat](StartServerGUI.bat) を開き、「启动服务」→「打开 C++ 客户端」。初回は先に C++ 版をビルドします |
+| サーバーと C++ 版を個別に起動 | [StartServer.bat](StartServer.bat) → [StartClient.bat](StartClient.bat) |
+| Tauri 版とサーバーを同時に起動 | [Start.bat](Start.bat) |
+| C++ 版をビルド・更新 | `client\frontend\native\Build.bat` |
+| 別の PC から C++ 版で接続 | サーバー側で [StartServerLAN.bat](StartServerLAN.bat) を実行し、[LAN 接続手順](docs/windows-setup.md#native-lan)に従う |
+| C++ 版のポータブル ZIP を作成 | `Build.bat -NativeOnly` |
+| C++ 版 ZIP、サーバー ZIP、Tauri 版 EXE・インストーラーを作成 | [Build.bat](Build.bat) |
+
+**サーバー管理画面**　ローカルモードでは、起動後に C++ 版やブラウザー版を自動で開くように設定できます。推論が止まったときは、[管理画面の使い方](docs/windows-setup.md#voice-changer-server-gui)に沿ってログと環境を確認し、必要に応じて Worker だけを再起動できます。
+
+**C++ 版**　ポータブル ZIP は書き込み可能な場所に展開して `VoiceChangerNative.exe` を実行します。ソースからの初回ビルドには Visual Studio の C++ ビルド環境が必要です。F5 で接続を確認し、「模型设置」でモデルを選んで F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md) ではバッファーの調整や RVC の埋め込み設定も説明しています。
+
+**サーバー側の音声デバイス**　C++ 版の歯車から「サーバー接続と音声デバイス」を開きます。サーバー側で開始した音声はクライアント終了後も続きます。終了するには同じ画面から明示的に停止してください。
+
+**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/TAURI.md) も参照してください。
+
+同じサーバーで複数のクライアントから同時に変声しないでください。クライアントを終了してもサーバーは動作を続けます。サーバーを止めるには、管理画面で停止するか、起動したコンソールで Enter を押します。
+
+### 日本語表示に切り替える
+
+初期表示はどちらも簡体字中国語です。「界面语言」で「日本語」を選ぶと、以降は日本語で表示されます。
+
+| アプリ | 設定の場所 | 保存先 |
+| --- | --- | --- |
+| サーバー管理画面 | 「启动设置」→「使用偏好」 | `.runtime/server-gui/settings.json` |
+| C++ 版 | 変換を停止し、右上の歯車を開く | 実行ファイルの隣の `config/client.json` |
+
+簡体字中国語・日本語・英語の選択と、テーマ（システムに従う・ライト・ダーク）はアプリごとに自動保存されます。各画面の ⓘ から動作環境とライセンスを確認できます。
+
+> **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
 
 ## この fork について
 
@@ -11,14 +54,11 @@ VCClient は、AI を用いてリアルタイム音声変換を行うソフト�
 - 原作者の 2.1.4-alpha 配布版の使い勝手を参考に、デスクトップ起動、依存環境の導入、ポータブル配布を整備します。
 - 独自バックエンド Hybrid は今後の検討対象です。現在は予約のみで、実装していません。Intel NPU 対応はこの新バックエンドで検討し、Legacy / Official には追加しません。
 
-使用方法は [Windows のインストール・起動・パッケージ作成](docs/windows-setup.md)、バックエンドの詳細は [RVC Official 統合](docs/rvc-upstream-integration.md)を参照してください。`start-client-windows.bat` で Server を起動し、上流の互換 UI を既定ブラウザで開きます。新しいデスクトップ Client は独立リポジトリの Tauri 2 で配布します。
-
-Recorder（音声収録ツール）は保守対象外です。ソースは履歴資料として残しています。
+旧 Docker・学習・録音ツールは [legacy/](legacy/README.md) にまとめています。既存のブラウザー版と新しいデスクトップ版の関係は [互換 UI の構成](docs/legacy-client-layout.md) を参照してください。
 
 ## ドキュメント
 
-- [独立新前端 voice-changer-client](https://github.com/yomihime/voice-changer-client)：`client/frontend` 子モジュールで参照し、開発・ビルド・Tauri 2 パッケージ作成はそのリポジトリ内で行います。
-
+- [デスクトップ版 voice-changer-client](https://github.com/yomihime/voice-changer-client)：`client/frontend` 子モジュールで参照し、開発・ビルド・Tauri 2 パッケージ作成はそのリポジトリ内で行います。
 - [インストール・起動・パッケージ作成](docs/windows-setup.md)
 - [ドキュメント一覧・ディレクトリ案内](docs/README.md)
 - [現在の構成と開発方針](docs/architecture.md)

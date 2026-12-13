@@ -14,7 +14,6 @@
 Server の Legacy / Official バックエンドと API は維持しますが、上流 UI に
 fork 専用の選択コントロールはありません。
 
-新 UI とデスクトップ版の開発入口は
-[`client/frontend/`](../client/frontend/README.md) と
-[Tauri の手順](../client/frontend/TAURI.md) です。新 Client は 2.x API 用であり、
-既存 Server の旧 API へのアダプターは未実装です。
+[C++ 版](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md) はローカル Host または [LAN 用の HTTPS 入口](windows-setup.md#native-lan)に接続します。
+[Tauri 版](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/TAURI.md) は 2.x API と既存 VCC に対応し、
+既存 VCC との接続には `LegacyVccAdapter` を使用します。

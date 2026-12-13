@@ -12,8 +12,8 @@ PREFIX = "dist/main/web_front/"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", nargs="?", default=r"E:\AI\vcclient_win_cuda_2.1.4-alpha.zip")
-    parser.add_argument("--exe", default=r"E:\AI\voice-changer-native-client-win.exe")
+    parser.add_argument("archive", nargs="?", default="vcclient_win_cuda_2.1.4-alpha.zip")
+    parser.add_argument("--exe", default="voice-changer-native-client-win.exe")
     parser.add_argument("--verify-archive", action="store_true", help="Hash entire ZIP and compare saved Hugging Face LFS metadata")
     args = parser.parse_args()
     source = Path(args.archive).resolve()
@@ -50,7 +50,7 @@ def main():
     html = (output / "index.html").read_text(encoding="utf-8")
     active_js = re.search(r'<script[^>]+src="\./([^"]+)"', html).group(1)
     active_css = re.search(r'<link[^>]+href="\./([^"]+)"', html).group(1)
-    report = {"archive": str(source), "archiveBytes": source.stat().st_size, **provenance,
+    report = {"archive": source.name, "archiveBytes": source.stat().st_size, **provenance,
               "archiveMemberPrefix": PREFIX, "nativeMember": native_path,
               "nativeSha256": native_hash, "suppliedExeSha256": supplied_hash,
               "nativeExactMatch": True,

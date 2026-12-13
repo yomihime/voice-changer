@@ -1,17 +1,17 @@
 {
   "name": "voice-changer",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Windows Voice Changer Host and Tauri Client",
   "scripts": {
-    "build:docker": "date +%Y%m%d%H%M%S > docker/dummy && DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile docker/ -t voice-changer",
-    "build:docker:onnx": "DOCKER_BUILDKIT=1 docker build -f docker_onnx/Dockerfile docker/ -t onnx-converter",
-    "build:docker:trainer": "date +%Y%m%d%H%M%S > docker_trainer/dummy && DOCKER_BUILDKIT=1 docker build -f docker_trainer/Dockerfile docker_trainer/ -t trainer",
-    "build:docker:vcclient": "date +%Y%m%d%H%M%S > docker_vcclient/dummy && DOCKER_BUILDKIT=1 docker build -f docker_vcclient/Dockerfile docker_vcclient/ -t vcclient",
-    "push:docker": "bash script/001_pushDocker.sh",
-    "push:docker:trainer": "bash script/002_pushDockerTrainer.sh",
-    "push:docker:vcclient": "bash script/003_pushDockerVCClient.sh",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "Start.bat",
+    "build": "Build.bat",
+    "build:docker": "cd legacy && date +%Y%m%d%H%M%S > docker/dummy && DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile docker/ -t voice-changer",
+    "build:docker:trainer": "cd legacy && date +%Y%m%d%H%M%S > docker_trainer/dummy && DOCKER_BUILDKIT=1 docker build -f docker_trainer/Dockerfile docker_trainer/ -t trainer",
+    "build:docker:vcclient": "cd legacy && date +%Y%m%d%H%M%S > docker_vcclient/dummy && DOCKER_BUILDKIT=1 docker build -f docker_vcclient/Dockerfile docker_vcclient/ -t vcclient",
+    "push:docker": "cd legacy && bash script/001_pushDocker.sh",
+    "push:docker:trainer": "cd legacy && bash script/002_pushDockerTrainer.sh",
+    "push:docker:vcclient": "cd legacy && bash script/003_pushDockerVCClient.sh",
+    "test": ".venv\\Scripts\\python.exe -m unittest discover -s scripts/tests",
     "frontend:build": "npm --prefix client/frontend run build",
     "frontend:dev": "npm --prefix client/frontend run dev --",
     "frontend:test": "npm --prefix client/frontend test",
@@ -20,7 +20,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/w-okada/voice-changer.git"
+    "url": "git+https://github.com/yomihime/voice-changer.git"
   },
   "keywords": [
     "voice conversion"
@@ -28,14 +28,12 @@
   "author": "wataru.okada@flect.co.jp",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/w-okada/voice-changer/issues"
+    "url": "https://github.com/yomihime/voice-changer/issues"
   },
-  "homepage": "https://github.com/w-okada/voice-changer#readme",
-  "devDependencies": {
-    "npm-run-all": "4.1.5"
-  },
+  "homepage": "https://github.com/yomihime/voice-changer#readme",
   "engines": {
     "node": ">=24.20.0 <25",
     "npm": ">=11 <12"
-  }
+  },
+  "private": true
 }

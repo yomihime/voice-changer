@@ -39,7 +39,10 @@ class RVCModelSlotGenerator(ModelSlotGenerator):
 
     @classmethod
     def _setInfoByPytorch(cls, modelPath: str, slot: RVCModelSlot):
-        cpt = torch.load(modelPath, map_location="cpu")
+        return cls.from_checkpoint(torch.load(modelPath, map_location="cpu"), slot)
+
+    @classmethod
+    def from_checkpoint(cls, cpt, slot: RVCModelSlot):
         config_len = len(cpt["config"])
         version = cpt.get("version", "v1")
 

@@ -8,13 +8,11 @@ chooses a GPU. The vendored runtime is pinned to
 `81eed5e8f68b6bed1789f682fe78cdd324495afc` (2026-08-04). Metadata and local
 patch rationale live in `third_party/rvc/UPSTREAM.md`.
 
-The first-stage runtime selector is `rvcBackend=legacy|official`, defaults to
+The runtime selector is `rvcBackend=legacy|official`, defaults to
 `legacy`, is persisted as an application setting, and is deliberately not part
 of `RVCModelSlot`.
 
-2026-10-08: `client/demo` / `client/lib` は上流原版に戻し、fork 独自の
-バックエンド選択 UI は撤回しました。Server の `rvcBackend` API と
-Legacy / Official の実装は維持しています。
+The compatibility UI in `client/demo` and `client/lib` follows upstream. The server exposes Legacy and Official through `rvcBackend`.
 
 ## Current VCClient call paths
 
@@ -90,7 +88,7 @@ precision, and CUDA Graph result; it does not instantiate upstream's global
 | `gpu<0` | `torch.device("cpu")` |
 | `dstId` | realtime synthesizer speaker tensor |
 | `f0Detector` | `rmvpe`, `fcpe`, or `pm` only |
-| formant | fixed to `0` in stage one |
+| formant | fixed to `0` |
 
 When switching to Official from a legacy-only detector (for example
 `rmvpe_onnx`), the host selects `rmvpe` and reports that decision in the log.
@@ -202,24 +200,19 @@ The upstream WebUI requirements are intentionally not installed wholesale.
 Gradio, upstream FastAPI pins, sounddevice, and application packages are not
 part of the inference adapter.
 
-## M1 upstream delta decisions
+## Changes relative to the pinned runtime
 
-The pinned source and the vendored runtime were compared file by file against
-upstream commit `81eed5e8f68b6bed1789f682fe78cdd324495afc`. These decisions are the
-input to lifecycle work in M2 and convergence work in M3; they do not claim
-that all current differences are already correct.
-
-| Current delta | Decision | Owner / follow-up |
+| Current delta | Decision | Behavior |
 | --- | --- | --- |
 | Package-relative imports and package `__init__.py` files | Keep as required embedding adaptation | Vendor boundary; avoids `sys.path`, `os.chdir`, and generic `infer`/`tools` collisions. |
 | Explicit HuBERT and RMVPE resource paths | Keep as required embedding adaptation | Adapter supplies host-owned paths; no process working-directory dependency. |
 | Constructor failures re-raised | Keep as required error adaptation | Adapter translates initialization failures into typed backend errors. Retrieval behavior remains identical to upstream. |
 | Realtime speaker id instead of upstream's fixed speaker zero | Keep as required model-slot adaptation | VCClient already exposes `dstId`; validate the checkpoint range before inference. |
-| Per-device CUDA Graph enablement, teardown, and replay fallback | Keep provisionally as host lifecycle adaptation | M2 must verify device switching and resource release; M4 must cover replayable tests. |
-| Realtime `protect` feature blending added to `infer/rtrvc.py` | Removed in M3 | Official rejects the setting and the UI hides the Legacy-only control. |
-| Forced FAISS IVF `nprobe` and retrieval-error policy changes | Removed in M3 | The vendored search block now matches the pinned upstream behavior. |
-| Adapter silence short-circuit and `sqrt(volume)` output shaping | Removed in M3 | Official always advances upstream inference and keeps only PCM unit conversion. |
-| Adapter-owned window and resampling geometry | Minimized and verified in M3 | A frame accumulator and output queue bridge arbitrary host chunks to upstream's fixed 10 ms contract. |
+| Per-device CUDA Graph enablement, teardown, and replay fallback | Keep provisionally as host lifecycle adaptation | Verify device switching, resource release, and graph replay when updating the runtime. |
+| Realtime `protect` feature blending added to `infer/rtrvc.py` | Removed | Official rejects the setting and the UI hides the Legacy-only control. |
+| Forced FAISS IVF `nprobe` and retrieval-error policy changes | Removed | The vendored search block now matches the pinned upstream behavior. |
+| Adapter silence short-circuit and `sqrt(volume)` output shaping | Removed | Official always advances upstream inference and keeps only PCM unit conversion. |
+| Adapter-owned window and resampling geometry | Adapter boundary | A frame accumulator and output queue bridge arbitrary host chunks to upstream's fixed 10 ms contract. |
 
 The runtime resource contract is intentionally small:
 
@@ -233,8 +226,7 @@ The runtime resource contract is intentionally small:
 - one explicit CPU or `cuda:N` device selected by VCClient.
 
 Missing Official-only resources must make Official unavailable without
-preventing Legacy startup. Resource preparation is therefore on demand; M2
-owns the remaining lifecycle correction.
+preventing Legacy startup. Resources are prepared on demand.
 
 ## Errors and fallback
 
@@ -253,17 +245,12 @@ observe partially released resources.
 ## Validation boundaries and current limitations
 
 Unit tests cover the boundary, selector, config mapping, device selection, and
-checkpoint metadata without requiring a GPU or large model fixture. The MIA v2
-model has also passed direct Official-backend smoke tests on an RTX 5090 D v2:
-RMVPE, FAISS retrieval, eager inference, and CUDA Graph capture/replay all
-produced non-silent 48 kHz output. This external model and its large assets are
-not part of the repository, so source-only CI still cannot repeat that test.
-Audio-quality listening remains a manual acceptance gate; the repeatable M4
-engineering checks below do not make a subjective quality claim.
+checkpoint metadata without requiring a GPU or large model fixture. Verify
+GPU inference, retrieval and audio quality separately with your own model.
 
 Shape-specific CUDA Graph capture occurs on the first matching live block.
 Shared HuBERT/RMVPE reuse across different `RVCr2` instances is not yet enabled;
-device correctness is prioritized over cross-model load speed in stage one.
+device correctness is prioritized over cross-model load speed.
 
 ## Runtime diagnostics and A/B measurement
 
@@ -306,60 +293,10 @@ requested warmup calls, so their percentiles cover the same measured request
 window as the REST statistics. The WAV sample rate must match VCClient's current
 input sample rate.
 
-## M4 Windows end-to-end acceptance (2026-09-07)
-
-The normal model-slot path loaded the same external MIA v2 checkpoint and index
-for both backends on GPU 0. A public `/test` comparison used ten warmups plus
-100 measured 4097-sample requests per backend. Both returned exactly 409,700
-samples. Legacy REST mean/P50/P95 was 99.322/99.257/131.339 ms and backend-local
-mean/P50/P95 was 94.833/94.975/125.454 ms. Official REST was
-19.093/18.367/22.363 ms and backend-local was 14.624/14.027/17.624 ms. These are
-same-host request timings, not acoustic end-to-end latency.
-
-The server-device loop then ran for 600.063 seconds at 44.1 kHz using the
-physical Razer Seiren V3 Mini input and Shanling UA2 output. It completed 6,317
-callback inferences with zero reported errors. A 32→40 read-chunk switch at
-300.360 seconds stayed healthy; final backend P95 was 23.771 ms. CUDA allocated
-memory stayed at 1,138.650 MiB for the first shape, stepped to 1,183.308 MiB on
-the first new-shape capture, and remained flat through the end. A cold follow-up
-observed the first callback within 922 ms, including device open and graph
-capture. Output gain was deliberately zero during the unattended run, so this
-proves the physical input/output stream and callback chain but not listening
-quality.
-
-A separate paced test addressed the server through its non-loopback
-`192.168.50.11` LAN interface for 600.094 seconds. It completed 2,738 requests
-while rotating 12,000, 4,097, and 16,000-sample shapes 23 times. First response
-was 359 ms; mean/P50/P95/max request time was 27.747/31.000/47.000/500.000 ms,
-with zero request errors and zero output-length mismatches. CUDA allocated
-memory reached 1,284.041 MiB while the three graph shapes were captured in the
-first 120 seconds, then remained unchanged for the remaining eight minutes.
-The client used the same computer's LAN NIC, which exercises the bound LAN
-address and HTTP path but is not represented as a second-host network test.
-
-The vendor replay command rebuilt 42 runtime files from upstream commit
-`81eed5e8f68b6bed1789f682fe78cdd324495afc`, verified source SHA-256 values,
-applied `0001-vcclient-runtime-adapter.patch`, and matched the checked-in tree.
-The source checkout had unrelated local changes; use of `git show` kept those
-changes outside the import.
-
-Finally, the Windows CUDA package was rebuilt after removing runtime-irrelevant
-ONNX/setuptools test fixtures and Torch C++ headers/CMake files that caused a
-real WinError 206 extraction failure. The corrected archive is 2,529,037,600
-bytes with SHA-256
-`9488703896c2c0fb1928673d53a6cd308ae513877028a210cdceb74e923d74ec`.
-All 23,017 manifest entries were rehashed after extraction to a long path
-containing spaces. The package includes the vendor manifest, applicable patch,
-upstream license, and soak tool; it excludes user models, settings, keys, and
-pretrain weights as designed. With `PYTHONHOME`/`PYTHONPATH` removed and PATH
-limited to the package plus Windows System32, the relocated runtime passed
-Legacy/Official imports, CUDA/ONNX execution, and an actual `/info` server
-startup on port 18891. This isolates the portable package from system Python;
-it is not a claim of testing on a second physical Windows installation.
 ## 実行時メトリクスと長時間検証
 
 `inferenceCount` は推論の試行回数であり、成功を意味しない。`inferenceSuccessCount` と `inferenceFailureCount` の合計が試行回数になり、入力サンプルは `inferenceInputSamples`、Official が生成したコンテキストを含む出力は `inferenceOutputSamples` に記録される。実際にホストから返したサンプルは `hostRuntimeInfo.outputSamples`、失敗時の短いフォールバックは `fallbackSamples` として分離する。
 
 `serverDeviceRuntimeInfo` は PortAudio のストリーム状態、入力コールバック、推論済みブロック、出力書き込み、コールバック例外、underflow/overflow/unknown status、キュー破棄、メインループ例外を別々に報告する。`active` は開始要求 (`serverAudioStated`) と独立した実ストリーム状態である。未取得の項目は 0 で埋めず unknown として扱う。
 
-`server/tools/soak_rvc_runtime.py` は成功推論とホスト出力の継続進行、epoch/generation の不変性、失敗・例外・状態イベント、HTTP 応答と出力長の整合を検査する。報告の `errors` は人間向けメッセージ、`errorTypes` は `runtime`、`stalled`、`counter_reset`、`device_callback`、`http`、`output_length`、`unknown_metric` などの診断分類である。過去の `errors=[]` の記録は旧ツールの観測範囲を示すだけで、推論成功や音声コールバックの無故障を証明しない。
+`server/tools/soak_rvc_runtime.py` は成功推論とホスト出力の継続進行、epoch/generation の不変性、失敗・例外・状態イベント、HTTP 応答と出力長の整合を検査する。報告の `errors` は人間向けメッセージ、`errorTypes` は `runtime`、`stalled`、`counter_reset`、`device_callback`、`http`、`output_length`、`unknown_metric` などの診断分類である。

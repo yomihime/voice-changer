@@ -8,6 +8,7 @@ from voice_changer.RVC.inferencer.OnnxRVCInferencer import OnnxRVCInferencer
 class EasyVCInferencerONNX(OnnxRVCInferencer):
     def loadModel(self, file: str, gpu: int, inferencerTypeVersion: str | None = None):
         super().loadModel(file, gpu, inferencerTypeVersion)
+        self.cuda_inputs = False  # EasyVC feeds NumPy arrays even on GPU.
         self.setProps(EnumInferenceTypes.easyVC, file, self.isHalf, gpu)
         return self
 

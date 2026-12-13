@@ -17,3 +17,7 @@ evidence/*-test.json
 evidence/*.png
 scripts/smoke_*.mjs
 scripts/mic_*.py
+evidence/verification.json
+evidence/source-issue-comments.json
+evidence/upstream-branches.json
+evidence/upstream-tags.json

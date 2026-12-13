@@ -35,32 +35,19 @@ class EmbedderManager:
         return cls.currentEmbedder
 
     @classmethod
+    def override(cls, profile, isHalf, dev):
+        from voice_changer.RVC.embedder.ApplioHubert import ApplioHubert
+
+        loader = {"hubert_base": FairseqHubert, "hubert-base-japanese": FairseqHubertJp,
+                  "contentvec": OnnxContentvec, "whisper": Whisper, "applio": ApplioHubert}[profile.kind]
+        return loader().loadModel(str(profile.path), dev, isHalf)
+
+    @classmethod
     def loadEmbedder(cls, embederType: EmbedderType, isHalf: bool, dev: device) -> Embedder:
-        if embederType == "hubert_base":
-            try:
-                if cls.params.content_vec_500_onnx_on is False:
-                    raise Exception("[Voice Changer][Embedder] onnx is off")
-                file = cls.params.content_vec_500_onnx
-                return OnnxContentvec().loadModel(file, dev)
-            except Exception as e:  # noqa
-                print("[Voice Changer] use torch contentvec", e)
-                file = cls.params.hubert_base
-                return FairseqHubert().loadModel(file, dev, isHalf)
-        elif embederType == "hubert-base-japanese":
-            file = cls.params.hubert_base_jp
-            return FairseqHubertJp().loadModel(file, dev, isHalf)
-        elif embederType == "contentvec":
-            try:
-                if cls.params.content_vec_500_onnx_on is False:
-                    raise Exception("[Voice Changer][Embedder] onnx is off")
-                file = cls.params.content_vec_500_onnx
-                return OnnxContentvec().loadModel(file, dev)
-            except Exception as e:
-                print(e)
-                file = cls.params.hubert_base
-                return FairseqContentvec().loadModel(file, dev, isHalf)
-        elif embederType == "whisper":
-            file = cls.params.whisper_tiny
-            return Whisper().loadModel(file, dev, isHalf)
-        else:
-            return FairseqHubert().loadModel(file, dev, isHalf)
+        # Preserve the historical Fairseq default. Do not switch existing voices to ONNX.
+        if embederType == "hubert-base-japanese":
+            return FairseqHubertJp().loadModel(cls.params.hubert_base_jp, dev, isHalf)
+        if embederType == "whisper":
+            return Whisper().loadModel(cls.params.whisper_tiny, dev, isHalf)
+        loader = FairseqContentvec if embederType == "contentvec" else FairseqHubert
+        return loader().loadModel(cls.params.hubert_base, dev, isHalf)

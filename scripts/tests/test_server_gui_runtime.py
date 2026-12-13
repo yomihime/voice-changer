@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import importlib.util
 import json
 from pathlib import Path
 import tempfile
@@ -48,10 +49,46 @@ class Endpoint:
 
 
 class SettingsTests(unittest.TestCase):
+    def test_launcher_translations_cover_sources_and_keep_placeholders(self):
+        import ast
+        import re
+        from string import Formatter
+        from scripts.server_gui.i18n import LANGUAGES, MESSAGES
+
+        def fields(text):
+            return sorted(name for _, name, _, _ in Formatter().parse(text) if name is not None)
+
+        for key, translations in MESSAGES.items():
+            self.assertEqual(len(translations), len(LANGUAGES) - 1)
+            for text in translations:
+                self.assertTrue(text.strip(), key)
+                self.assertEqual(fields(key), fields(text), key)
+
+        for module in ("app", "view", "diagnostics", "runtime"):
+            path = Path(runtime.__file__).with_name(module + ".py")
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search("[一-龥]", node.value):
+                    self.assertIn(node.value, MESSAGES, f"{path.name} line {node.lineno}")
+
+    def test_language_roundtrip_and_invalid_legacy_settings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for index in (0, 1, 2):
+                settings = runtime.Settings(port=19001, open_native=True, theme=2, language=index)
+                runtime.save_settings(root, settings)
+                self.assertEqual(runtime.read_settings(root), settings)
+            path = root / ".runtime/server-gui/settings.json"
+            for invalid in (None, True, "en", -1, 3, 1.5):
+                data = {"port": 19001, "theme": 2}
+                if invalid is not None:
+                    data["language"] = invalid
+                path.write_text(json.dumps(data), encoding="utf-8-sig")
+                self.assertEqual(runtime.read_settings(root), runtime.Settings(port=19001, theme=2))
+
     def test_settings_roundtrip_and_old_bom(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            settings = runtime.Settings(19000, True, True, False)
+            settings = runtime.Settings(19000, True, True, False, theme=2)
             runtime.save_settings(root, settings)
             self.assertEqual(runtime.read_settings(root), settings)
             path = root / ".runtime/server-gui/settings.json"
@@ -59,6 +96,20 @@ class SettingsTests(unittest.TestCase):
             self.assertIn('"bindLan": true', contents)
             path.write_text(contents, encoding="utf-8-sig")
             self.assertEqual(runtime.read_settings(root), settings)
+
+    def test_native_launch_preference_migrates_without_enabling_two_clients(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            native = runtime.Settings(open_native=True)
+            runtime.save_settings(root, native)
+            self.assertEqual(runtime.read_settings(root), native)
+            file = root / ".runtime/server-gui/settings.json"
+            file.write_text('{"openClient":true}')
+            self.assertEqual(runtime.read_settings(root), runtime.Settings(open_client=True))
+            file.write_text('{"openNative":true,"openClient":true}')
+            self.assertEqual(runtime.read_settings(root), native)
+            file.write_text('{"openNative":true,"bindLan":true}')
+            self.assertFalse(runtime.read_settings(root).open_native)
 
     def test_partial_invalid_preferences_keep_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -77,6 +128,30 @@ class SettingsTests(unittest.TestCase):
 
 
 class EndpointTests(unittest.TestCase):
+    def test_host_snapshot_and_direct_server_fallback(self):
+        payload = {"service_id": "voice-changer-host", "api_version": 1, "instance_id": "fixture",
+                   "worker": {"state": "ready"}, "model": {"ready": True, "slot": 10, "device": "cuda:0"}}
+        with Endpoint(payload) as endpoint:
+            state = runtime.probe_endpoint(endpoint.port, host_first=True)
+        self.assertTrue(state.model_ready)
+        self.assertEqual((state.slot, state.device), (10, "cuda:0"))
+        payload["metrics"] = {"meanInferenceMs": 10.5, "p95InferenceMs": -1, "inferenceFailureCount": True,
+                              "processCudaAllocatedMiB": "bad"}
+        with Endpoint(payload) as endpoint:
+            state = runtime.probe_endpoint(endpoint.port, host_first=True)
+            self.assertEqual((state.mean_ms, state.p95_ms, state.failures, state.allocated_mib),
+                             (10.5, None, None, None))
+        payload["model"] = {"ready": None}
+        with Endpoint(payload) as endpoint:
+            self.assertIsNone(runtime.probe_endpoint(endpoint.port, host_first=True).model_ready)
+        payload["worker"]["state"] = "failed"
+        with Endpoint(payload) as endpoint:
+            state = runtime.probe_endpoint(endpoint.port, host_first=True)
+        self.assertFalse(state.ready)
+        self.assertEqual(state.worker, "failed")
+        with Endpoint(server_info(True)) as endpoint:
+            self.assertTrue(runtime.probe_endpoint(endpoint.port, host_first=True).ready)
+
     def test_identity_and_model_state_are_independent(self):
         for ready in (False, True, "true"):
             with Endpoint(server_info(ready)) as endpoint:
@@ -116,6 +191,7 @@ class ControllerTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         (self.root / "scripts").mkdir()
         (self.root / "scripts/windows.ps1").touch()
+        (self.root / "scripts/launch.py").touch()
         self.controller = runtime.ServerController(self.root)
 
     def test_external_server_never_becomes_owned(self):
@@ -170,6 +246,64 @@ class ControllerTests(unittest.TestCase):
             stop.assert_called_once_with(library.Process.return_value, library)
         self.assertFalse(self.controller.running)
 
+    def test_loopback_host_uses_owned_input_pipe_and_hidden_process(self):
+        process = Mock(pid=4321)
+        process.stdin.closed = False
+        process.poll.return_value = None
+        process.wait.side_effect = lambda timeout: setattr(process.poll, "return_value", 0)
+        with patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 19001)), \
+                patch.object(runtime, "_process_library"), patch.object(runtime, "_stop_tree") as stop, \
+                patch.object(runtime.subprocess, "Popen", return_value=process) as launch:
+            self.controller.start(runtime.Settings(port=19001))
+            args, opts = launch.call_args
+            self.assertEqual(args[0], [runtime.sys.executable, str(self.root.resolve() / "scripts/launch.py"), "--port", "19001"])
+            self.assertEqual(opts["stdin"], runtime.subprocess.PIPE)
+            self.assertEqual(opts["env"]["VC_PANEL_PIPE"], "1")
+            self.assertEqual(opts["creationflags"], getattr(runtime.subprocess, "CREATE_NO_WINDOW", 0))
+            self.assertTrue(self.controller.stop())
+            process.stdin.write.assert_called_once_with(b"\n")
+            process.stdin.close.assert_called_once()
+            stop.assert_not_called()
+
+    def test_stop_does_not_kill_a_slow_dependency_install(self):
+        process = Mock(pid=1234)
+        process.stdin.closed = False
+        process.poll.return_value = None
+        process.wait.side_effect = runtime.subprocess.TimeoutExpired("launch.py", 35)
+        with patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 19001)), \
+                patch.object(runtime, "_process_library"), patch.object(runtime, "_stop_tree") as stop, \
+                patch.object(runtime.subprocess, "Popen", return_value=process):
+            self.controller.start(runtime.Settings(port=19001))
+            with self.assertRaisesRegex(RuntimeError, "已请求停止"):
+                self.controller.stop()
+            self.assertTrue(self.controller.running)
+            process.stdin.write.assert_called_once_with(b"\n")
+            stop.assert_not_called()
+
+    def test_unchanged_logs_are_not_reopened(self):
+        self.controller.runtime_directory.mkdir(parents=True)
+        path = self.controller.runtime_directory / "server.stderr.log"
+        path.write_text("first")
+        self.assertIn("first", self.controller.read_logs())
+        with patch.object(Path, "open", side_effect=AssertionError("unchanged log reopened")):
+            self.assertIn("first", self.controller.read_logs())
+        path.write_text("second line")
+        self.assertIn("second line", self.controller.read_logs())
+        path.unlink()
+        self.assertEqual(self.controller.read_logs(), "")
+
+    @unittest.skipUnless(importlib.util.find_spec("psutil"), "Requires the process controller dependency")
+    def test_hidden_launcher_fixture_receives_stop_and_writes_log(self):
+        # The fixture has no network, GUI, model or device access.
+        (self.root / "scripts/launch.py").write_text(
+            "import sys\n"
+            "print('fixture', *sys.argv[1:])\n"
+            "if sys.stdin.readline() == '\\n': print('stopped cleanly')\n", encoding="utf-8")
+        with patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 19001)):
+            self.controller.start(runtime.Settings(port=19001))
+        self.assertTrue(self.controller.stop())
+        self.assertIn("fixture --port 19001\nstopped cleanly", self.controller.read_logs())
+
     def test_open_client_requires_identity_and_uses_browser(self):
         with patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("ForeignHttp", 18888)), \
                 patch.object(runtime.webbrowser, "open") as launch:
@@ -184,6 +318,61 @@ class ControllerTests(unittest.TestCase):
                 patch.object(runtime.webbrowser, "open", return_value=False):
             with self.assertRaisesRegex(RuntimeError, "手动访问"):
                 self.controller.open_client(18888)
+
+    def test_retry_rechecks_instance_and_never_restarts_a_ready_worker(self):
+        observed = runtime.EndpointState("HostUnavailable", 19001, worker="failed", instance="owned")
+        self.controller._process = Mock()
+        self.controller._process.poll.return_value = None
+        self.controller._host_instance = "owned"
+        with patch.object(runtime.http.client, "HTTPConnection") as connection:
+            for state in (runtime.EndpointState("HostUnavailable", 19001, worker="failed", instance="other"),
+                          runtime.EndpointState("VCClientReady", 19001, worker="ready", instance="owned")):
+                with patch.object(runtime, "probe_endpoint", return_value=state), self.assertRaises(RuntimeError):
+                    self.controller.retry_worker(observed)
+            connection.assert_not_called()
+            connection.return_value.getresponse.return_value.status = 202
+            with patch.object(runtime, "probe_endpoint", side_effect=[observed, state]):
+                self.assertEqual(self.controller.retry_worker(observed), state)
+            connection.return_value.request.assert_called_once_with(
+                "POST", "/api/v1/worker/start", headers={"X-VCC-Instance": "owned"})
+            connection.return_value.close.assert_called_once()
+            self.controller._process.poll.return_value = 1
+            self.assertFalse(self.controller.owns_host(observed))
+
+    def test_native_requires_built_client_and_ready_local_host_and_passes_port(self):
+        with self.assertRaisesRegex(RuntimeError, "Build.bat"):
+            self.controller.open_native(19001)
+        packaged = self.root / "VoiceChangerNative.exe"
+        packaged.touch()
+        self.assertEqual(self.controller.native_path, packaged.resolve())
+        exe = self.root / "client/frontend/build/native-x64/VoiceChangerNative.exe"
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        with patch.object(runtime, "probe_endpoint") as probe, patch.object(runtime.subprocess, "Popen") as launch:
+            probe.return_value = runtime.EndpointState("VCClientReady", 19001, True)
+            with self.assertRaises(RuntimeError):
+                self.controller.open_native(19001)
+            launch.assert_not_called()
+            probe.return_value = runtime.EndpointState("VCClientNoModel", 19001, worker="ready")
+            launch.return_value.poll.return_value = None
+            self.controller.open_native(19001)
+            self.assertEqual(launch.call_args.args[0], [str(exe.resolve()), "--port", "19001"])
+            self.assertEqual(launch.call_args.kwargs["cwd"], exe.parent.resolve())
+            with self.assertRaisesRegex(RuntimeError, "托盘"):
+                self.controller.open_native(19001)
+            launch.assert_called_once()
+
+    def test_log_source_filters_are_independent(self):
+        self.controller.runtime_directory.mkdir(parents=True)
+        self.controller._host_log = self.root / "host.log"
+        self.controller._host_log.write_text("host events")
+        (self.controller.runtime_directory / "server.stdout.log").write_text("launcher events")
+        (self.controller.runtime_directory / "server.stderr.log").write_text("error events")
+        for i, name in enumerate(("host", "launcher", "error"), 1):
+            output = self.controller.read_logs(source=i)
+            self.assertIn(name + " events", output)
+            self.assertEqual(output.count(" events"), 1)
+        self.assertEqual(self.controller.read_logs().count(" events"), 3)
 
     def test_log_tail_is_bounded_and_tolerates_missing_files(self):
         self.assertEqual(self.controller.read_logs(), "")

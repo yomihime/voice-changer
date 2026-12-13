@@ -54,6 +54,8 @@ class ModelSlotManager:
     def update_model_info(self, newData: str):
         logger.info(f"[Voice Changer] UPDATE MODEL INFO, {newData}")
         newDataDict = json.loads(newData)
+        if newDataDict["key"] == "override_embedder":
+            raise ValueError("Use the validated Worker embedder operation")
         slotInfo = self._load_model_slot(newDataDict["slot"])
         if newDataDict["key"] == "speakers":
             setattr(slotInfo, newDataDict["key"], json.loads(newDataDict["val"]))

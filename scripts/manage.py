@@ -23,9 +23,18 @@ LOCK = ROOT / "server/requirements/windows-cuda.lock"
 GUI_LOCK = ROOT / "server/requirements/windows-gui.lock"
 VERSIONS = json.loads((ROOT / "scripts/runtime-versions.json").read_text(encoding="utf-8"))
 PACKAGE_SUPPORT_FILES = (
-    "start-windows.bat",
-    "start-client-windows.bat",
-    "server-gui-windows.bat",
+    "Start.bat",
+    "StartServer.bat",
+    "StartServerGUI.bat",
+    "StartServerLAN.bat",
+    "LICENSE",
+    "LICENSE-CLA",
+    "LICENSE-NOTICE",
+    "scripts/windows/start-windows.bat",
+    "scripts/windows/start-client-windows.bat",
+    "scripts/windows/server-gui-windows.bat",
+    "scripts/desktop.ps1",
+    "scripts/launch.py",
     "scripts/windows.ps1",
     "scripts/windows-launcher.ps1",
     "scripts/start-client.ps1",
@@ -34,20 +43,32 @@ PACKAGE_SUPPORT_FILES = (
     "scripts/server_gui/__init__.py",
     "scripts/server_gui/app.py",
     "scripts/server_gui/view.py",
+    "scripts/server_gui/i18n.py",
+    "scripts/server_gui/voice-changer.png",
+    "scripts/server_gui/diagnostics.py",
     "scripts/server_gui/runtime.py",
     "scripts/manage.py",
     "scripts/check_environment.py",
     "scripts/runtime-versions.json",
+    "host/requirements.txt",
     "server/requirements/windows-cuda.lock",
     "server/requirements/windows-gui.lock",
+    "server/worker.json",
     "docs/server-gui.md",
     "docs/windows-setup.md",
 )
+PRIVATE_NAMES = {".agent-workspace", "agents.md", "agents.override.md", ".kagent", ".architecture-refactor"}
 
 
 def run(args, *, cwd=ROOT, env=None):
     print("+", subprocess.list2cmdline([str(x) for x in args]), flush=True)
-    subprocess.run([str(x) for x in args], cwd=cwd, env=env, check=True)
+    options = {}
+    if os.environ.get("VC_GUI_DIAGNOSTIC") == "1":
+        # Forward diagnostics into the launcher's report even with a detached Windows console.
+        options.update(creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                       stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=subprocess.STDOUT)
+        options["timeout"] = 1800 if args[1:3] == ["pip", "install"] else 180
+    subprocess.run([str(x) for x in args], cwd=cwd, env=env, check=True, **options)
 
 
 def file_hash(path):
@@ -74,7 +95,7 @@ def frontend_fingerprint():
     source = ROOT / "client/demo/dist"
     digest = hashlib.sha256()
     for path in sorted(source.rglob("*")):
-        if path.is_symlink():
+        if path.is_symlink() or path.is_junction() or path.name.casefold() in PRIVATE_NAMES:
             raise RuntimeError("Linked compatibility assets are not supported")
         if path.is_file():
             digest.update(path.relative_to(source).as_posix().encode())
@@ -107,17 +128,22 @@ def build_frontend():
     (RUNTIME / "frontend.sha256").write_text(fingerprint, encoding="ascii")
 
 
-def install():
+def install(*, repair=False):
     if sys.version_info[:2] != (3, 12) or Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
-        raise RuntimeError("Run install-windows.bat to use the repository's Python 3.12 virtual environment")
+        raise RuntimeError("Run scripts/windows/install-windows.bat to create the Python 3.12 environment")
     uv = RUNTIME / "uv/uv.exe"
-    run([uv, "pip", "sync", LOCK, GUI_LOCK, "--python", sys.executable, "--require-hashes",
+    if repair and (RUNTIME / "portable/python.exe").is_file():
+        raise RuntimeError("Portable environments must be restored from the distribution.")
+    # Repair pinned packages without pruning unrelated tools in a developer's venv.
+    packages = ["install", "-r", LOCK, "-r", GUI_LOCK] if repair else ["sync", LOCK, GUI_LOCK]
+    run([uv, "pip", *packages, "--python", sys.executable, "--require-hashes",
          "--index", VERSIONS["torch_index"], "--index-strategy", "unsafe-best-match"])
     run([uv, "pip", "check", "--python", sys.executable])
-    build_frontend()
+    if not repair:
+        build_frontend()
     check()
     (RUNTIME / "installed.sha256").write_text(file_hash(LOCK), encoding="ascii")
-    print("Installation verified. Run start-windows.bat.")
+    print("Installation verified. Run Start.bat.")
 
 
 def gui_dependencies_ready():
@@ -145,8 +171,11 @@ def install_gui():
         raise RuntimeError("Voice Changer Server GUI dependency verification failed.")
 
 
-def check():
-    run([sys.executable, ROOT / "scripts/check_environment.py"], cwd=ROOT / "server")
+def check(python=sys.executable, root=ROOT):
+    # Imports may create a log and temp directories. Keep them outside server data and the ZIP.
+    with tempfile.TemporaryDirectory(prefix="vc-check-") as directory:
+        run([python, "-I", "-B", root / "scripts/check_environment.py"], cwd=directory,
+            env={**os.environ, "NUMBA_CACHE_DIR": directory})
 
 
 def ensure_installed():
@@ -184,9 +213,19 @@ def start(extra):
 
 
 def copy_tree(source, destination):
-    shutil.copytree(source, destination,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git", ".ruff_cache"),
-                    dirs_exist_ok=True)
+    def excluded(directory, names):
+        skip = shutil.ignore_patterns("__pycache__", "*.pyc", ".git", ".ruff_cache")(directory, names)
+        for name in names:
+            path = Path(directory) / name
+            if name.casefold() in PRIVATE_NAMES:
+                skip.add(name)
+            elif path.is_symlink() or path.is_junction():
+                raise RuntimeError(f"Refusing linked package input: {path}")
+        return skip
+
+    if Path(source).is_symlink() or Path(source).is_junction():
+        raise RuntimeError(f"Refusing linked package source: {source}")
+    shutil.copytree(source, destination, ignore=excluded, dirs_exist_ok=True)
 
 
 def prune_portable_runtime(portable):
@@ -209,14 +248,39 @@ def prune_portable_runtime(portable):
 
 def application_files():
     """Allowlist application sources; never traverse user model/config folders."""
-    files = list((ROOT / "server").glob("*.py"))
+    files = [ROOT / "host" / name for name in
+             ("__init__.py", "__main__.py", "gateway.py", "supervisor.py", "windows_job.py", "lan.py")]
+    files.extend(ROOT / "server" / name for name in
+                 ("MMVCServerSIO.py", "Exceptions.py", "GetModelInfo.py", "const.py", "vcc_worker.py",
+                  "voice_changer/RVC/embedder/whisper/assets/mel_filters.npz"))
     for name in ("data", "downloader", "mods", "restapi", "sio", "voice_changer", "tools"):
-        files.extend((ROOT / "server" / name).rglob("*"))
-    files.extend((ROOT / "third_party/rvc").rglob("*"))
-    allowed = {".py", ".json", ".txt", ".md", ".patch", ".yaml", ".yml", ".toml"}
-    return sorted({p for p in files if p.is_file() and not p.is_symlink()
-                   and "__pycache__" not in p.parts
-                   and (p.suffix.lower() in allowed or p.name in {"LICENSE", "README"})})
+        files.extend((ROOT / "server" / name).rglob("*.py"))
+    vendor = ROOT / "third_party/rvc"
+    for pattern in ("**/*.py", "LICENSE", "README.upstream.md", "UPSTREAM.md", "vendor-manifest.json",
+                    "configs/**/*.json", "i18n/locale/*.json", "patches/*.patch", "patches/*.md",
+                    "requirements-upstream-*.txt"):
+        files.extend(vendor.glob(pattern))
+    return sorted({p for p in files if p.is_file() and p.resolve() == p
+                   and not any(part.startswith(".") or part.casefold() in PRIVATE_NAMES
+                               for part in p.relative_to(ROOT).parts)})
+
+
+def verify_archive(path, manifest):
+    """Read each compressed entry back and verify its exact name, CRC and SHA-256."""
+    root = "vcclient-windows-cuda/"
+    expected = {root + name: digest for name, digest in manifest["files"].items()}
+    expected[root + "package-manifest.json"] = hashlib.sha256(manifest_bytes(manifest)).hexdigest()
+    with zipfile.ZipFile(path) as bundle:
+        if len(expected) != len(bundle.infolist()) or set(expected) != set(bundle.namelist()):
+            raise RuntimeError("Package file list does not match the manifest")
+        for name, digest in expected.items():
+            with bundle.open(name) as entry:
+                if hashlib.file_digest(entry, "sha256").hexdigest() != digest:
+                    raise RuntimeError(f"Archive checksum mismatch: {name}")
+
+
+def manifest_bytes(manifest):
+    return (json.dumps(manifest, indent=2) + "\n").encode()
 
 
 def build(output):
@@ -236,39 +300,47 @@ def build(output):
             raise RuntimeError("Packaging temporary directory escaped the build directory")
         stage = Path(temporary) / "vcclient-windows-cuda"
         stage.mkdir()
-        for path in application_files():
+        for path in [*application_files(), *(ROOT / name for name in PACKAGE_SUPPORT_FILES)]:
+            if path.resolve() != path:
+                raise RuntimeError(f"Refusing linked package input: {path}")
             target = stage / path.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
-        for name in PACKAGE_SUPPORT_FILES:
-            target = stage / name
+        # Never package mutable files from the running server's UI directory.
+        for name in (ROOT / "scripts/windows/browser-files.txt").read_text(encoding="utf-8").splitlines():
+            source = ROOT / "client/demo/dist" / name
+            if (Path(name).is_absolute() or source.resolve() != source
+                    or any(part.casefold() in PRIVATE_NAMES for part in Path(name).parts)):
+                raise RuntimeError(f"Invalid browser asset: {name}")
+            target = stage / ".runtime/frontend" / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / name, target)
-        for path in ROOT.glob("LICENSE*"):
-            shutil.copy2(path, stage / path.name)
-        copy_tree(RUNTIME / "frontend", stage / ".runtime/frontend")
+            shutil.copy2(source, target)
         print("Copying the portable Python runtime and dependencies...", flush=True)
         # Copy a relocatable standalone interpreter, never the absolute-path venv.
         portable = stage / ".runtime/portable"
         copy_tree(Path(sys.base_prefix), portable)
         copy_tree(Path(sys.prefix) / "Lib/site-packages", portable / "Lib/site-packages")
         prune_portable_runtime(portable)
-        (stage / "server/model_dir").mkdir(exist_ok=True)
+        for name in ("host/__main__.py", "host/__init__.py", "host/gateway.py", "host/supervisor.py",
+                     "host/windows_job.py", "server/vcc_worker.py", "server/MMVCServerSIO.py"):
+            if not (stage / name).is_file():
+                raise RuntimeError(f"Missing entry: {name}")
         # Test after relocation, before creating the distributable archive.
-        run([portable / "python.exe", stage / "scripts/check_environment.py"], cwd=stage / "server")
+        check(portable / "python.exe", stage)
         print("Creating the file manifest and ZIP archive...", flush=True)
         manifest = {"python": VERSIONS["python"], "requirementsSha256": file_hash(LOCK),
                     "guiRequirementsSha256": file_hash(GUI_LOCK),
                     "files": {p.relative_to(stage).as_posix(): file_hash(p)
                               for p in sorted(stage.rglob("*")) if p.is_file() and "__pycache__" not in p.parts}}
-        (stage / "package-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        partial = output.with_suffix(output.suffix + ".partial")
+        (stage / "package-manifest.json").write_bytes(manifest_bytes(manifest))
+        partial = output.with_suffix(output.suffix + f".{uuid.uuid4().hex}.partial")
         try:
-            with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as bundle:
-                for path in sorted(stage.rglob("*")):
-                    if path.is_file() and "__pycache__" not in path.parts:
-                        bundle.write(path, path.relative_to(Path(temporary)))
-            partial.replace(output)
+            with zipfile.ZipFile(partial, "x", zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as bundle:
+                for name in (*manifest["files"], "package-manifest.json"):
+                    bundle.write(stage / name, f"{stage.name}/{name}")
+            print("Checking archive contents...", flush=True)
+            verify_archive(partial, manifest)
+            partial.rename(output)
         finally:
             partial.unlink(missing_ok=True)
     print(f"Portable package: {output}")
@@ -278,6 +350,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("install")
+    sub.add_parser("repair")
     sub.add_parser("gui-install")
     sub.add_parser("check")
     sub.add_parser("start").add_argument("server_args", nargs=argparse.REMAINDER)
@@ -285,6 +358,8 @@ def main():
     args = parser.parse_args()
     if args.action == "install":
         install()
+    elif args.action == "repair":
+        install(repair=True)
     elif args.action == "gui-install":
         install_gui()
     elif args.action == "check":
@@ -301,6 +376,6 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         sys.exit(130)
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         sys.exit(1)
