@@ -87,6 +87,62 @@ class ModelLibraryTest(unittest.TestCase):
     def commit(self, identity):
         self.command("commit", id=identity, name=" 音声 ", description="sample\nfixture")
 
+    def test_embedder_compatibility(self):
+        from voice_changer.RVC.embedder.profiles import APPLIO, KEYS, options, resolve
+
+        params = self.manager.params
+        for field in ("hubert_base", "hubert_base_jp", "content_vec_500_onnx", "whisper_tiny"):
+            path = self.root / field
+            setattr(params, field, str(path))
+            path.touch()
+        for name in APPLIO:
+            folder = self.root / name
+            folder.mkdir()
+            (folder / "config.json").touch()
+            self.assertNotIn(name, options(params, 768))
+            (folder / "model.safetensors").touch()
+        self.assertEqual(len(KEYS), 9)
+        self.assertEqual(options(params, 256), ["hubert_base_l9fp", "contentvec", "hubert_base_japanese_l9fp"])
+        self.assertEqual(set(options(params, 768)), {k for k in KEYS if not k.endswith("_l9fp")})
+        self.assertFalse(options(params, 512))
+        self.assertIsNone(resolve(params, "../hubert_base", 768))
+        self.assertTrue(resolve(params, "contentvec", 256).project)
+        self.assertFalse(resolve(params, "contentvec", 768).project)
+
+    def test_embedder_requires_active_slot_and_successful_validation(self):
+        self.commit(self.stage({"model": checkpoint()}))
+        original = snapshot(self.root, 0)
+        def apply(key, revision=original.revision):
+            self.command("embedder", slot=0, revision=revision, override_embedder=key)
+
+        with self.assertRaisesRegex(LibraryError, "embedder_inactive"):
+            apply(None)
+        params = self.manager.params
+        params.hubert_base = str(self.root / "hubert_base.pt")
+        Path(params.hubert_base).touch()
+        params.hubert_base_jp = params.content_vec_500_onnx = params.whisper_tiny = str(self.root / "missing")
+        self.manager.settings = SimpleNamespace(modelSlotIndex=0, passThrough=False)
+        voice = SimpleNamespace(slotInfo=SimpleNamespace(slotIndex=0, embChannels=768), change_embedder=Mock())
+        reset = Mock()
+        self.manager.voiceChanger = SimpleNamespace(voiceChanger=voice, reset_stream=reset, _processing_lock=threading.RLock())
+        with self.assertRaisesRegex(LibraryError, "embedder_incompatible"):
+            apply("hubert_base_l9fp")
+        voice.change_embedder.assert_not_called()
+        voice.change_embedder.side_effect = RuntimeError("validation failed")
+        with self.assertRaisesRegex(LibraryError, "embedder_failed"):
+            apply("hubert_base_l12")
+        reset.assert_not_called()
+        self.assertEqual(snapshot(self.root, 0).revision, original.revision)
+        voice.change_embedder.side_effect = lambda key, persist: persist()
+        apply("hubert_base_l12")
+        reset.assert_called_once()
+        current = snapshot(self.root, 0)
+        self.assertEqual(current.params, {**original.params, "override_embedder": "hubert_base_l12"})
+        with self.assertRaisesRegex(LibraryError, "slot_changed"):
+            apply(None)
+        apply(None, current.revision)
+        self.assertIsNone(snapshot(self.root, 0).params["override_embedder"])
+
     def test_import_export_roundtrip(self):
         files = {"model": checkpoint(), "index": index(ivf=True), "icon": cover()}
         self.commit(self.stage(files))

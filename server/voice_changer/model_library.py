@@ -125,7 +125,7 @@ def snapshot(root, number):
     return Slot(folder, params, digest.hexdigest(), files)
 
 
-def add_revisions(model_dir, slots, backend="legacy"):
+def add_revisions(model_dir, slots, backend="legacy", params=None):
     for slot in slots:
         family = slot.get("voiceChangerType")
         if isinstance(family, str) and family in FAMILIES:
@@ -135,6 +135,9 @@ def add_revisions(model_dir, slots, backend="legacy"):
                 current = snapshot(Path(model_dir), slot["slotIndex"])
                 slot["revision"] = current.revision
                 slot["descriptor"] = current.describe(backend)
+                if params is not None and family == "RVC" and backend == "legacy":
+                    from voice_changer.RVC.embedder.profiles import options
+                    slot["embedderOptions"] = options(params, slot.get("embChannels"))
             except (LibraryError, OSError, ValueError, TypeError, KeyError):
                 # A legacy slot may have unsupported assets. Do not make
                 # the entire catalog or audio unavailable in this case.
@@ -209,12 +212,14 @@ class ModelLibrary:
                 finally:
                     self.discard()
 
-            require(op in ("move", "delete", "edit", "export", "read", "convert"))
+            require(op in ("move", "delete", "edit", "export", "read", "convert", "embedder"))
             number = slot_number(data.get("slot"))
             slot = self.current(number, data.get("revision"))
             if op in ("export", "read"):
                 return self.export(slot, data)
-            if op == "convert":
+            if op == "embedder":
+                self.change_embedder(number, slot, data)
+            elif op == "convert":
                 self.convert(slot, data)
             elif op == "edit":
                 self.edit(slot, data)
@@ -234,6 +239,35 @@ class ModelLibrary:
 
     def reload(self):
         self.manager.modelSlotManager.getAllSlotInfo(reload=True)
+
+    def change_embedder(self, number, slot, data):
+        from voice_changer.RVC.embedder.profiles import options
+
+        require("override_embedder" in data)
+        key = data["override_embedder"]
+        wrapper = self.manager.voiceChanger
+        voice = getattr(wrapper, "voiceChanger", None)
+        require(slot.params["voiceChangerType"] == "RVC" and voice is not None and
+                self.manager.settings.modelSlotIndex == number and not self.manager.settings.passThrough
+                and getattr(getattr(voice, "slotInfo", None), "slotIndex", None) == number,
+                "embedder_inactive", 409)
+        require(key is None or key in options(self.manager.params, voice.slotInfo.embChannels),
+                "embedder_incompatible", 422)
+
+        def persist():
+            self.current(number, slot.revision)
+            save_params(slot.folder, {**slot.params, "override_embedder": key})
+
+        try:
+            with wrapper._processing_lock:
+                voice.change_embedder(key, persist)
+                wrapper.reset_stream()
+        except (LibraryError, OSError):
+            raise
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).exception("RVC embedder validation failed")
+            raise LibraryError("embedder_failed", 422) from exc
 
     def inactive(self, number):
         voice = getattr(self.manager.voiceChanger, "voiceChanger", None)

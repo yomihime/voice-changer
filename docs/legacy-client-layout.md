@@ -14,6 +14,6 @@
 Server の Legacy / Official バックエンドと API は維持しますが、上流 UI に
 fork 専用の選択コントロールはありません。
 
-[C++ 版](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/native/README.md) はローカル Host に接続します。
-[Tauri 版](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/TAURI.md) は 2.x API と既存 VCC に対応し、
+[C++ 版](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/native/README.md) はローカル Host に接続します。
+[Tauri 版](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/TAURI.md) は 2.x API と既存 VCC に対応し、
 既存 VCC との接続には `LegacyVccAdapter` を使用します。

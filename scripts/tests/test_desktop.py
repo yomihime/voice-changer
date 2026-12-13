@@ -104,7 +104,7 @@ class DesktopEntryTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         (self.root / "scripts").mkdir()
-        for name in ("Start.bat", "StartServer.bat", "StartClient.bat", "Build.bat", "scripts/desktop.ps1", "scripts/windows-launcher.ps1",
+        for name in ("Start.bat", "StartServer.bat", "StartServerGUI.bat", "StartClient.bat", "Build.bat", "scripts/desktop.ps1", "scripts/windows-launcher.ps1",
                      "scripts/runtime-versions.json"):
             shutil.copyfile(ROOT / name, self.root / name)
         (self.root / "scripts/windows.ps1").write_text(
@@ -113,6 +113,12 @@ class DesktopEntryTest(unittest.TestCase):
     def run_bat(self, *args, env=None):
         return subprocess.run(["cmd.exe", "/d", "/c", *args], cwd=self.root, timeout=15,
                               text=True, capture_output=True, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+
+    def test_gui_shortcut_forwards_to_server_without_opening_a_window(self):
+        (self.root / "StartServer.bat").write_text("@echo off\necho %*\nexit /b 0\n")
+        result = self.run_bat("StartServerGUI.bat")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "-Gui")
 
     def test_missing_checkout_and_toolchain_explain_recovery(self):
         for action in ("Start.bat", "Build.bat"):

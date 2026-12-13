@@ -11,7 +11,7 @@
 
 > **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
 
-C++ 版では [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/native/README.md#リアルタイムモード)もご覧ください。
+C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/native/README.md#リアルタイムモード)もご覧ください。
 
 ソース版では `git submodule update --init client/frontend` で独立したクライアントを取得します。
 ルートの **Start.bat** をダブルクリックすると、ローカル Host と VCC Worker を起動し、Tauri Client を開きます。
@@ -23,7 +23,7 @@ C++ 版では [StartServer.bat](../StartServer.bat) の起動後に [StartClient
 | `Start.bat` | Host + Worker と Tauri Client を起動 |
 | `StartServer.bat` | Host と Worker だけを起動 |
 | `StartClient.bat` | C++ クライアントだけを起動。先にサーバーを起動しておきます |
-| `StartServer.bat -Gui` | Python のサーバー管理画面を開く。ローカルモードで「起動」を選択 |
+| [StartServerGUI.bat](../StartServerGUI.bat) | サーバー管理画面で「启动服务」を押す。旧コマンド `StartServer.bat -Gui` も利用可能 |
 | `Start.bat -ServerOnly` | サーバーのみ。Client サブモジュールや Rust は不要 |
 | `Start.bat -ClientOnly` | Client のみ。既定の接続先は `http://127.0.0.1:18888/` |
 | `Start.bat -Port 18889` | ポートを指定して両方を起動 |
@@ -41,7 +41,9 @@ Worker が失敗しても診断できるよう Host は稼働を続けます。`
 
 | 用途 | `pretrain/` 以下のファイル |
 | --- | --- |
-| Legacy の一般的な HuBERT / ContentVec | `content_vec_500.onnx` または `hubert_base.pt` |
+| Legacy の一般的な HuBERT / ContentVec | `hubert_base.pt`。標準の埋め込みモデルを先にロードするため、上書きする場合も必要です。 |
+| Legacy で ContentVec 500 を明示的に選択 | `content_vec_500.onnx`。音声変換モデルの ONNX 対応とは別です。 |
+| Applio HuBERT（任意） | `applio_japanese_hubert_base_l12/`、`applio_chinese_hubert_base_l12/`、`applio_korean_hubert_base_l12/` の各フォルダーに `config.json` と `model.safetensors` |
 | 日本語 HuBERT / Whisper を使用するモデル | それぞれ `rinna_hubert_base_jp.pt` / `whisper_tiny.pt` |
 | RMVPE / RMVPE ONNX | それぞれ `rmvpe.pt` / `rmvpe.onnx` |
 | Official の HuBERT | `rvc-upstream-hubert-base/` 内の `config.json`、`preprocessor_config.json`、`pytorch_model.bin` |
@@ -51,6 +53,8 @@ Worker が失敗しても診断できるよう Host は稼働を続けます。`
 Official モデルを初めて読み込む際に取得します。準備が済んだら直接接続用サーバーを終了し、`Start.bat` を開き直します。
 カスタム `-DataDir` では必要なファイルをその下の `pretrain/` に別途用意してください。
 共有する設定やモデルを複数のサーバーから同時に変更しないでください。
+
+RVC の特徴抽出を変更する場合は、C++ 版で変換と原音の直通を止め、Legacy で対象のモデルを読み込みます。「モデル」→「埋め込み設定」には、必要なファイルがそろい、モデルの入力次元に合う候補が表示されます。「検証して保存」で試験に成功すると、そのスロットにだけ設定が保存されます。[対応する次元と復旧動作](architecture.md#rvc-の埋め込み設定)も確認してください。
 
 テスト時は未使用ポートと新規の空ディレクトリを指定できます。`-DataDir` 指定時は既存サービスを再利用せず、
 共通ウェイトの読み取り先もそのディレクトリ内の `pretrain/` になります。相対パスの基準はプロジェクトルートです。
@@ -104,11 +108,29 @@ npm run dev
 ```
 
 接続設定と必要な Node 環境は新リポジトリの README を参照してください。
-ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/TAURI.md) を参照してください。
+ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/TAURI.md) を参照してください。
 
 ## Voice Changer Server GUI
 
-`StartServer.bat -Gui` または `scripts\windows\server-gui-windows.bat` から **Voice Changer Server** を開きます。
+[StartServerGUI.bat](../StartServerGUI.bat) から **Voice Changer Server** を開きます。
+初期表示は簡体字中国語です。「启动设置」→「使用偏好」→「界面语言」で「日本語」を選ぶと、サービスを停止せずに表示が切り替わります。英語も選べます。日本語表示では「起動設定」→「環境設定」から「表示言語」と「テーマ」を変更できます。ログやライセンス本文は原文で表示します。
+
+以下では初期表示のボタン名を使います。「启动服务」を押すとローカル Host と推論プロセスが起動します。準備ができたら「打开 C++ 客户端」または「网页版」を選択します。「启动设置」で準備完了時の自動起動を選べます。初期設定ではどちらも自動で開きません。
+
+C++ 版には現在のポートを渡します。初回は `client\frontend\native\Build.bat` を実行してください。サーバー配布版では別途用意した `VoiceChangerNative.exe` を起動用 BAT と同じディレクトリに置きます。サーバーを停止してもクライアントは終了しません。
+
+通知領域にアイコンがある場合、管理画面の「×」はウィンドウを隠します。サービスはそのまま動作します。終了するにはアイコンを右クリックして「退出控制台」を選び、この画面から起動したサービスの停止を確認します。
+
+推論プロセスの起動失敗や異常終了時には「Host / Worker」ログを確認してください。この画面で起動した Host であれば「重启推理进程」で推論プロセスだけを起動できます。変換中だった場合はクライアントから変換を開始し直してください。
+
+「启动设置」の右上にある ⓘ から、動作環境、プロジェクトと主要な GUI ライブラリのバージョンやライセンスを確認できます。
+
+「控制台」では PC 全体の CPU、メモリと NVML の GPU 0 の使用率、VRAM を 2 秒ごとに表示します。GPU 0 は推論デバイスと異なる場合があります。別欄の平均・P95 推論時間、失敗回数、確保済み VRAM は Worker の報告値です。音声デバイスとバッファの遅延は含みません。未取得の値は「—」になります。
+
+「运行日志」で検索すると更新が一時停止します。「继续更新」で再開できます。「环境检查」では依存パッケージのバージョン、Worker、重みファイル、C++ 版の有無を確認できます。サービスを停止し、「验证 CUDA 和 ONNX」を押すと合成データで GPU 動作を検証します。
+
+ソース版では同じ仮想環境を使う他のプロセスを閉じてから「修复依赖…」を選べます。確認後に uv が不足分とバージョンの異なる依存パッケージをロックファイルに合わせてインストールし、再検証します。数 GB の通信が発生する場合があります。ドライバーや重みは対象外です。ポータブル版は完全な配布パッケージから復元してください。
+
 UI は PyQt6 / qfluentwidgets のコミュニティ版を使用し、設定、プロセス管理、
 トレイ、ログ表示を提供します。新 Tauri Client とは別のサービス管理アプリです。
 

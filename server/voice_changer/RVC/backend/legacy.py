@@ -1,3 +1,4 @@
+from copy import copy
 from typing import Any, cast
 from time import perf_counter
 
@@ -19,6 +20,7 @@ from voice_changer.RVC.backend.metrics import (
 )
 from voice_changer.RVC.deviceManager.DeviceManager import DeviceManager
 from voice_changer.RVC.embedder.EmbedderManager import EmbedderManager
+from voice_changer.RVC.embedder.profiles import available, resolve
 from voice_changer.RVC.pitchExtractor.PitchExtractorManager import PitchExtractorManager
 from voice_changer.RVC.pipeline.Pipeline import Pipeline
 from voice_changer.RVC.pipeline.PipelineGenerator import createPipeline
@@ -35,6 +37,8 @@ class LegacyRvcBackend:
         self.config = config
         self.settings = config.settings
         self.pipeline: Pipeline | None = None
+        self.profile = None
+        self.active_override = None
         self.input_sample_rate = 48000
         self.output_sample_rate = 48000
         self.audio_buffer = None
@@ -50,6 +54,7 @@ class LegacyRvcBackend:
     def load_model(self) -> None:
         logger.info("[Voice Changer][RVC Backend] Loading Legacy backend")
         self._ready = False
+        self.active_override = self.profile = None
         try:
             self.pipeline = createPipeline(
                 self.config.params,
@@ -58,12 +63,58 @@ class LegacyRvcBackend:
                 self.settings.f0Detector,
             )
             self.pipeline.set_index_enabled(self.settings.indexRatio != 0)
+            key = getattr(self.config.slot, "override_embedder", None)
+            if key:
+                try:
+                    self.change_embedder(key, lambda: None)
+                except Exception:
+                    logger.exception("Saved RVC embedder unavailable, retaining the model default")
         except PipelineCreateException:
             logger.exception("[Voice Changer][RVC Backend] Legacy pipeline creation failed")
             raise
         self._reset_stream_state()
         self.metrics.reset()
         logger.info("[Voice Changer][RVC Backend] Legacy backend ready")
+
+    def change_embedder(self, key, persist):
+        """Validate with isolated stream buffers before committing the slot and swapping references."""
+        slot = self.config.slot
+        original = self.pipeline
+        if original is None:
+            raise PipelineNotInitializedException()
+        if key is None:
+            profile = None
+            candidate = EmbedderManager.loadEmbedder(slot.embedder, original.isHalf, original.device)
+        else:
+            profile = resolve(self.config.params, key, slot.embChannels)
+            if not profile or profile.channels != slot.embChannels or not available(profile):
+                raise ValueError("Unsupported embedder or missing weights")
+            candidate = EmbedderManager.override(profile, original.isHalf, original.device)
+        if original.index is not None and original.index.d != slot.embChannels:
+            raise ValueError("Incompatible retrieval index")
+
+        # Share immutable weights, but never the live feature history, SOLA or metrics.
+        trial = copy(self)
+        trial.pipeline = copy(original)
+        trial.pipeline.embedder = candidate
+        trial.pipeline.expected_channels = slot.embChannels
+        trial.profile = profile
+        trial.settings = copy(self.settings)
+        trial.settings.silentThreshold = 0
+        trial._reset_stream_state()
+        trial._ready = True
+        trial._validating = True
+        audio = (4096 * np.sin(2 * np.pi * 220 * np.arange(9600) / 48000)).astype(np.int16)
+        output = trial._infer(RvcInferenceRequest(audio, 480, 480, 48000, 48000))
+        if not output.size or not np.isfinite(output).all():
+            raise ValueError("Embedder inference failed")
+        persist()
+        original.embedder = candidate
+        EmbedderManager.currentEmbedder = candidate
+        self.profile = profile
+        self.active_override = key
+        self._reset_stream_state()
+        self.metrics.reset()
 
     def unload_model(self) -> None:
         self._ready = False
@@ -289,8 +340,8 @@ class LegacyRvcBackend:
                     if self.settings.silenceFront
                     else 0.0
                 ),
-                self.config.slot.embOutputLayer,
-                self.config.slot.useFinalProj,
+                self.profile.layer if self.profile else self.config.slot.embOutputLayer,
+                self.profile.project if self.profile else self.config.slot.useFinalProj,
                 repeat,
                 self.settings.protect,
                 out_size,
@@ -306,6 +357,8 @@ class LegacyRvcBackend:
                 ),
             )
         except DeviceCannotSupportHalfPrecisionException:
+            if getattr(self, "_validating", False):
+                raise
             logger.warning(
                 "[Voice Changer][RVC Backend] Legacy half precision failed; retrying fp32"
             )
@@ -320,6 +373,7 @@ class LegacyRvcBackend:
         device = str(self.pipeline.device) if self.pipeline is not None else None
         return {
             **pipeline_info,
+            "activeEmbedderOverride": self.active_override,
             **self.metrics.snapshot(),
             **(
                 cuda_memory_snapshot(self.pipeline.device)

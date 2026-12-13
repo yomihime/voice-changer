@@ -25,6 +25,7 @@ VERSIONS = json.loads((ROOT / "scripts/runtime-versions.json").read_text(encodin
 PACKAGE_SUPPORT_FILES = (
     "Start.bat",
     "StartServer.bat",
+    "StartServerGUI.bat",
     "LICENSE",
     "LICENSE-CLA",
     "LICENSE-NOTICE",
@@ -41,6 +42,9 @@ PACKAGE_SUPPORT_FILES = (
     "scripts/server_gui/__init__.py",
     "scripts/server_gui/app.py",
     "scripts/server_gui/view.py",
+    "scripts/server_gui/i18n.py",
+    "scripts/server_gui/voice-changer.png",
+    "scripts/server_gui/diagnostics.py",
     "scripts/server_gui/runtime.py",
     "scripts/manage.py",
     "scripts/check_environment.py",
@@ -57,7 +61,13 @@ PRIVATE_NAMES = {".agent-workspace", "agents.md", "agents.override.md", ".kagent
 
 def run(args, *, cwd=ROOT, env=None):
     print("+", subprocess.list2cmdline([str(x) for x in args]), flush=True)
-    subprocess.run([str(x) for x in args], cwd=cwd, env=env, check=True)
+    options = {}
+    if os.environ.get("VC_GUI_DIAGNOSTIC") == "1":
+        # Forward diagnostics into the launcher's report even with a detached Windows console.
+        options.update(creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                       stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=subprocess.STDOUT)
+        options["timeout"] = 1800 if args[1:3] == ["pip", "install"] else 180
+    subprocess.run([str(x) for x in args], cwd=cwd, env=env, check=True, **options)
 
 
 def file_hash(path):
@@ -117,14 +127,19 @@ def build_frontend():
     (RUNTIME / "frontend.sha256").write_text(fingerprint, encoding="ascii")
 
 
-def install():
+def install(*, repair=False):
     if sys.version_info[:2] != (3, 12) or Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
         raise RuntimeError("Run scripts/windows/install-windows.bat to create the Python 3.12 environment")
     uv = RUNTIME / "uv/uv.exe"
-    run([uv, "pip", "sync", LOCK, GUI_LOCK, "--python", sys.executable, "--require-hashes",
+    if repair and (RUNTIME / "portable/python.exe").is_file():
+        raise RuntimeError("Portable environments must be restored from the distribution.")
+    # Repair pinned packages without pruning unrelated tools in a developer's venv.
+    packages = ["install", "-r", LOCK, "-r", GUI_LOCK] if repair else ["sync", LOCK, GUI_LOCK]
+    run([uv, "pip", *packages, "--python", sys.executable, "--require-hashes",
          "--index", VERSIONS["torch_index"], "--index-strategy", "unsafe-best-match"])
     run([uv, "pip", "check", "--python", sys.executable])
-    build_frontend()
+    if not repair:
+        build_frontend()
     check()
     (RUNTIME / "installed.sha256").write_text(file_hash(LOCK), encoding="ascii")
     print("Installation verified. Run Start.bat.")
@@ -334,6 +349,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("install")
+    sub.add_parser("repair")
     sub.add_parser("gui-install")
     sub.add_parser("check")
     sub.add_parser("start").add_argument("server_args", nargs=argparse.REMAINDER)
@@ -341,6 +357,8 @@ def main():
     args = parser.parse_args()
     if args.action == "install":
         install()
+    elif args.action == "repair":
+        install(repair=True)
     elif args.action == "gui-install":
         install_gui()
     elif args.action == "check":
@@ -357,6 +375,6 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         sys.exit(130)
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         sys.exit(1)

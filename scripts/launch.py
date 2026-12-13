@@ -73,8 +73,8 @@ def open_client(options):
 def show_weight_guidance(data_dir):
     weights = data_dir / "pretrain"
     missing = []
-    if not any((weights / name).is_file() for name in ("content_vec_500.onnx", "hubert_base.pt")):
-        missing.append("Legacy: content_vec_500.onnx or hubert_base.pt")
+    if not (weights / "hubert_base.pt").is_file():
+        missing.append("Legacy: hubert_base.pt (content_vec_500.onnx alone is not supported)")
     if not (weights / "rmvpe.pt").is_file():
         missing.append("RMVPE: rmvpe.pt")
     if not all((weights / "rvc-upstream-hubert-base" / name).is_file()
@@ -116,7 +116,9 @@ def launch(options, stop=None):
         return
     data_dir = (options.data_dir or manage.ROOT / "server").resolve()
     show_weight_guidance(data_dir)
-    instance_id = str(uuid.uuid4())
+    # The panel creates an ID for this launch only. A reused Host keeps its own ID.
+    requested = os.environ.pop("VC_PANEL_INSTANCE", "") if stop is not None else ""
+    instance_id = str(uuid.UUID(requested)) if requested else str(uuid.uuid4())
     command = [sys.executable, "-m", "host", "--port", str(port), "--instance-id", instance_id,
                "--watch-stdin", "--worker-python", sys.executable,
                "--data-dir", str(data_dir),

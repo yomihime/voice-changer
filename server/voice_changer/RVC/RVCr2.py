@@ -221,6 +221,14 @@ class RVCr2(VoiceChangerModel):
                 return False
             return True
 
+    def change_embedder(self, key, persist):
+        with self._lifecycle_lock:
+            if self.backend.name != "legacy" or not self.backend.get_model_info().get("ready"):
+                raise ValueError("Legacy RVC is not ready")
+            self.backend.change_embedder(key, persist)
+            self.slotInfo.override_embedder = key
+            self._stream_generation += 1
+
     def get_stream_generation(self):
         """Changes when stream history is invalidated, independently of acceptance."""
         with self._lifecycle_lock:

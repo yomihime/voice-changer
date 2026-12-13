@@ -36,6 +36,7 @@ class RVCModelSlot(ModelSlot):
     useFinalProj: bool = True
     deprecated: bool = False
     embedder: EmbedderType = "hubert_base"
+    override_embedder: str | None = None
 
     sampleId: str = ""
     speakers: dict = field(default_factory=lambda: {0: "target"})

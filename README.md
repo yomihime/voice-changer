@@ -1,5 +1,7 @@
 # VCClient
 
+<img src="scripts/server_gui/voice-changer.png" width="96" height="96" alt="Voice Changer Server">
+
 Windows 向けのリアルタイム変声アプリです。RVC の変換をローカルサーバーで実行します。用途に合わせて C++ 版または Tauri 版を選択してください。
 
 ## はじめに
@@ -12,17 +14,30 @@ git submodule update --init client/frontend
 
 | 目的 | ルートで実行するファイル |
 | --- | --- |
-| C++ 版で変声・録音 | [StartServer.bat](StartServer.bat) でサーバーを起動し、[StartClient.bat](StartClient.bat) でクライアントを開く |
+| 画面からサーバーと C++ 版を起動 | [StartServerGUI.bat](StartServerGUI.bat) を開き、「启动服务」→「打开 C++ 客户端」。初回は先に C++ 版をビルドします |
+| サーバーと C++ 版を個別に起動 | [StartServer.bat](StartServer.bat) → [StartClient.bat](StartClient.bat) |
 | Tauri 版とサーバーを同時に起動 | [Start.bat](Start.bat) |
-| サーバー管理画面を開く | `StartServer.bat -Gui` |
-| C++ 版を再ビルド | `client\frontend\native\Build.bat` |
+| C++ 版をビルド・更新 | `client\frontend\native\Build.bat` |
 | サーバー ZIP と Tauri 版 EXE・インストーラーを作成 | [Build.bat](Build.bat) |
 
-**C++ 版**　初回は Visual Studio の C++ ビルド環境が必要です。起動後に「模型设置」でモデルを選び、F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/native/README.md) にバッファーの調整やモデル管理の手順があります。
+**サーバー管理画面**　ローカルモードでは、起動後に C++ 版やブラウザー版を自動で開くように設定できます。推論が止まったときは、[管理画面の使い方](docs/windows-setup.md#voice-changer-server-gui)に沿ってログと環境を確認し、必要に応じて Worker だけを再起動できます。
 
-**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/TAURI.md) も参照してください。
+**C++ 版**　初回のビルドには Visual Studio の C++ ビルド環境が必要です。F5 で接続を確認し、「模型设置」でモデルを選んで F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/native/README.md) ではバッファーの調整や RVC の埋め込み設定も説明しています。
 
-同じサーバーで複数のクライアントから同時に変声しないでください。クライアントを終了してもサーバーは動作を続けます。サーバーを起動したコンソールで Enter を押すと、そのコンソールが起動したサービスを停止できます。
+**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/TAURI.md) も参照してください。
+
+同じサーバーで複数のクライアントから同時に変声しないでください。クライアントを終了してもサーバーは動作を続けます。サーバーを止めるには、管理画面で停止するか、起動したコンソールで Enter を押します。
+
+### 日本語表示に切り替える
+
+初期表示はどちらも簡体字中国語です。「界面语言」で「日本語」を選ぶと、以降は日本語で表示されます。
+
+| アプリ | 設定の場所 | 保存先 |
+| --- | --- | --- |
+| サーバー管理画面 | 「启动设置」→「使用偏好」 | `.runtime/server-gui/settings.json` |
+| C++ 版 | 変換を停止し、右上の歯車を開く | 実行ファイルの隣の `config/client.json` |
+
+簡体字中国語・日本語・英語の選択と、テーマ（システムに従う・ライト・ダーク）はアプリごとに自動保存されます。各画面の ⓘ から動作環境とライセンスを確認できます。
 
 > **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
 
@@ -40,7 +55,6 @@ git submodule update --init client/frontend
 ## ドキュメント
 
 - [デスクトップ版 voice-changer-client](https://github.com/yomihime/voice-changer-client)：`client/frontend` 子モジュールで参照し、開発・ビルド・Tauri 2 パッケージ作成はそのリポジトリ内で行います。
-
 - [インストール・起動・パッケージ作成](docs/windows-setup.md)
 - [ドキュメント一覧・ディレクトリ案内](docs/README.md)
 - [現在の構成と開発方針](docs/architecture.md)

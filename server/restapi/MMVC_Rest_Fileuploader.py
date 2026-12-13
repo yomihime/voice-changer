@@ -67,7 +67,8 @@ class MMVC_Rest_Fileuploader:
             info["occupiedModelSlots"] = sorted(int(entry.name) for entry in os.scandir(model_dir)
                 if entry.name.isdecimal() and 0 <= int(entry.name) < 500) if os.path.isdir(model_dir) else []
             json_compatible_item_data = jsonable_encoder(info)
-            add_revisions(model_dir, json_compatible_item_data["modelSlots"], info.get("rvcBackend", "legacy"))
+            add_revisions(model_dir, json_compatible_item_data["modelSlots"], info.get("rvcBackend", "legacy"),
+                          self.voiceChangerManager.params)
             return JSONResponse(content=json_compatible_item_data)
         except Exception as e:
             print("[Voice Changer] get_info ex:", e)

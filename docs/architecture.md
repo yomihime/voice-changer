@@ -7,7 +7,10 @@
 ```mermaid
 flowchart TD
     Start[Start.bat] --> Launcher[scripts/launch.py]
-    Server[StartServer.bat / Python GUI ローカル] --> Launcher
+    Server[StartServer.bat] --> Launcher
+    GUI[StartServerGUI.bat] -->|ローカルモード| Launcher
+    GUI -->|準備完了後にポートを渡す| Native
+    GUI -->|LAN モード| LAN[互換サーバー]
     Native[C++ / WASAPI] -->|WinHTTP / セッション| Host
     Launcher -->|新規起動と終了管理| Host
     Launcher -->|接続先を指定| Client[Tauri 2 / WebView2]
@@ -31,12 +34,18 @@ flowchart TD
     Supervisor -->|起動・状態取得・終了| WorkerProcess
 ```
 
+### サーバー管理画面
+
+[StartServerGUI.bat](../StartServerGUI.bat) は PyQt6 の管理画面を開きます。ローカルモードでは、この画面が起動した Host のインスタンスを確認してから Worker の再起動を要求します。既存サービスに接続した場合も状態を確認できますが、停止や再起動はできません。LAN モードは従来の互換サーバーを直接起動するため、C++ 版の接続にはローカルモードを使います。
+
+[システム資源の計測](../scripts/server_gui/diagnostics.py)と Worker の推論統計は別の情報です。前者は PC 全体の負荷と NVIDIA の GPU 0 を対象とします。後者は Worker が報告した推論時間や確保済み VRAM を示します。音声が遅れる場合は C++ 版のバッファー推移と RTF も確認してください。
+
 ### クライアント
 
 [voice-changer-client](https://github.com/yomihime/voice-changer-client) は `client/frontend/` に配置する独立した Git サブモジュールです。
 
-- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカル Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
-- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
+- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカル Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
+- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
 
 従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) はサーバー ZIP と Tauri の EXE・インストーラーを別々に作成します。
 
@@ -70,16 +79,26 @@ Worker が停止していても管理 API は使用できます。変声処理�
 
 Client Device の VCC 互換通信はモノラル Int16 PCM を Base64 にして HTTP で送ります。事前処理と実際の入力を分け、ストリームの世代と連番で古い応答や重複を検出します。主出力とモニターにはそれぞれ独立したゲインがあります。メーターはアプリ内の電平を示し、機器から聞こえる音量は測定しません。
 
-RVC の音声処理では `VoiceChangerV2` が SOLA とクロスフェードを担当します。Legacy / Official は推論実装の選択です。現在の Official は VCC Worker 内のアダプターで、独立した配布用プラグインの作成は今後の課題です。QFluent 管理画面はローカル接続で Host を経由し、LAN モードで互換サーバーを直接起動します。
+RVC の音声処理では `VoiceChangerV2` が SOLA とクロスフェードを担当します。Legacy / Official は推論実装の選択です。現在の Official は VCC Worker 内のアダプターで、独立した配布用プラグインの作成は今後の課題です。
 
 ## ネイティブ版のモデル管理
 
-起動順は `StartServer.bat`、`StartClient.bat` です。[操作手順](https://github.com/yomihime/voice-changer-client/blob/39f54b087b7131cc06004f6d4e80277cdf6841f0/native/README.md)も参照してください。
+管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/fa5f8fd721264582793c764400780a0c3fbf6724/native/README.md)も参照してください。
 
 - Worker が `/info` の `clientCapabilities.modelFormats` で登録可能な形式を通知します。各スロットの `descriptor` にモデルの種類、形式、バージョン、精度、対応バックエンド、調整項目、変換可能な精度を返します。実行中のプロバイダーと入力の受け渡し方法は `pipelineInfo.inferencer` で確認できます。
 - C++ 版はモデルとバックエンドの組み合わせに応じて操作を制限します。Legacy は対応する RVC PTH と ONNX、Official は対応する RVC PTH を扱います。選択したモデルで無効な設定はプリセットからも復元しません。古いサーバーには従来の操作だけを表示します。
 - モデル管理には Host の排他セッションと `POST /api/v1/session/models` を使用します。変換時には Worker が元スロットのリビジョンと出力先の空きを確認し、CPU で変換します。専用の作業ディレクトリでモデルと関連ファイルを検査した後、再度両スロットを確認して新しいスロットに登録します。元の登録と読み込み中のモデルを保持します。
 - [モデル種別の登録表](../server/voice_changer/model_families.py)には RVC と BeatriceV2 があります。追加時には種別ごとにメタデータ、ファイル検査、関連リソース、変換可否を定義します。推論側の読み込みとストリーム処理、クライアント側のモデル選択とパラメーター表示も個別に実装・検証してください。未対応のスロットは占有中として扱います。
+
+### RVC の埋め込み設定
+
+Legacy では、入力音声から特徴を抽出するモデルをスロットごとに変更できます。変換用の重みや検索インデックスは書き換えません。学習時と異なる特徴を使うと音色や発音が変わるため、通常はモデルの既定値から試してください。
+
+1. Worker が[候補の定義](../server/voice_changer/RVC/embedder/profiles.py)とローカルのファイルを照合し、`embedderOptions` で通知します。標準と日本語の HuBERT は 256 次元で L9 と最終射影、768 次元で L12 を使います。ContentVec 500 は両方、Whisper Tiny と Applio HuBERT は 768 次元に対応します。
+2. C++ 版は選択した識別子とスロットのリビジョンを送ります。[モデル管理処理](../server/voice_changer/model_library.py)が現在のスロットとバックエンドを確認します。ウェイトのパスは Worker が決定します。
+3. [Legacy](../server/voice_changer/RVC/backend/legacy.py) は検索インデックスの次元を確認し、変換履歴を分離して合成音で試験します。成功後に `override_embedder` を保存して切り替え、クライアントが保存値と実際の適用値を再取得します。試験に失敗した場合は変更前の設定を維持します。
+
+再読み込み時に保存済みの候補が使えない場合はモデルの標準設定で動作します。再度使うには必要なファイルを[共通ウェイトの配置先](windows-setup.md)に戻して読み込み直します。上書きを解除するには既定値を選んで保存します。
 
 ### 静的 INT8 と Beatrice 2
 

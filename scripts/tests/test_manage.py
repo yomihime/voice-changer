@@ -62,9 +62,13 @@ class DistributionBoundaryTest(unittest.TestCase):
         self.assertNotIn("start-frontend-windows.bat", manage.PACKAGE_SUPPORT_FILES)
 
     def test_server_gui_is_packaged(self):
+        self.assertIn("StartServerGUI.bat", manage.PACKAGE_SUPPORT_FILES)
         self.assertIn("scripts/windows/server-gui-windows.bat", manage.PACKAGE_SUPPORT_FILES)
         self.assertIn("scripts/server-gui.ps1", manage.PACKAGE_SUPPORT_FILES)
         for name in ("scripts/server_gui.py", "scripts/server_gui/app.py", "scripts/server_gui/view.py",
+                     "scripts/server_gui/i18n.py",
+                     "scripts/server_gui/voice-changer.png",
+                     "scripts/server_gui/diagnostics.py",
                      "scripts/server_gui/runtime.py", "scripts/server_gui/__init__.py",
                      "server/requirements/windows-gui.lock", "docs/server-gui.md"):
             self.assertIn(name, manage.PACKAGE_SUPPORT_FILES)
@@ -166,6 +170,21 @@ class DistributionBoundaryTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "build failed"):
                     manage.install()
             self.assertFalse((root / ".runtime/installed.sha256").exists())
+
+    def test_repair_installs_pins_without_sync_or_rebuilding_frontend(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (patch.object(manage, "ROOT", root), patch.object(manage, "RUNTIME", root),
+                  patch.object(manage.sys, "prefix", str(root / ".venv")),
+                  patch.object(manage.sys, "version_info", (3, 12)), patch.object(manage, "run") as run,
+                  patch.object(manage, "check") as check, patch.object(manage, "build_frontend") as build):
+                manage.install(repair=True)
+                command = run.call_args_list[0].args[0]
+                self.assertEqual(command[1:7], ["pip", "install", "-r", manage.LOCK, "-r", manage.GUI_LOCK])
+                self.assertIn("--require-hashes", command)
+                build.assert_not_called()
+                check.assert_called_once()
+                self.assertTrue((root / "installed.sha256").is_file())
 
     def test_existing_install_leaves_current_compatibility_assets(self):
         with tempfile.TemporaryDirectory() as directory:

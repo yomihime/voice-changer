@@ -193,6 +193,10 @@ class Pipeline(object):
 
             # embedding
             feats = self.extractFeatures(feats, embOutputLayer, useFinalProj)
+            expected = getattr(self, "expected_channels", None)
+            if expected and (feats.ndim != 3 or feats.shape[0] != 1 or feats.shape[2] != expected or
+                             not feats.shape[1] or not torch.isfinite(feats).all()):
+                raise ValueError("Incompatible RVC embedder output")
             # Retrieval replaces feats below. Keep the unmodified embedding
             # for unvoiced regions only when a pitch track is available.
             original = feats if search_index and protect < 0.5 and pitchf is not None else None
@@ -227,6 +231,11 @@ class Pipeline(object):
 
             # ピッチサイズ調整
             p_len = audio_pad.shape[0] // self.window
+            # Whisper uses a padded convolution. An odd number of 10 ms frames
+            # can yield one extra frame after 2x interpolation.
+            if pitch is not None and pitchf is not None:
+                p_len = min(p_len, pitch.shape[1], pitchf.shape[1])
+            feats = feats[:, :p_len]
             if feats.shape[1] < p_len:
                 p_len = feats.shape[1]
                 if pitch is not None and pitchf is not None:
@@ -241,7 +250,7 @@ class Pipeline(object):
             # pitchffの作り方の疑問はあるが、本家通りなので、このまま使うことにする。
             # https://github.com/w-okada/voice-changer/pull/276#issuecomment-1571336929
             if original is not None:
-                dry = F.interpolate(original.transpose(1, 2), scale_factor=2).transpose(1, 2)
+                dry = F.interpolate(original.transpose(1, 2), scale_factor=2).transpose(1, 2)[:, :feats_len]
                 mix = torch.where(pitchf >= 1, 1.0, protect).unsqueeze(-1)
                 feats = (feats * mix + dry * (1 - mix)).to(feats.dtype)
             # apply silent front for inference
