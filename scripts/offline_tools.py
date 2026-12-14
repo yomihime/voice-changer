@@ -1,0 +1,130 @@
+"""Resolve trusted local tools and assemble a new Windows venv from locked wheels."""
+
+from hashlib import file_digest
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import tempfile
+
+
+PYTHON = "3.12.14"
+UV = "0.12.7"
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+PYTHON_PROBE = (
+    "import sys, sysconfig; "
+    "print(sys.implementation.name, sys.version.split()[0], sys.platform, sysconfig.get_platform())"
+)
+
+
+def _sha256(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def _select(name, candidates, explicit):
+    for path in candidates:
+        if path.is_file():
+            return path.resolve(), "managed"
+    if explicit is None or not explicit.is_absolute() or not explicit.is_file():
+        raise ValueError(f"Missing {name}. Supply an absolute --{name} executable path.")
+    return explicit.resolve(), "explicit"
+
+
+def _run(args, cwd, timeout=20):
+    # In particular never inherit UV_TARGET, UV_SYSTEM_PYTHON, UV_FIND_LINKS,
+    # virtual environment selectors, Python paths or arbitrary user configuration.
+    env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
+    env.update({key: str(cwd) for key in ("TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "USERPROFILE")})
+    result = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                            encoding="utf-8", errors="replace", timeout=timeout, creationflags=HIDDEN)
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()[-1500:]
+        raise RuntimeError(f"{Path(args[0]).name} failed ({result.returncode}): {detail}")
+    return result.stdout.strip()
+
+
+def managed_paths(root: Path):
+    return {
+        "python": (root / "_runtime/python.exe",
+                   root / f".runtime/python/cpython-{PYTHON}-windows-x86_64-none/python.exe"),
+        "uv": (root / "_runtime/uv.exe", root / ".runtime/uv/uv.exe"),
+    }
+
+
+def resolve(root: Path, python: Path | None = None, uv: Path | None = None) -> dict:
+    """Resolve each tool independently. A broken managed tool is an error."""
+    paths = managed_paths(root)
+    python, python_source = _select("python", paths["python"], python)
+    uv, uv_source = _select("uv", paths["uv"], uv)
+    with tempfile.TemporaryDirectory() as temp:
+        if _run([python, "-I", "-S", "-B", "-c", PYTHON_PROBE], temp) != f"cpython {PYTHON} win32 win-amd64":
+            raise ValueError(f"Expected CPython {PYTHON} Windows x64: {python}")
+        if _run([uv, "--version"], temp).split()[:2] != ["uv", UV]:
+            raise ValueError(f"Expected uv {UV}: {uv}")
+    return dict(python=str(python), python_source=python_source, python_version=PYTHON,
+                python_sha256=_sha256(python), uv=str(uv), uv_source=uv_source,
+                uv_version=UV, uv_sha256=_sha256(uv))
+
+
+def locked_hashes(lock: Path) -> dict[tuple[str, str], set[str]]:
+    """Parse the generated lock into normalized name/version pairs and SHA-256 sets."""
+    pins = {}
+    names = set()
+    tokens = []
+    for line in lock.read_text(encoding="utf-8-sig").splitlines():
+        line = line.partition("#")[0].strip()
+        if not line:
+            continue
+        tokens.extend(line.removesuffix("\\").split())
+        if line.endswith("\\"):
+            continue
+        if (len(tokens) < 2 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*==[0-9][A-Za-z0-9.+_-]*", tokens[0])
+                or not all(re.fullmatch(r"--hash=sha256:[0-9a-f]{64}", value) for value in tokens[1:])):
+            raise ValueError("Offline lock requires exact package versions and SHA-256 hashes only")
+        name, version = tokens[0].split("==")
+        name = re.sub(r"[-_.]+", "-", name.lower())
+        if name in names:
+            raise ValueError(f"Duplicate pin in offline lock: {name}")
+        names.add(name)
+        pins[name, version] = {value.removeprefix("--hash=sha256:") for value in tokens[1:]}
+        tokens.clear()
+    if tokens or not pins:
+        raise ValueError("Empty or incomplete offline lock")
+    return pins
+
+
+def assemble(tools: dict, wheel_dir: Path, lock: Path, destination: Path) -> None:
+    """The installer owns the unique staging directory and its cleanup on failure."""
+    requirements = locked_hashes(lock)
+    if wheel_dir.is_symlink() or wheel_dir.is_junction():
+        raise ValueError(f"Linked wheel directory: {wheel_dir}")
+    for path in wheel_dir.iterdir():
+        info = path.lstat()
+        if (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or not stat.S_ISREG(info.st_mode) or path.suffix != ".whl"):
+            raise ValueError(f"Expected a local directory of regular wheels: {path}")
+    for name in ("python", "uv"):
+        path = Path(tools[name])
+        if not path.is_absolute() or _sha256(path) != tools[f"{name}_sha256"]:
+            raise ValueError(f"Offline tool changed: {name}")
+
+    destination = destination.absolute()
+    destination.mkdir(parents=True)
+    interpreter = destination / "Scripts/python.exe"
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+        pins = Path(temp) / "requirements.txt"
+        # Never pass raw requirements (potentially containing directives) to uv.
+        with pins.open("w", encoding="ascii") as stream:
+            for (name, version), hashes in requirements.items():
+                options = " ".join(f"--hash=sha256:{digest}" for digest in sorted(hashes))
+                print(f"{name}=={version} {options}", file=stream)
+        uv = [tools["uv"], "--offline", "--no-config", "--no-python-downloads", "--no-cache", "--no-progress"]
+        _run([*uv, "venv", "--no-project", "--no-index", "--python", tools["python"], destination], temp)
+        # The lock lists the entire closure. Do not follow direct references in
+        # wheel metadata. Check dependency completeness separately after install.
+        _run([*uv, "pip", "install", "--python", interpreter, "--no-index", "--find-links", wheel_dir.resolve().as_uri(),
+              "--only-binary", ":all:", "--no-deps", "--require-hashes", "--link-mode", "copy", "-r", pins],
+             temp, timeout=1800)
+        _run([*uv, "pip", "check", "--python", interpreter], temp, timeout=120)

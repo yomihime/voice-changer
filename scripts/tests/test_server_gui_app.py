@@ -2,6 +2,8 @@
 
 import os
 from pathlib import Path
+import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -67,6 +69,246 @@ class ServerUiTests(unittest.TestCase):
         window.refresh_timer.stop()
         self.windows.append(window)
         return window
+
+    def launcher_window(self, version="", packages=()):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name).resolve()
+        (root / "_runtime").mkdir()
+        (root / "_runtime/python.exe").touch()
+        service = Mock()
+        service.data_root.return_value = root / "data"
+        service.components.return_value = dict(
+            version=version, can_rollback=bool(version), packages=list(packages),
+            data_dir=str(root / "data"), missing_resources=["hubert_base.pt", "rmvpe.pt"],
+        )
+        self.enterContext(patch.dict(sys.modules, {"vcctl": service}))
+        self.enterContext(patch.object(gui, "probe_endpoint", return_value=EndpointState("Closed", 18888)))
+        self.enterContext(patch.object(gui, "sample_system", return_value=("", [])))
+        self.enterContext(patch.object(gui, "read_settings", return_value=Settings(bind_lan=True, open_client=True)))
+        with patch.object(gui.ServerWindow, "_create_tray"):
+            window = gui.ServerWindow(root)
+        self.windows.append(window)
+        window.refresh_timer.stop()
+        window.resize(window.minimumSize())
+        window.show()
+        self.qt.processEvents()
+        self.wait_for(lambda: not window._workers)
+        service.components.assert_called_with(root)
+        return window, service
+
+    def test_launcher_empty_state_and_host_only(self):
+        window, service = self.launcher_window()
+        self.assertIs(window.stackedWidget.currentWidget(), window.env_page)
+        self.assertEqual(window.data_path.text(), str(window.root / "data"))
+        self.assertIn("hubert_base.pt", window.resource_note.text())
+        self.assertTrue(window.active_runtime.isHidden())
+        self.assertIn("引擎包和运行环境包", window.package_note.text())
+        self.assertIn("只需更新引擎包", window.package_note.text())
+        self.assertFalse(window.install_button.isEnabled())
+        self.assertFalse(window.rollback_button.isEnabled())
+        self.assertTrue(window.zip_button.isEnabled())
+        self.assertTrue(window.start_button.isEnabled())
+        self.assertFalse(window.settings.bind_lan or window.settings.open_client)
+        self.assertFalse(window.lan_switch.isEnabled())
+        self.assertFalse(window.auto_client.items[1].isEnabled)
+        window.back_button.click()
+        self.wait_for(lambda: not window._workers)
+        with patch.object(gui.ServerController, "running", True), patch.object(gui.ServerController, "owns_host", return_value=True):
+            window._show_state(EndpointState("HostUnavailable", 18888, worker="absent", instance="ours"))
+            self.assertTrue(window.stop_button.isEnabled())
+            self.assertTrue(window.env_link.isVisible())
+            self.assertFalse(window.retry_button.isEnabled())
+            self.assertIn("Host", window.status_title.text())
+            window._show_state(EndpointState("VCClientReady", 18888, worker="ready", instance="ours"))
+            self.assertTrue(window.native_button.isEnabled())
+            self.assertTrue(window.client_button.isHidden())
+            with patch.object(window.controller, "open_client") as browser:
+                window.open_client()
+                browser.assert_not_called()
+        service.install.assert_not_called()
+
+    def test_launcher_split_package_selection_and_locales(self):
+        runtime = dict(path="runtime.zip", version="2", error="", kind="runtime", runtime_state="")
+        engine = dict(path="engine.zip", version="1", error="", kind="engine",
+                      runtime_state="available", runtime_path="runtime.zip")
+        window, service = self.launcher_window(packages=[runtime, engine])
+        self.assertEqual(window.package_combo.currentData(), engine)
+        self.assertTrue(window.install_button.isEnabled())
+        self.assertTrue(window.runtime_path.isVisible())
+        self.assertEqual(window.runtime_path.text(), runtime["path"])
+        with patch.object(gui.QFileDialog, "getOpenFileName", return_value=(runtime["path"], "")):
+            window.zip_button.click()
+            self.wait_for(lambda: not window._workers)
+        service.components.assert_called_with(window.root, Path(runtime["path"]))
+        for language, name, note in ((1, "ランタイム", "単体"), (2, "Runtime", "on its own"), (0, "运行环境包", "单独")):
+            window.language_combo.setCurrentIndex(language)
+            self.qt.processEvents()
+            self.assertEqual(window.package_combo.currentData(), runtime)
+            self.assertIn(name, window.package_combo.currentText())
+            self.assertIn(note, window.package_note.text())
+            self.assertTrue(window.runtime_path.isHidden())
+            self.assertFalse(window.install_button.isEnabled())
+            self.assertEqual(window.env_page.horizontalScrollBar().maximum(), 0)
+            window.install_button.click()
+        service.install.assert_not_called()
+
+    def test_launcher_runtime_states_and_legacy(self):
+        window, service = self.launcher_window()
+        status = service.components.return_value
+        status.update(version="1.0", runtime_id="ca" * 32, runtime_mode="prebuilt")
+        for mode, enabled, note in (("missing", False, "缺少"), ("conflict", False, "冲突"),
+                                    ("wheels", True, "uv"), ("reused", True, "复用"), ("", False, "未知")):
+            with self.subTest(mode=mode):
+                status.update(packages=[dict(path="engine", version="2", error="", kind="engine", runtime_state=mode)])
+                window.scan_button.click()
+                self.wait_for(lambda: not window._workers)
+                self.assertEqual(window.active_runtime.text(), status["runtime_id"])
+                self.assertIn("预构建", window.runtime_label.text())
+                self.assertTrue(window.active_runtime.isVisible())
+                self.assertEqual(window.install_button.isEnabled(), enabled)
+                self.assertIn(note, window.package_note.text())
+                self.assertEqual(window.env_page.horizontalScrollBar().maximum(), 0)
+        status.update(packages=[dict(path="old.zip", version="1", error="")], runtime_id="", runtime_mode="bundled")
+        window.scan_button.click()
+        self.wait_for(lambda: not window._workers)
+        self.assertIn("完整包", window.package_note.text())
+        self.assertTrue(window.install_button.isEnabled())
+        self.assertEqual(window.active_runtime.text(), "")
+        service.install.assert_not_called()
+
+    def test_launcher_wheel_tools_and_sources(self):
+        window, service = self.launcher_window()
+        self.assertTrue(window.tool_sources.isHidden())
+        engine = dict(path="engine.zip", version="2", kind="engine", runtime_state="wheels", error="")
+        state = service.components.return_value
+        state.update(version="1", runtime_mode="wheels", runtime_id="abc", packages=[engine],
+                     python_source="managed", uv_source="explicit")
+        for missing in (["uv"], ["python"], ["python", "uv"]):
+            engine["missing_tools"] = missing
+            window.scan_button.click()
+            self.wait_for(lambda: not window._workers)
+            for language, managed, explicit, absolute in ((1, "ランチャー管理", "ユーザー指定", "絶対パス"),
+                                                           (2, "Launcher-managed", "User-specified", "absolute paths"),
+                                                           (0, "启动器管理", "用户指定", "绝对路径")):
+                window.language_combo.setCurrentIndex(language)
+                self.qt.processEvents()
+                self.assertTrue(window.tool_sources.isVisible())
+                self.assertIn(managed, window.tool_sources.text())
+                self.assertIn(explicit, window.tool_sources.text())
+                self.assertFalse(window.install_button.isEnabled())
+                self.assertIn("vcctl install apply", window.package_note.text())
+                self.assertIn(absolute, window.package_note.text())
+                for tool in ("python", "uv"):
+                    self.assertEqual("--" + tool in window.package_note.text(), tool in missing)
+                self.assertEqual(window.env_page.horizontalScrollBar().maximum(), 0)
+                window.install_button.click()
+        service.install.assert_not_called()
+        engine["missing_tools"] = []
+        state.update(runtime_mode="prebuilt", python_source="", uv_source="")
+        window.scan_button.click()
+        self.wait_for(lambda: not window._workers)
+        self.assertTrue(window.install_button.isEnabled())
+        self.assertTrue(window.tool_sources.isHidden())
+
+    def test_launcher_locale_layout_and_invalid_package(self):
+        package = dict(path=str(Path.cwd() / ("a" * 160 + ".zip")), version="1.0.0", error="bad manifest")
+        window, service = self.launcher_window("0.9.0", [package])
+        window.links[2].click()
+        self.wait_for(lambda: not window._workers)
+        for language, name in ((1, "オフライン管理"), (2, "Components"), (0, "离线组件")):
+            window.language_combo.setCurrentIndex(language)
+            self.qt.processEvents()
+            self.assertEqual(window.links[2].text().strip(), name)
+            self.assertLessEqual(window.links[2].sizeHint().width(), window.links[2].width())
+            self.assertEqual(window.env_page.horizontalScrollBar().maximum(), 0)
+            self.assertEqual(window.package_path.text(), package["path"])
+            self.assertIn(package["error"], window.package_note.text())
+            self.assertFalse(window.install_button.isEnabled())
+            self.assertTrue(window.rollback_button.isEnabled())
+        self.assertTrue((window.root / "data/.runtime/server-gui/settings.json").is_file())
+        window._show_state(EndpointState("HostUnavailable", 18888, worker="absent", instance="external"))
+        self.assertFalse(window.rollback_button.isEnabled())
+        window.rollback_button.click()
+        service.rollback.assert_not_called()
+
+    def test_launcher_installs_only_after_confirmation_off_thread_and_refreshes(self):
+        window, service = self.launcher_window()
+        path = window.root / "手动选择.zip"
+        runtime = window.root / "匹配环境.zip"
+        service.components.return_value["packages"] = [
+            dict(path=str(path), version="1.0.0", error="", kind="engine",
+                 runtime_state="available", runtime_path=str(runtime))
+        ]
+        threads = []
+        release = threading.Event()
+
+        def install(*_, runtime):
+            threads.append(threading.current_thread())
+            release.wait(2)
+            service.components.return_value.update(version="1.0.0", can_rollback=True)
+
+        service.install.side_effect = install
+        with patch.object(gui.QFileDialog, "getOpenFileName", return_value=(path.as_posix(), "")), \
+                patch.object(gui, "MessageBox") as dialog:
+            window.zip_button.click()
+            self.wait_for(lambda: not window._workers)
+            service.components.assert_called_with(window.root, path)
+            self.assertEqual(window.package_path.text(), str(path))
+            dialog.return_value.exec.return_value = False
+            window.install_button.click()
+            self.assertIn(str(path), dialog.call_args.args[1])
+            self.assertIn(str(runtime), dialog.call_args.args[1])
+            self.assertIn("可信", dialog.call_args.args[1])
+            service.install.assert_not_called()
+            dialog.return_value.exec.return_value = True
+            try:
+                window.install_button.click()
+                self.wait_for(lambda: bool(threads))
+                self.assertFalse(window.start_button.isEnabled())
+                self.assertFalse(window.scan_button.isEnabled())
+                self.assertFalse(window.install_button.isEnabled())
+            finally:
+                release.set()
+            self.wait_for(lambda: not window._workers)
+            service.install.assert_called_once_with(window.root, path, runtime=runtime)
+            self.assertNotEqual(threads[0], threading.main_thread())
+            self.assertEqual(window.active_version.text(), "1.0.0")
+            self.assertTrue(window.rollback_button.isEnabled())
+            window.rollback_button.click()
+            self.wait_for(lambda: not window._workers)
+            service.rollback.assert_called_once_with(window.root)
+            self.assertIn("回退完成", window.outcome.text())
+
+    def test_launcher_failed_update_and_scan_recovery(self):
+        window, service = self.launcher_window("1.0.0")
+        window.links[2].click()
+        self.wait_for(lambda: not window._workers)
+        path = window.root / "new version"
+        service.components.return_value["packages"] = [dict(path=str(path), version="2.0.0", error="")]
+        service.install.side_effect = RuntimeError("probe failed")
+        with patch.object(gui.QFileDialog, "getExistingDirectory", return_value=str(path)), \
+                patch.object(gui, "MessageBox") as dialog:
+            dialog.return_value.exec.return_value = True
+            window.folder_button.click()
+            self.wait_for(lambda: not window._workers)
+            service.components.assert_called_with(window.root, path)
+            window.install_button.click()
+            self.wait_for(lambda: not window._workers)
+            service.install.assert_called_once_with(window.root, path)
+            self.assertEqual(window.active_version.text(), "1.0.0")
+            self.assertIn("probe failed", window.outcome.text())
+            self.assertTrue(window.install_button.isEnabled())
+        service.components.side_effect = RuntimeError("cannot scan")
+        window.scan_button.click()
+        self.wait_for(lambda: not window._workers)
+        self.assertFalse(window.install_button.isEnabled())
+        self.assertFalse(window.rollback_button.isEnabled())
+        self.assertIn("cannot scan", window.check_note.text())
+        service.components.side_effect = None
+        window.scan_button.click()
+        self.wait_for(lambda: not window._workers)
+        self.assertTrue(window.install_button.isEnabled())
 
     def test_integrated_title_bar_and_close_to_tray(self):
         from PyQt6.QtCore import QPoint, Qt

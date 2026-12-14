@@ -29,6 +29,7 @@ def parse_args():
     cli.add_argument("--frontend-dir", type=Path, default=root / ".runtime/frontend")
     cli.add_argument("--watch-stdin", action="store_true")
     cli.add_argument("--no-worker", action="store_true", help="Discover metadata only")
+    cli.add_argument("--unconfigured", action="store_true", help="Run without plugin discovery")
     cli.add_argument("--lan", action="store_true", help="Prompt for a private IPv4 address for native HTTPS")
     cli.add_argument("--lan-ip", help="Also serve native HTTPS on this private IPv4 address")
     cli.add_argument("--tls-cert", type=Path, help="PEM chain with the LAN IP in its SAN")
@@ -51,7 +52,7 @@ def parse_args():
     elif args.lan_server_device or args.tls_cert:
         cli.error("LAN options require --lan or --lan-ip")
     return Settings(
-        str(args.instance_id), args.port, args.plugin_dir.resolve(),
+        str(args.instance_id), args.port, None if args.unconfigured else args.plugin_dir.resolve(),
         args.worker_python.absolute(), args.data_dir.resolve(),
         (args.pretrain_dir or args.plugin_dir / "pretrain").resolve(), args.frontend_dir.resolve(),
     ), args

@@ -294,6 +294,44 @@ class ControllerTests(unittest.TestCase):
             process.stdin.close.assert_called_once()
             stop.assert_not_called()
 
+    def test_lightweight_host_uses_private_python_and_separate_writable_data(self):
+        root = self.root.resolve()
+        (root / "_runtime").mkdir()
+        (root / "_runtime/python.exe").touch()
+        (root / "scripts/vcctl.py").touch()
+        data = root / "writable"
+        service = Mock()
+        service.data_root.return_value = data
+        process = Mock(pid=4321)
+        process.stdin.closed = False
+        process.poll.return_value = None
+        process.wait.side_effect = lambda timeout: setattr(process.poll, "return_value", 0)
+        with patch.dict(runtime.sys.modules, {"vcctl": service}), \
+                patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 19001)), \
+                patch.object(runtime, "_process_library"), \
+                patch.object(runtime.subprocess, "Popen", return_value=process) as launch:
+            controller = runtime.ServerController(root)
+            service.data_root.assert_called_once_with(root)
+            with self.assertRaisesRegex(RuntimeError, "vcctl"):
+                controller.start(runtime.Settings(bind_lan=True))
+            launch.assert_not_called()
+            controller.start(runtime.Settings(port=19001))
+            args, options = launch.call_args
+            self.assertEqual(args[0], [str(root / "_runtime/python.exe"), "-E", "-s", "-B",
+                                       str(root / "scripts/vcctl.py"), "host", "run", "--port", "19001"])
+            self.assertEqual(options["cwd"], root)
+            self.assertEqual(options["creationflags"], getattr(runtime.subprocess, "CREATE_NO_WINDOW", 0))
+            self.assertEqual(options["stdin"], runtime.subprocess.PIPE)
+            self.assertEqual(options["env"]["VC_PANEL_PIPE"], "1")
+            self.assertTrue(controller.owns_host(runtime.EndpointState(
+                "HostUnavailable", 19001, instance=options["env"]["VC_PANEL_INSTANCE"], worker="absent")))
+            self.assertEqual(controller._host_log, data / ".runtime/launcher/host-19001.log")
+            self.assertFalse((root / ".runtime").exists())
+            self.assertEqual(runtime.read_settings(data).port, 19001)
+            self.assertTrue(controller.stop())
+            process.stdin.write.assert_called_once_with(b"\n")
+            process.stdin.close.assert_called_once()
+
     def test_stop_does_not_kill_a_slow_dependency_install(self):
         process = Mock(pid=1234)
         process.stdin.closed = False

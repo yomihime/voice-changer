@@ -320,7 +320,16 @@ class HostTest(unittest.TestCase):
         with connect(self.url.replace("http:", "ws:") + sio + "websocket",
                      proxy=None, origin=self.url) as ws:
             self.assertTrue(ws.recv(timeout=5).startswith("0{"))
-        epoch = self.http.post("/reset_audio").json()["stream_epoch"]
+        # The client close handshake can finish before the gateway has
+        # closed its second socket to the Worker. Only retry explicit busy.
+        deadline = time.monotonic() + 3
+        while True:
+            reset = self.http.post("/reset_audio")
+            if (reset.status_code != 409 or reset.json()["error"]["code"] != "session_busy"
+                    or time.monotonic() >= deadline):
+                break
+            time.sleep(.03)
+        epoch = reset.raise_for_status().json()["stream_epoch"]
         # Reject a stale frame before the engine, with no audio inference.
         stale = self.http.post("/test", json={
             "timestamp": 1, "buffer": "AAAAAA==", "stream_epoch": "old", "sequence": 0})

@@ -8,6 +8,12 @@
 
 ## 启动与依赖
 
+**轻量版**　首次使用时解压启动器，把可信的 VCC 引擎包和运行环境包一起放在 `packages\` 或启动器旁边。双击 `StartServerGUI.bat`，在「离线组件」里选择引擎，核对匹配的环境后安装。运行环境不能单独激活。缺少权重时，按组件页提示放入数据目录的 `resources\pretrain\`。
+
+更新或回退前先停止服务。环境要求相同时，只需提供新引擎包，页面会提示复用。回退会同时恢复引擎、对应环境和服务配置。模型与权重独立保留。未安装引擎时可以单独运行 Host。[离线安装、工具选择和命令行操作](windows-setup.md#offline-launcher)
+
+**源码版和完整包**
+
 双击根目录的 [StartServerGUI.bat](../StartServerGUI.bat) 打开控制台。原命令 `.\StartServer.bat -Gui` 也可使用。直接双击 `StartServer.bat` 可只运行命令行服务。
 也可双击 `scripts/windows/server-gui-windows.bat`。保留的 `scripts/server-gui.ps1` 只负责选择解释器、
 检查依赖和转发参数；界面已经完全移至 Python / Qt，没有并行维护的 WinForms 界面。

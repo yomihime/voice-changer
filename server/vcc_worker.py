@@ -1,6 +1,7 @@
 """Private VCC engine entry. Only the worker imports the inference stack."""
 
 import asyncio
+import importlib
 import json
 import os
 from pathlib import Path
@@ -103,11 +104,13 @@ def load_vcc(config):
     # a request thread after Beatrice inference can stall the Windows loader.
     # Import on the Worker main thread before serving a mixed library. This
     # neither selects a slot nor loads any additional model weights.
-    if sys.platform == "win32" and any(
+    if os.environ.get("VC_CHECK_RVC_IMPORTS") == "1":
+        # An empty library otherwise skips native dependencies used on first load.
+        importlib.import_module("voice_changer.RVC.backend.legacy")
+    elif sys.platform == "win32" and any(
         slot.voiceChangerType == "RVC" for slot in manager.modelSlotManager.getAllSlotInfo()
     ):
         try:
-            import importlib
             importlib.import_module("voice_changer.RVC.backend.legacy")
         except (ImportError, OSError) as exc:
             print(f"Legacy RVC preload unavailable: {exc}", file=sys.stderr)
