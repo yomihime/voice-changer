@@ -178,3 +178,9 @@ class SplitTest(unittest.TestCase):
         self.assertEqual((first["runtime_mode"], first["uv_source"]), ("wheels", "managed"))
         archive(self.engine, split(version="2.0.0", lock=lock))
         self.assertEqual(self.apply(probe)["runtime_id"], first["runtime_id"])
+        from scripts import bundle
+        migration = self.root / "move.zip"
+        bundle.export(self.data, migration)
+        restored = bundle.restore(self.root / "fresh", migration, probe)
+        self.assertEqual(restored["version"], "2.0.0")
+        self.assertEqual(restored["runtime_mode"], "wheels")

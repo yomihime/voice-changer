@@ -49,9 +49,7 @@ Worker が失敗しても診断できるよう Host は稼働を続けます。`
 | RMVPE / RMVPE ONNX | それぞれ `rmvpe.pt` / `rmvpe.onnx` |
 | Official の HuBERT | `rvc-upstream-hubert-base/` 内の `config.json`、`preprocessor_config.json`、`pytorch_model.bin` |
 
-オンラインで共通ウェイトを取得する場合は、Host を終了し、互換用 `scripts\windows\start-windows.bat` を実行します。
-サンプルの取得や直接接続用サーバーの起動も行います。Official の HuBERT はダウンロードを許可した直接接続モードで
-Official モデルを初めて読み込む際に取得します。準備が済んだら直接接続用サーバーを終了し、`Start.bat` を開き直します。
+互換サーバーでも起動時やモデル読み込み時にサンプルやウェイトを取得しません。使用するモデルに必要なファイルを事前に用意してください。
 カスタム `-DataDir` では必要なファイルをその下の `pretrain/` に別途用意してください。
 共有する設定やモデルを複数のサーバーから同時に変更しないでください。
 
@@ -68,17 +66,16 @@ Start.bat -Port 18889 -DataDir "D:\VC Test\server" -ProfileDir "D:\VC Test\clien
 ## ソース版の初回準備
 
 サーバーは Python と依存関係を `.runtime/` と `.venv/` に用意します。
-事前にインストールだけ行う場合は `scripts\windows\install-windows.bat` を実行してください。
+推論環境をダウンロードして準備するには `scripts\windows\install-windows.bat` を実行してください。
 初回はダウンロードと CUDA 検証に時間がかかります。インターネット接続のない環境では、依存関係を含む配布用 ZIP を利用してください。
 
-**C++ 版** には Visual Studio C++ Build Tools（x64）、Windows SDK、CMake 3.24 以上、Ninja、テスト用の Python 3.10 以上が必要です。`StartClient.bat` は EXE がない場合に初回ビルドを行います。ソースを更新した後はクライアントを終了してから `client\frontend\native\Build.bat` を実行してください。開発用の出力先は `client/frontend/build/native-x64/` です。配布用の `Build.bat -NativeOnly` は `.runtime/native-release-x64/` で別途ビルドし、CTest に合格した Release 版を ZIP にまとめます。Node.js、Rust、CUDA は不要です。
+**C++ 版** には Visual Studio C++ Build Tools（x64）、Windows SDK、CMake 3.24 以上、Ninja、テスト用の Python 3.10 以上が必要です。`StartClient.bat` はビルド済み EXE を開きます。初回とソース更新後はクライアントを終了してから `client\frontend\native\Build.bat` を実行してください。開発用の出力先は `client/frontend/build/native-x64/` です。配布用の `Build.bat -NativeOnly` は `.runtime/native-release-x64/` で別途ビルドし、CTest に合格した Release 版を ZIP にまとめます。Node.js、Rust、CUDA は不要です。
 
 **Tauri 版** の初回ビルドには Node.js 24.20 以降の 24.x、npm 11、Rust 1.94 以降 (MSVC x64)、
 Visual Studio C++ Build Tools と Windows SDK が必要です。
 `.runtime/node-v24.20.0-win-x64`、`.runtime/cargo`、`.runtime/rustup` の既存ツールを優先し、
 なければ PATH 上の環境を使用します。Tauri CLI がなければ `npm ci` を実行します。
-Client の実行には WebView2 Runtime が必要です。EXE が未作成またはソースに変更があると、起動時に EXE のみをビルドします。
-インストーラーも作成する場合は `Build.bat -ClientOnly` を実行してください。HTTP の既定ポート 80 は指定できません。
+Client の実行には WebView2 Runtime が必要です。起動時のビルドや依存パッケージの取得は行いません。初回とソース更新後は `Build.bat -ClientOnly` を実行してください。HTTP の既定ポート 80 は指定できません。
 
 ## 従来の直接起動
 
@@ -113,7 +110,11 @@ npm run dev
 
 ## Voice Changer Server GUI
 
-[StartServerGUI.bat](../StartServerGUI.bat) から **Voice Changer Server** を開きます。
+Windows では [StartServerGUI.bat](../StartServerGUI.bat) から C++ 版を開きます。ソース版の初回は `Build.bat -NativeServer` を実行してください。モデルと設定の保存先は `.runtime/offline/server/`、共通ウェイトは `.runtime/offline/resources/pretrain/` です。従来のソース版とは独立しています。初回は[エンジンを導入](#offline-launcher)し、サーバーを起動したら `StartClient.bat` で接続します。
+
+### Python / Qt 版を手動で使う
+
+[StartServerPython.bat](../StartServerPython.bat) は従来の Python 版を開きます。以下は Qt 版の操作です。
 初期表示は簡体字中国語です。「启动设置」→「使用偏好」→「界面语言」で「日本語」を選ぶと、サービスを停止せずに表示が切り替わります。英語も選べます。日本語表示では「起動設定」→「環境設定」から「表示言語」と「テーマ」を変更できます。ログやライセンス本文は原文で表示します。
 
 以下では初期表示のボタン名を使います。「启动服务」を押すとローカル Host と推論プロセスが起動します。準備ができたら「打开 C++ 客户端」または「网页版」を選択します。「启动设置」で準備完了時の自動起動を選べます。初期設定ではどちらも自動で開きません。
@@ -136,7 +137,7 @@ UI は PyQt6 / qfluentwidgets のコミュニティ版を使用し、設定、�
 トレイ、ログ表示を提供します。新 Tauri Client とは別のサービス管理アプリです。
 
 依存関係は `server/requirements/windows-gui.lock` で固定しています。
-ソース版の初回 GUI 起動時に必要な GUI ライブラリだけを導入します。
+ソース版で Python や GUI ライブラリが不足する場合、確認画面で同意したときだけ Python、uv と GUI の依存パッケージを取得します。サーバーの起動操作では推論環境を導入しません。
 ポータブル版には Qt ランタイム、plugins と依存ライセンスを含みます。
 GPLv3 / 商用ライセンスの条件と構成の詳細は [Server GUI](server-gui.md) を参照してください。
 
@@ -150,7 +151,7 @@ GPLv3 / 商用ライセンスの条件と構成の詳細は [Server GUI](server-
 設定は引き続き `.runtime/server-gui/settings.json` を使用します。
 ローカルモードでは `StartServer.bat` と同様に Host と Worker を起動します。既存のローカルサービスを検出した場合は再利用し、停止操作の対象にはしません。モデルと共通ウェイトはあらかじめ用意してください。起動時の自動ダウンロードは行いません。
 
-LAN モードでは従来の `scripts/windows.ps1 -Action start` で互換サーバーを直接起動します。共通ウェイトの自動ダウンロードを省くには「跳过下载」を使います。LAN 接続では従来の HTTPS と allowed-origins の設定を使用してください。C++ 版を別の PC から接続する場合は、下記の専用入口を使ってください。
+LAN モードでは従来の `scripts/windows.ps1 -Action start` で互換サーバーを直接起動します。このモードでもローカルのファイルのみを使います。LAN 接続では従来の HTTPS と allowed-origins の設定を使用してください。C++ 版を別の PC から接続する場合は、下記の専用入口を使ってください。
 
 `.venv` は単独で移動しないでください。ソースディレクトリを移動した場合は環境を作り直すか、下記のポータブルパッケージを使用してください。
 
@@ -178,12 +179,21 @@ Legacy / Official のモジュール読み込み、リサンプリング、HTTPS
 <a id="offline-launcher"></a>
 ## 軽量版とオフラインプラグイン
 
-Windows x64 用です。起動用 ZIP に管理画面、コマンドライン、Host と専用の Python が入っています。変換には別途 VCC プラグイン、モデルと共通ウェイトが必要です。システムへの Python のインストールや初回ダウンロードは不要です。
+Windows x64 では、次のどちらか一方を短い書き込み可能なパス（例 `C:\VC`）に展開します。ほかの版の起動用 ZIP と同じフォルダーに上書きしないでください。
 
-1. `voice-changer-launcher-windows-x64.zip` を `C:\VC` などの短い書き込み可能なパスに展開します。フォルダーは既存のサーバーと分けてください。
-2. 初回は `vcc-engine-1.0.0-windows-x64-cuda.zip` と `vcc-runtime-1.0.0-windows-x64-cuda.zip` を、展開せずに `packages\` または `StartServerGUI.bat` と同じ場所に置きます。両方に実行コードが含まれます。信頼できる配布元から入手し、`SHA256SUMS` と照合してください。
-3. `StartServerGUI.bat` を開き、「オフライン管理」でエンジンを選びます。対応する環境と保存先を確認して「インストール…」を選んでください。展開済みの場合は `manifest.json` があるフォルダーを指定します。環境の ZIP だけでは起動できません。
-4. データ保存先の `resources\pretrain\` に必要なウェイトを置きます。Legacy の HuBERT には `hubert_base.pt`、RMVPE には `rmvpe.pt` を使います。Torch 版 CREPE と FCPE のウェイトは付属しません。サーバーを起動し、C++ 版からモデルを登録してください。
+| 管理画面 | 最初に開くファイル | Host 用 Python |
+| --- | --- | --- |
+| `voice-changer-server-native-windows-x64.zip` | `VoiceChangerServer.exe` | 画面を開いた後、取得方法を選択 |
+| `voice-changer-launcher-windows-x64.zip` | `StartServerGUI.bat` | 同梱 |
+
+ネイティブ版は Python がなくても開けます。コンポーネント画面で CPython 3.12.14 x64 のダウンロード、指定の `install_only_stripped.tar.gz` の読み込み、または既存の `python.exe` の利用を選んでください。既存の Python を使う場合、専用の仮想環境がその場所を参照します。元の Python を移動しないでください。修復もこの画面から行えます。
+
+1. 信頼できる `vcc-engine-…zip` または `rvc-official-engine-…zip` を用意します。実行コードを含むため、配布元の `SHA256SUMS` と照合してください。
+2. 対応する実行環境 ZIP がある場合は、エンジン ZIP と一緒に `packages\` に置いてエンジンをインストールします。既に一致する環境があればそれを再利用します。
+3. 実行環境がない場合は、先に uv を用意します。管理画面でエンジン ZIP を選び、依存パッケージの件数、取得先、必要なダウンロード量を確認します。取得を開始し、生成された wheel 入り ZIP を別途インストールしてください。起動、スキャン、インストール、モデル変更の際に不足ファイルを自動取得することはありません。
+4. ウェイトを個別に取得するか `resources\pretrain\` に置き、サーバーを起動します。クライアントでモデルを登録してください。
+
+VCC の標準構成は `hubert_base.pt` と `rmvpe.onnx` を使います。独立版 Official RVC は RVC の PTH モデルに対応し、`rmvpe.pt` と `rvc-upstream-hubert-base\` 配下の `config.json`、`preprocessor_config.json`、`pytorch_model.bin` を使用します。両エンジンは同時にインストールできます。サーバーを停止してから、使用するエンジンを一つ選びます。切り替え時は新しい Worker の応答を確認します。モデルは共通で、設定は VCC の `stored_setting.json` と Official の `stored_setting.rvc-official.json` に分かれます。
 
 データ保存先は通常、起動用 ZIP の展開先です。モデルは `server\model_dir\`、サーバー設定は `server\stored_setting.json` に保存されます。更新はサーバーを停止してから「更新…」を選びます。Python のバージョン、依存関係のロックと環境のリビジョンが一致すれば、エンジンの ZIP だけで更新できます。起動確認に失敗すると現在の版が残ります。「前の版に戻す…」では環境と更新前の設定も復元されます。モデルと共通ウェイトはそのまま残ります。旧形式の環境一体型プラグインも利用できます。
 
@@ -207,15 +217,94 @@ $job = .\vcctl.bat install apply --plan offline-plan.json --offline --no-input -
 .\vcctl.bat host stop --port 18888 --json --no-input
 ```
 
+### 依存パッケージの取得と移行
+
+`recipes plan` はローカルで計画を作成します。内容を確認し、取得を開始する場合だけ `recipes fetch` を実行します。出力先には未使用のファイル名を指定します。
+
+```powershell
+$engine = "packages\vcc-engine-1.0.0-windows-x64-cuda.zip"
+.\vcctl.bat recipes plan --package $engine --out dependencies.json --json
+.\vcctl.bat recipes fetch --package $engine --plan dependencies.json --out engine-with-wheels.zip --online
+```
+
+移行時は、サーバーを停止して使用中のエンジンをエクスポートします。移行先で起動用 ZIP と Host 用 Python を用意し、移行ファイルを読み込みます。wheel から構築した環境では uv が必要です。検証済みの uv アーカイブがキャッシュにない場合は別途用意してください。個人の設定、プロキシ情報、録音、モデル、共通ウェイトは移行用 ZIP に含まれません。
+
+```powershell
+.\vcctl.bat engines list
+.\vcctl.bat engines select rvc-official
+.\vcctl.bat bundle export --out D:\transfer\engine.zip
+```
+
+移行先では、エクスポート時の SHA-256 も照合できます。
+
+```powershell
+.\vcctl.bat bundle import --package D:\transfer\engine.zip --sha256 <SHA-256> --offline
+```
+
 ### 軽量版をビルドする
 
-ソース版の Windows CUDA と GUI の依存関係を用意してから `Build.bat -Offline` を実行すると、`dist/offline-日時/` に上記 3 つの ZIP と `SHA256SUMS` が生成されます。個別に作成する場合は `-LauncherOnly`、`-PluginOnly`、`-RuntimeOnly` を指定します。
+ソース版の Windows CUDA と GUI の依存関係を用意し、用途に応じてビルドします。生成先は `dist\` です。ネイティブ版には Visual Studio の x64 C++、CMake、Ninja と `.runtime/native-deps/json/nlohmann/json.hpp`（nlohmann/json 3.12.0 の単一ヘッダー）が必要です。
+
+| 用途 | コマンド | 出力 |
+| --- | --- | --- |
+| Windows ネイティブ版 | `Build.bat -NativeServer` | 起動用 ZIP（Python・Qt なし） |
+| 軽量版と両エンジン | `Build.bat -Lightweight` | ネイティブ版の起動用 ZIP とエンジン ZIP 2 個 |
+| Python / Qt 版のみ | `Build.bat -PythonLauncher` | Python と Qt を含む起動用 ZIP |
+| ローカルのオフライン導入用 | `Build.bat -Offline` | Host 用 Python を含むネイティブ版、両エンジン、実行環境の ZIP |
+| インストール済み環境から移行 | `Build.bat -Bundle -DataDir C:\VC` | 現在のエンジンと実行環境をまとめた ZIP |
+
+Qt 版の起動用 ZIP には Qt の管理画面と Host を動かす専用の Python が含まれます。PythonWin、IDLE、Tcl/Tk は省いています。初回の音声変換には別途、対応する推論環境が必要です。実行環境の ZIP や wheel を同梱したパッケージはローカルで作成し、GitHub Releases には掲載しません。個別に作成する場合は `-LauncherOnly`（ネイティブ版）、`-PluginOnly`（VCC）、`-OfficialOnly`（Official RVC）、`-RuntimeOnly` を指定します。
 
 ### ローカルの wheel から環境を作る場合
 
 通常の実行環境 ZIP には uv は不要です。代わりにすべての依存パッケージを含むエンジンを作るには、`Build.bat -PluginOnly -WheelDir C:\VC\wheels` を使用します。ソース配布物から作成した wheel など、標準ロックに対象の SHA-256 がない場合は、信頼できるビルド元が検証した全依存分のロックを `-WheelLock C:\VC\wheels.lock` で指定します。パッケージ名とバージョンは標準ロックと一致する必要があります。
 
-互換性のある導入済み環境や実行環境 ZIP がない場合、同梱の wheel から専用の仮想環境を作ります。起動用 ZIP の Python と、別途用意した `_runtime\uv.exe` を優先します。足りないツールは `install apply` に `--uv`、`--python` で絶対パスを指定できます。対応する組み合わせは Windows x64 の CPython 3.12.14 と uv 0.12.7 です。システムの環境へのインストールやオンラインでの補完は行いません。仮想環境は元の Python のパスに依存するため、移動先で使う場合は新しいフォルダーで再作成してください。
+互換性のある導入済み環境や実行環境 ZIP がない場合、同梱の wheel から専用の仮想環境を作ります。起動用 ZIP の Python と、起動用フォルダー内またはデータ保存先で管理する uv を優先します。足りないツールは `install apply` に `--uv`、`--python` で絶対パスを指定できます。対応する組み合わせは Windows x64 の CPython 3.12.14 と uv 0.12.7 です。システム環境の変更や自動ダウンロードは行いません。仮想環境は元の Python のパスに依存するため、移動先で使う場合は新しいフォルダーで再作成してください。
+
+### uv を準備する
+
+サーバーを停止し、起動用フォルダーで `vcctl.bat tools plan uv` を実行すると、対象のバージョン、保存先、キャッシュの有無を確認できます。必要な場合だけ、次のいずれかを実行してください。
+
+| 操作 | コマンド |
+| --- | --- |
+| キャッシュだけで導入・修復 | `vcctl.bat tools install uv --offline` |
+| 手元の公式 ZIP を使う | `vcctl.bat tools install uv --archive C:\VC\uv-x86_64-pc-windows-msvc.zip --offline` |
+| キャッシュにない場合に公式配布元から取得 | `vcctl.bat tools install uv --online` |
+
+ZIP と実行ファイルの SHA-256 を確認してからデータ保存先に配置します。`--data-dir` を使う場合は、エンジンを導入するときも同じ保存先を指定してください。
+
+### コンポーネントのダウンロード設定
+
+管理画面の「コンポーネントのダウンロード」で取得先を選択できます。既定は公式配布元です。Qt 版の Python は起動用 ZIP に含まれます。「Python アーカイブを取得」または「uv を確認して取得」を押したときだけ、不足分をダウンロードします。Qt 版では Python アーカイブはキャッシュに保存し、使用中の Python は置き換えません。中止後に再度ボタンを押すと、配布元が対応していれば途中から再開します。
+
+| 対象 | 既定 | 選択できる別の配布元 |
+| --- | --- | --- |
+| Python | Astral | GitHub、中国科学技術大学、南京大学 |
+| uv | Astral の GitHub Releases | Astral CDN |
+| Python パッケージ | PyPI | 清華大学、中国科学技術大学、Alibaba Cloud、上海交通大学、Kakao |
+| CUDA 版 PyTorch | PyTorch の専用インデックス | CUDA のバージョンに合わせて固定 |
+
+「指定プロキシのみ」では、HTTP または HTTPS の URL とポートを指定します。認証情報を含む URL は使用できません。プロキシが使えない場合は直接接続せずに停止します。設定はデータ保存先の `state\downloads.json` に保存され、システムのネットワーク設定や音声通信には影響しません。
+
+コマンドごとに `--source` と `--proxy` で変更できます。`--proxy` を指定するとそのプロキシだけを使います。`--proxy-only` は保存済みのプロキシを必須にします。次の例では利用中のプロキシのポートに合わせてください。
+
+```powershell
+.\vcctl.bat tools install uv --online --proxy http://127.0.0.1:7890
+.\vcctl.bat tools plan python --source nju
+.\vcctl.bat tools fetch python --online --proxy-only
+```
+
+### VCC の共通ウェイトを準備する
+
+軽量版に VCC を導入した後、サーバーを停止し、起動設定の「コンポーネントのダウンロード」で必要なファイルだけを選びます。既定の検出器は `rmvpe.onnx` を使用します。PyTorch 版 RMVPE には `rmvpe.pt` を選びます。インストールやモデル切り替えだけでダウンロードが始まることはありません。既存のファイルは上書きしません。
+
+CLI では `resources plan` で配布元、サイズ、SHA-256、キャッシュの状態を確認できます。手元のファイルを使う場合は `--archive`、配布元から取得する場合は `--online` を指定します。
+
+```powershell
+.\vcctl.bat resources plan hubert_base.pt
+.\vcctl.bat resources install hubert_base.pt --archive D:\weights\hubert_base.pt --offline
+.\vcctl.bat resources install rmvpe.onnx --online
+```
 
 ## ポータブルパッケージを作成する
 
@@ -223,22 +312,18 @@ $job = .\vcctl.bat install apply --plan offline-plan.json --offline --no-input -
 
 | ファイル | 内容 |
 | --- | --- |
-| `vcclient-windows-cuda.zip` | Host、Worker、Python、CUDA 関連ライブラリ、互換 UI、GUI、ライセンス、起動スクリプト |
+| `voice-changer-server-native-windows-x64.zip` | C++ 版の管理画面、Host、管理ツール |
+| `vcc-engine-…zip`、`rvc-official-engine-…zip` | 各エンジンのコードと依存関係の定義 |
 | `voice-changer-native-windows-x64.zip` | C++ 版の `VoiceChangerNative.exe` と `licenses/VoiceChangerNative/` 内のライセンス・第三者表記 |
 | `voice-changer-client.exe` | 独立した Tauri Client |
 | `Voice Changer Client_*_x64-setup.exe` | Client の NSIS インストーラー |
 | `SHA256SUMS` | 生成ファイルの SHA-256 |
 
-サーバー ZIP はコピー先の Python で CUDA とアプリケーションのインポートを確認し、
-圧縮後に全ファイルの名前と SHA-256 を `package-manifest.json` と照合します。
-個人モデル、共通ウェイト、保存設定、アップロード、録音、秘密鍵、作業資料、C++ 版と Tauri 版のクライアントは含めません。
-C++ 版 ZIP の全 3 ファイルと、Tauri 版の EXE・インストーラーは元ファイルと SHA-256 を照合します。
+各 ZIP の作成後にファイル名と SHA-256 を照合します。サーバー用の配布ファイルにユーザーモデル、設定、録音、共通ウェイト、CUDA 環境は含まれません。
 
-**C++ 版** は書き込み可能な場所に ZIP を展開し、`VoiceChangerNative.exe` を実行します。インストールは不要です。音声変換にはモデルを読み込んだサーバーが別途必要です。サーバー管理画面からも起動したい場合は、サーバーの `StartServerGUI.bat` と同じディレクトリに EXE と `licenses/` を展開します。
+**クライアント** は C++ 版の ZIP を展開して `VoiceChangerNative.exe` を実行します。Tauri 版を使う場合は `voice-changer-client.exe` を選びます。
 
-**サーバー** は `vcclient-windows-cuda.zip` を短いパスに展開し、`vcclient-windows-cuda/Start.bat` を実行します。
-`voice-changer-client.exe` をこの BAT と同じディレクトリに置けば両方が起動します。
-ZIP 単体ではサーバーのみ起動します。Python、Node.js、Rust のインストールは不要です。
+**サーバー** は [軽量版の手順](#offline-launcher) に従って管理画面を開き、使用するエンジンをインストールします。
 
 対象を絞る場合は、サーバーだけなら `-ServerOnly`、C++ 版だけなら `-NativeOnly`、Tauri 版だけなら `-ClientOnly` を指定します。`-DryRun` は出力予定を表示するだけです。
 

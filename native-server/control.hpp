@@ -1,0 +1,355 @@
+#pragma once
+#include <windows.h>
+#include <objbase.h>
+#include <shellapi.h>
+#include <winhttp.h>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace vc {
+using Json = nlohmann::json;
+using Text = std::wstring;
+using Args = std::vector<Text>;
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+inline Text wide(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+    Text out(n, 0);
+    if (n) MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n);
+    return out;
+}
+inline std::string utf8(const Text& s) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(n, 0);
+    if (n) WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+inline const Json& get(const Json& obj, const char* key) {
+    static const Json empty;
+    auto it = obj.find(key);
+    return it == obj.end() ? empty : *it;
+}
+inline Text field(const Json& obj, const char* key, const Text& fallback = {}) {
+    auto& val = get(obj, key);
+    if (val.is_string()) return wide(val.get<std::string>());
+    return val.is_number() ? wide(val.dump()) : fallback;
+}
+inline Json read(const fs::path& file) {
+    std::error_code ec;
+    if (fs::file_size(file, ec) > 1024 * 1024 || ec) return {};
+    std::ifstream in(file, std::ios::binary);
+    return in ? Json::parse(in, nullptr, false) : Json();
+}
+inline Text uuid() {
+    GUID id{};
+    if (FAILED(CoCreateGuid(&id))) throw std::runtime_error("Could not generate an instance ID");
+    wchar_t value[40]{};
+    StringFromGUID2(id, value, 40);
+    Text text(value + 1, 36);
+    CharLowerBuffW(text.data(), 36);
+    return text;
+}
+inline void write(const fs::path& path, const Json& doc) {
+    fs::create_directories(path.parent_path());
+    auto temp = path.parent_path() / uuid();
+    try {
+        std::ofstream out;
+        out.exceptions(std::ios::failbit | std::ios::badbit);
+        out.open(temp, std::ios::binary);
+        out << doc.dump(2);
+        out.close();
+        fs::rename(temp, path);
+    } catch (...) {
+        std::error_code ec;
+        fs::remove(temp, ec);
+        throw;
+    }
+}
+struct Handle {
+    HANDLE h = nullptr;
+    ~Handle() { reset(); }
+    Handle() = default;
+    Handle(const Handle&) = delete;
+    void reset(HANDLE value = nullptr) {
+        if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        h = value;
+    }
+    HANDLE release() { auto p = h; h = nullptr; return p; }
+};
+inline Text quote(const Text& arg) {
+    Text out = L"\"";
+    size_t backslashes = 0;
+    for (wchar_t c : arg) {
+        if (c == L'\\') { ++backslashes; continue; }
+        bool escape = c == L'"';
+        out.append(escape ? 2 * backslashes + 1 : backslashes, L'\\');
+        out += c;
+        backslashes = 0;
+    }
+    return out.append(2 * backslashes, L'\\') + L'"';
+}
+struct Host {
+    Handle process, input;
+    Text instance;
+    bool alive() const {
+        return process.h && WaitForSingleObject(process.h, 0) == WAIT_TIMEOUT;
+    }
+    bool owns(const Json& state) const {
+        return alive() && input.h && !instance.empty() && field(state, "instance_id") == instance;
+    }
+    void stop() { input.reset(); } // EOF is private to our vcctl host run.
+};
+
+// Only child pipe ends are inherited. Never route archive paths through a shell.
+inline std::string execute(const fs::path& root, const fs::path& exe, const Args& args, Host* host = nullptr) {
+    if (!exe.is_absolute() || !fs::is_regular_file(exe)) throw std::runtime_error("Executable not found");
+    Text cmd = quote(exe.native());
+    for (auto& arg : args) cmd += L" " + quote(arg);
+    SECURITY_ATTRIBUTES attr{sizeof(attr), nullptr, TRUE};
+    Handle input, output, proc, reader, writer;
+    if (!CreatePipe(&input.h, &writer.h, &attr, 0) ||
+        !SetHandleInformation(writer.h, HANDLE_FLAG_INHERIT, 0))
+        throw std::runtime_error("Cannot open input pipe");
+    if (host) {
+        output.h = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE | FILE_SHARE_READ,
+                               &attr, OPEN_EXISTING, 0, nullptr);
+        if (output.h == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot redirect Host output");
+    } else if (!CreatePipe(&reader.h, &output.h, &attr, 0) ||
+               !SetHandleInformation(reader.h, HANDLE_FLAG_INHERIT, 0)) {
+        throw std::runtime_error("Cannot open output pipe");
+    }
+
+    std::vector<Text> vars;
+    auto block = GetEnvironmentStringsW();
+    if (!block) throw std::runtime_error("Cannot read environment");
+    for (auto p = block; *p; p += wcslen(p) + 1)
+        if (_wcsnicmp(p, L"VC_PANEL_", 9) && _wcsnicmp(p, L"PYTHON", 6) &&
+            _wcsnicmp(p, L"VIRTUAL_ENV=", 12)) vars.emplace_back(p);
+    FreeEnvironmentStringsW(block);
+    if (host) {
+        host->instance = uuid();
+        vars.push_back(L"VC_PANEL_INSTANCE=" + host->instance);
+        vars.push_back(L"VC_PANEL_PIPE=1");
+    }
+    std::sort(vars.begin(), vars.end(), [](auto& a, auto& b){return _wcsicmp(a.c_str(), b.c_str()) < 0;});
+    Text env;
+    for (auto& v : vars) { env += v; env += L'\0'; }
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = input.h;
+    si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = output.h;
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<BYTE> storage(size);
+    si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size))
+        throw std::runtime_error("Cannot initialize child attributes");
+    HANDLE inherit[]{input.h, output.h};
+    PROCESS_INFORMATION pi{};
+    bool started = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        inherit, sizeof(inherit), nullptr, nullptr) && CreateProcessW(exe.c_str(), cmd.data(), nullptr,
+        nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+        env.data(), root.c_str(), &si.StartupInfo, &pi);
+    DWORD error = GetLastError();
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (!started) throw std::runtime_error("Process start failed: " + std::to_string(error));
+    CloseHandle(pi.hThread);
+    proc.h = pi.hProcess;
+    input.reset();
+    output.reset();
+    if (host) {
+        host->process.reset(proc.release());
+        host->input.reset(writer.release());
+        return {};
+    }
+    writer.reset();
+    std::string text;
+    char buf[8192];
+    DWORD used;
+    while (ReadFile(reader.h, buf, sizeof(buf), &used, nullptr) && used) {
+        if (text.size() < 4 * 1024 * 1024) text.append(buf, used);
+    }
+    WaitForSingleObject(proc.h, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(proc.h, &code);
+    if (code) {
+        auto err = Json::parse(text, nullptr, false);
+        if (get(err, "message").is_string()) throw std::runtime_error(err["message"].get<std::string>());
+        if (get(err, "code").is_string()) throw std::runtime_error(err["code"].get<std::string>());
+        throw std::runtime_error(text.empty() ? "Process exited " + std::to_string(code) : text.substr(0, 1500));
+    }
+    return text;
+}
+struct Launcher {
+    fs::path root, data;
+    fs::path python() const {
+        fs::path py = root / "_runtime/python.exe";
+        if (!fs::is_regular_file(py) && fs::is_regular_file(root / "_runtime/Scripts/python.exe"))
+            py = root / "_runtime/Scripts/python.exe";
+        if (!fs::is_regular_file(py) && fs::is_regular_file(root / ".venv/Scripts/python.exe"))
+            py = root / ".venv/Scripts/python.exe";
+        return py;
+    }
+    Args arguments(Args args, bool panel = false) const {
+        args.insert(args.begin(), {L"-E", L"-s", L"-B", L"-X", L"utf8", (root / "scripts/vcctl.py").native()});
+        if (!data.empty()) args.insert(args.end(), {L"--data-dir", data.native()});
+        if (!panel) args.insert(args.end(), {L"--json", L"--no-input"});
+        if (std::find(args.begin(), args.end(), L"--online") == args.end()) args.push_back(L"--offline");
+        return args;
+    }
+    Json call(const Args& args) const {
+        auto result = Json::parse(execute(root, python(), arguments(args)), nullptr, false);
+        if (get(result, "schema_version") != 1 || get(result, "ok") != true)
+            throw std::runtime_error("Unsupported vcctl response");
+        return result;
+    }
+    void start(Host& host, int port) const {
+        if (host.alive()) throw std::runtime_error("Host already running");
+        execute(root, python(), arguments({L"host", L"run", L"--port", std::to_wstring(port)}, true), &host);
+    }
+    void setup(const Text& action, const Text& archive, const Json& settings,
+               const fs::path& cancel, const fs::path& progress) const {
+        wchar_t sys[MAX_PATH]{};
+        GetSystemDirectoryW(sys, MAX_PATH);
+        Args args{L"-NoLogo", L"-NoProfile", L"-NonInteractive", L"-ExecutionPolicy", L"Bypass",
+                  L"-File", (root / "scripts/native-setup.ps1").native(), L"-Action", action};
+        if (!data.empty()) args.insert(args.end(), {L"-DataDir", data.native()});
+        if (!archive.empty()) args.insert(args.end(), {L"-Archive", archive});
+        if (action == L"Download") {
+            args.insert(args.end(), {L"-CancelFile", cancel.native(), L"-ProgressFile", progress.native()});
+            if (get(settings, "mode") == "proxy")
+                args.insert(args.end(), {L"-Proxy", field(settings, "proxy")});
+            if (get(settings, "mode") == "direct") args.push_back(L"-Direct");
+            args.insert(args.end(), {L"-Source", field(settings, "python", L"official")});
+        }
+        execute(root, fs::path(sys) / "WindowsPowerShell/v1.0/powershell.exe", args);
+    }
+};
+
+struct Net {
+    HINTERNET h = nullptr;
+    Net() = default;
+    Net(const Net&) = delete;
+    ~Net() { if (h) WinHttpCloseHandle(h); }
+};
+inline bool valid(const Json& state) {
+    return get(state, "service_id") == "voice-changer-host" && get(state, "api_version") == 1 &&
+           get(state, "worker").is_object() && get(state, "instance_id").is_string() &&
+           !field(state, "instance_id").empty();
+}
+struct Connection {
+    Net session, server;
+    explicit Connection(int port) {
+        session.h = WinHttpOpen(L"VoiceChangerServer/1", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                nullptr, nullptr, 0);
+        if (session.h) {
+            WinHttpSetTimeouts(session.h, 1000, 750, 1500, 2000);
+            server.h = WinHttpConnect(session.h, L"127.0.0.1", INTERNET_PORT(port), 0);
+        }
+    }
+    Json request(const Text& route, const Text& owner = {}, Net* events = nullptr) {
+        if (!server.h) return {};
+        Net req;
+        req.h = WinHttpOpenRequest(server.h, owner.empty() ? L"GET" : L"POST",
+                           (L"/api/v1/" + route).c_str(), nullptr, nullptr, nullptr, 0);
+        DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        DWORD disable = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+        Text headers = owner.empty() ? L"" : L"X-VCC-Instance: " + owner + L"\r\n";
+        if (!req.h || !WinHttpSetOption(req.h, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof policy) ||
+            !WinHttpSetOption(req.h, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof disable) ||
+            (events && !WinHttpSetOption(req.h, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0)) ||
+            !WinHttpSendRequest(req.h, headers.c_str(), DWORD(headers.size()), nullptr, 0, 0, 0) ||
+            !WinHttpReceiveResponse(req.h, nullptr)) return {};
+        DWORD status = 0, size = sizeof status;
+        if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                 nullptr, &status, &size, nullptr)) return {};
+        if (events) {
+            if (status == 101) events->h = WinHttpWebSocketCompleteUpgrade(req.h, 0);
+            return {};
+        }
+        if (status != (owner.empty() ? 200u : 202u)) return {};
+        std::string raw;
+        char buf[8192];
+        DWORD n = 0;
+        do {
+            if (!WinHttpReadData(req.h, buf, sizeof buf, &n) || raw.size() + n > 262144) return {};
+            raw.append(buf, n);
+        } while (n);
+        return Json::parse(raw, nullptr, false);
+    }
+    void control(const Text& owner, const Text& action) {
+        Json state = request(L"status");
+        if (!valid(state) || owner.empty() || field(state, "instance_id") != owner ||
+            get(get(state, "audio_session"), "busy") == true)
+            throw std::runtime_error("Instance changed or session busy");
+        auto response = request(L"worker/" + action, owner);
+        if (!valid(response) || field(response, "instance_id") != owner)
+            throw std::runtime_error("Worker command rejected");
+    }
+};
+
+// A failed subscription falls back to ordinary status probes. No Window handle
+// crosses threads. A replaced monitor cannot publish into a new port's state.
+struct Monitor {
+    std::atomic_bool done{false};
+    std::mutex lock;
+    Json snapshot;
+    ULONGLONG updated = 0;
+    bool subscribed = false;
+    void publish(const Json& state, bool streaming) {
+        std::lock_guard guard(lock);
+        snapshot = state;
+        updated = GetTickCount64();
+        subscribed = streaming;
+    }
+    Json latest(bool& events) {
+        std::lock_guard guard(lock);
+        bool fresh = GetTickCount64() - updated < 4000;
+        events = subscribed && fresh;
+        return fresh ? snapshot : Json();
+    }
+    void run(int port) {
+        while (!done) {
+            Connection conn(port);
+            auto hello = conn.request(L"hello");
+            auto state = valid(hello) ? conn.request(L"status") : Json();
+            if (valid(state) && get(hello, "instance_id") == get(state, "instance_id") &&
+                get(conn.request(L"engines"), "engines").is_array()) {
+                publish(state, false);
+                Net socket;
+                conn.request(L"events", {}, &socket);
+                std::string raw;
+                while (socket.h && !done) {
+                    char buffer[8192];
+                    DWORD n;
+                    WINHTTP_WEB_SOCKET_BUFFER_TYPE type;
+                    if (WinHttpWebSocketReceive(socket.h, buffer, sizeof(buffer), &n, &type) ||
+                        (type != WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE &&
+                         type != WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) ||
+                         raw.size() + n > 262144) break;
+                    raw.append(buffer, n);
+                    if (type == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE) continue;
+                    auto frame = Json::parse(raw, nullptr, false);
+                    auto& status = get(frame, "status");
+                    if (!valid(status) || get(status, "instance_id") != get(state, "instance_id")) break;
+                    publish(status, true);
+                    raw.clear();
+                }
+            } else publish({}, false);
+            for (int i = 0; i < 15 && !done; ++i) std::this_thread::sleep_for(100ms);
+        }
+    }
+};
+} // namespace vc

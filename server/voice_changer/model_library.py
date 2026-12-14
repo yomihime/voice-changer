@@ -135,6 +135,10 @@ def add_revisions(model_dir, slots, backend="legacy", params=None):
                 current = snapshot(Path(model_dir), slot["slotIndex"])
                 slot["revision"] = current.revision
                 slot["descriptor"] = current.describe(backend)
+                if getattr(params, "official_only", False) is True:
+                    descriptor = slot["descriptor"]
+                    descriptor["backends"] = [b for b in descriptor["backends"] if b == "official"]
+                    descriptor["convertTo"] = []
                 if params is not None and family == "RVC" and backend == "legacy":
                     from voice_changer.RVC.embedder.profiles import options
                     slot["embedderOptions"] = options(params, slot.get("embChannels"))

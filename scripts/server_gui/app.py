@@ -1,6 +1,7 @@
 """Qt event loop, asynchronous control actions and tray lifecycle."""
 
 import argparse
+import json
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ from .view import ServerWindowView
 
 
 PACKAGE_KINDS = {"engine": "引擎包", "runtime": "运行环境包", "legacy": "完整包"}
+ENGINE_NAMES = {"vcc": "VCC", "rvc-official": "RVC Official"}
 RUNTIME_LABELS = {"prebuilt": "当前运行环境 · 预构建", "wheels": "当前运行环境 · 本地 wheel"}
 TOOL_SOURCES = {"managed": "启动器管理", "explicit": "用户指定"}
 RUNTIME_NOTES = {
@@ -67,14 +69,17 @@ class _Task(QRunnable):
 class ServerWindow(ServerWindowView):
     def __init__(self, root, *, preview=False):
         root = Path(root).resolve()
-        super().__init__(launcher=is_launcher(root))
+        super().__init__(launcher=is_launcher(root), download_settings=(sys.platform == "win32" and
+                                                                       (root / "scripts/download_sources.py").is_file()))
         self.root = root
         self.preview = preview
         self.controller = None if preview else ServerController(self.root)
         self.data_root = self.controller.data_root if self.launcher and not preview else self.root
         self.settings = Settings() if preview else read_settings(self.data_root)
+        if sys.platform != "win32":
+            self.settings = replace(self.settings, bind_lan=False, open_native=False)
         if self.launcher:
-            self.settings = replace(self.settings, bind_lan=False, skip_downloads=False, open_client=False)
+            self.settings = replace(self.settings, bind_lan=False, open_client=False)
             self._components_state = None
             self._manual_package = None
             self._first_scan = True
@@ -102,9 +107,8 @@ class ServerWindow(ServerWindowView):
         self.port_spin.setValue(self.settings.port)
         self.address_value.setText(f"127.0.0.1:{self.settings.port}")
         self.lan_switch.setChecked(self.settings.bind_lan)
-        self.download_switch.setChecked(self.settings.skip_downloads)
         self.auto_client.setCurrentIndex(2 if self.settings.open_native else int(self.settings.open_client))
-        self.auto_client.setItemEnabled(2, not self.settings.bind_lan)
+        self.auto_client.setItemEnabled(2, sys.platform == "win32" and not self.settings.bind_lan)
         self.mode_value.setText("局域网兼容" if self.settings.bind_lan else "仅本机")
         self.language_combo.setCurrentIndex(self.settings.language)
         self.apply_language(self.settings.language)
@@ -144,7 +148,6 @@ class ServerWindow(ServerWindowView):
                     value = (23, 45, 57, 30)[j] + (11, 2, 17, 4)[j] * sin(i * .73 + j) * sin((i - 29) * 1.51)
                     item.sample(value, note)
             self.sensor_note.setText("离线预览  ·  示例数据")
-            self.download_switch.setEnabled(False)
             self._preview_log()
             return
         self.refresh_button.clicked.connect(self._request_refresh)
@@ -158,15 +161,22 @@ class ServerWindow(ServerWindowView):
         self.log_folder_button.clicked.connect(self.open_log_folder)
         self.port_spin.valueChanged.connect(self._settings_changed)
         self.auto_client.currentIndexChanged.connect(self._settings_changed)
-        for switch in (self.lan_switch, self.download_switch):
-            switch.checkedChanged.connect(self._settings_changed)
+        self.lan_switch.checkedChanged.connect(self._settings_changed)
         self.scan_button.clicked.connect(self._scan)
+        if self.download_settings:
+            self._load_network()
         if self.launcher:
             self.package_combo.currentIndexChanged.connect(self._show_package)
             self.zip_button.clicked.connect(lambda: self._choose_package(False))
             self.folder_button.clicked.connect(lambda: self._choose_package(True))
             self.install_button.clicked.connect(lambda: self._change_component(False))
             self.rollback_button.clicked.connect(lambda: self._change_component(True))
+            self.engine_combo.currentIndexChanged.connect(self._update_controls)
+            self.select_engine_button.clicked.connect(self._select_engine)
+            self.recipe_button.clicked.connect(self._plan_recipe)
+            self.cancel_recipe.clicked.connect(self._cancel_download)
+            self.import_button.clicked.connect(lambda: self._migrate(False))
+            self.export_button.clicked.connect(lambda: self._migrate(True))
             QTimer.singleShot(0, self._scan)
         else:
             self.verify_button.clicked.connect(lambda: self._diagnose(False))
@@ -255,7 +265,7 @@ class ServerWindow(ServerWindowView):
         self._submit(sample_system, update, background="sampling")
 
     def _scan(self, *, select=None):
-        if self._scanning or self._quitting or self._operation in ("check", "repair", "install", "rollback"):
+        if self._scanning or self._quitting or self._operation in ("check", "repair", "install", "rollback", "download"):
             return
         self._scanning = True
         self.scan_button.setEnabled(False)
@@ -274,6 +284,16 @@ class ServerWindow(ServerWindowView):
     def _show_components(self, state, select=None):
         self._components_state = state
         version = state["version"]
+        active = state.get("engine_id", "vcc")
+        self.active_engine.setText(ENGINE_NAMES.get(active, active) if version else "当前引擎")
+        self.engine_combo.blockSignals(True)
+        self.engine_combo.clear()
+        for engine in state.get("engines", []):
+            key = engine["engine_id"]
+            self.engine_combo.addItem(f'{ENGINE_NAMES.get(key, key)}  ·  {engine["version"]}', userData=key)
+            if key == active:
+                self.engine_combo.setCurrentIndex(self.engine_combo.count() - 1)
+        self.engine_combo.blockSignals(False)
         self.active_version.setText(Message("{0}", version) if version else "未安装")
         self.runtime_label.setText(RUNTIME_LABELS.get(state.get("runtime_mode"), "当前运行环境"))
         self.active_runtime.setText(state.get("runtime_id", ""))
@@ -283,7 +303,6 @@ class ServerWindow(ServerWindowView):
         self.tool_sources.setText(Message("安装工具来源  ·  Python（{0}）  ·  uv（{1}）",
                                           Message(TOOL_SOURCES.get(state.get("python_source"), "未知")),
                                           Message(TOOL_SOURCES.get(state.get("uv_source"), "未知"))))
-        self.bind_text(self.install_button.setText, "更新插件…" if version else "安装插件…")
         missing = state["missing_resources"]
         self.resource_note.setVisible(bool(missing))
         self.resource_note.setText(Message("按需补充至 resources/pretrain  ·  {0}", ", ".join(missing)))
@@ -308,6 +327,8 @@ class ServerWindow(ServerWindowView):
             if item["error"]:
                 caption = "⚠  " + caption
             elif kind:
+                if item.get("engine_id"):
+                    caption = f'{ENGINE_NAMES.get(item["engine_id"], item["engine_id"])}  ·  {caption}'
                 caption = f"{self.translated(kind)}  ·  {caption}"
             combo.addItem(combo.fontMetrics().elidedText(caption, Qt.TextElideMode.ElideMiddle, 450), userData=item)
             if select and Path(item["path"]) == select:
@@ -317,6 +338,12 @@ class ServerWindow(ServerWindowView):
 
     def _show_package(self):
         package = self.package_combo.currentData()
+        state = self._components_state or {}
+        installed = {item["engine_id"] for item in state.get("engines", [])}
+        if state.get("version"):
+            installed.add(state.get("engine_id", "vcc"))
+        update = package and package.get("engine_id", "vcc") in installed
+        self.bind_text(self.install_button.setText, "更新插件…" if update else "安装插件…")
         self.package_combo.setVisible(bool(package))
         self.package_path.setVisible(bool(package))
         self.package_path.setText(package["path"] if package else "")
@@ -353,34 +380,248 @@ class ServerWindow(ServerWindowView):
             self._manual_package = Path(path)
             self._scan(select=self._manual_package)
 
+    def _load_network(self):
+        if __package__ == "server_gui":
+            import download_sources
+        else:
+            from .. import download_sources
+        self._sources = download_sources
+        self._network_dir = self.data_root if self.launcher else self.root / ".runtime/offline"
+        self._network_ids = {k: tuple(v) for k, v in download_sources.SOURCES.items()}
+        self._network_ids["mode"] = download_sources.MODES
+        try:
+            net = download_sources.load(self._network_dir)
+        except (ValueError, OSError):
+            net = download_sources.Network(mode="proxy")
+        for key, combo in self.source_combos.items():
+            combo.setCurrentIndex(self._network_ids[key].index(getattr(net, key)))
+        self.proxy_url.setText(net.proxy)
+        self._network_changed(save=False)
+        for combo in self.source_combos.values():
+            combo.currentIndexChanged.connect(self._network_changed)
+        self.proxy_url.textChanged.connect(self._network_changed)
+        manifest = Path(__file__).resolve().parents[1] / "runtime-versions.json"
+        self._pins = json.loads(manifest.read_bytes())
+        self._transfer = None
+        self._transfer_timer = QTimer(self)
+        self._transfer_timer.setInterval(150)
+        self._transfer_timer.timeout.connect(self._show_progress)
+        self.uv_button.clicked.connect(lambda: self._download_tool("uv"))
+        self.python_button.clicked.connect(lambda: self._download_tool("python"))
+        self.cancel_download.clicked.connect(self._cancel_download)
+        for name, button in self.weight_buttons.items():
+            button.clicked.connect(lambda _=False, key=name: self._download_tool(key))
+
+    def _network_changed(self, *_args, save=True):
+        options = {key: self._network_ids[key][box.currentIndex()] for key, box in self.source_combos.items()}
+        strict = options["mode"] == "proxy"
+        self.proxy_url.setVisible(strict)
+        self._network = None
+        try:
+            try:
+                net = self._sources.Network(**options, proxy=self.proxy_url.text().strip())
+            except ValueError:
+                # An unfinished edit must not restore the previous direct connection.
+                net = self._sources.Network(**options)
+            if save and not self.preview:
+                self._sources.save(self._network_dir, net)
+            net.client_options()
+            self._network = net
+            self.network_hint.setText("代理不可用时会停止下载，不会直连。" if strict else
+                                      "默认使用官方源。选择镜像不会改变依赖版本。")
+        except ValueError:
+            self.network_hint.setText("请填写 HTTP 或 HTTPS 代理地址和端口，不含账号密码。")
+        except OSError:
+            self.network_hint.setText("无法保存下载设置，请检查目录权限。")
+        self._update_controls()
+
+    def _cancel_download(self):
+        if self._transfer:
+            self._transfer.cancelled.set()
+            self.cancel_download.setEnabled(False)
+            if self.launcher:
+                self.cancel_recipe.setEnabled(False)
+
+    def _show_progress(self):
+        if self._transfer:
+            current, total = self._transfer.progress
+            if total:
+                self._progress_note.setText(f"{current / total:.0%}   ·   {current / 1e6:.1f} / {total / 1e6:.1f} MB")
+
+    def _finish_download(self):
+        self._transfer_timer.stop()
+        self._transfer = None
+        self.cancel_download.hide()
+        if self.launcher:
+            self.cancel_recipe.hide()
+
+    def _run_transfer(self, action, done, *, recipe=False):
+        if __package__ == "server_gui":
+            import downloads
+        else:
+            from .. import downloads
+        transfer = self._transfer = downloads.Transfer()
+        self._progress_note = self.outcome if recipe else self.uv_note
+        self._progress_note.show()
+        cancel = self.cancel_recipe if recipe else self.cancel_download
+        cancel.setEnabled(True)
+        cancel.show()
+        self._transfer_timer.start()
+
+        def run():
+            try:
+                return action(transfer)
+            except downloads.Cancelled:
+                return None
+
+        def complete(result):
+            self._finish_download()
+            if result is None:
+                self._progress_note.setText("已取消。再次点击下载可重试。")
+            else:
+                done(result)
+            self._request_refresh()
+
+        self._submit(run, complete, operation="download")
+
+    def _download_tool(self, name):
+        if self.preview or self._operation or not self.uv_button.isEnabled() or self._network is None:
+            return
+        if __package__ == "server_gui":
+            import downloads
+        else:
+            from .. import downloads
+        network = self._network
+        if name in self.weight_buttons:
+            self.uv_note.setText(Message("正在校验或下载 {0}…", name))
+        else:
+            self.uv_note.setText("正在检查 Python 归档…" if name == "python" else "正在检查 uv 和本地缓存，缺少时将下载…")
+
+        def fetch(transfer):
+            if name == "uv":
+                downloads.install_uv(self.root, self._network_dir, online=True, network=network, transfer=transfer)
+            elif name in self.weight_buttons:
+                downloads.install_resource(self._network_dir, name, online=True, network=network, transfer=transfer)
+            else:
+                with downloads.offline.lock(self._network_dir):
+                    downloads.acquire(self._network_dir, downloads.python_archive(network),
+                                      online=True, network=network, transfer=transfer)
+            return True
+
+        def done(_):
+            success = Message("{0} 已就绪", name) if name in self.weight_buttons else (
+                "uv 已就绪" if name == "uv" else "Python 归档已缓存")
+            self.uv_note.setText(success)
+            if self.launcher:
+                self._scan()
+
+        self._run_transfer(fetch, done)
+
+    def _confirm(self, title, detail, accept, button):
+        dialog = MessageBox(self.translated(title), self.translated(detail), self)
+        dialog.contentLabel.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.yesButton.setText(self.translated(accept))
+        dialog.cancelButton.setText(self.translated("取消"))
+        dialog.cancelButton.setFocus()
+        self._choosing = True
+        try:
+            return dialog.exec() and button.isEnabled()
+        finally:
+            self._choosing = False
+            dialog.deleteLater()
+
+    def _plan_recipe(self):
+        if not self.recipe_button.isEnabled():
+            return
+        if __package__ == "server_gui":
+            import recipes
+        else:
+            from .. import recipes
+        package = Path(self.package_combo.currentData()["path"])
+        network = self._network
+        self.outcome.setText("正在核对本地依赖和缓存…")
+
+        def assembled(result):
+            self._manual_package = Path(result["output"])
+            self.outcome.setText("引擎 ZIP 已就绪。请核对来源后另行安装。")
+            self._scan(select=self._manual_package)
+
+        def review(plan):
+            self._update_controls()
+            if not plan["ready"]:
+                self.outcome.setText(Message("缺少本地依赖  ·  {0}", ", ".join(plan["local_required"])))
+                return
+            summary = Message("{0} 项依赖  ·  已缓存 {1} 项  ·  最多下载 {2} MB",
+                              plan["count"], plan["cached"], (plan["download_bytes"] + 999999) // 1000000)
+            self.outcome.setText(summary)
+            detail = Message("{0}\n{1} + PyTorch CUDA\n\n将生成新的引擎 ZIP，不会自动安装。", summary, network.pypi)
+            if not self.recipe_button.isEnabled() or not self._confirm(
+                    "准备引擎依赖？", detail, "下载并组包", self.recipe_button):
+                return
+            self.outcome.setText("正在下载依赖并生成引擎 ZIP…")
+            self._run_transfer(lambda transfer: recipes.fetch(
+                self.data_root, package, plan=plan, online=True, transfer=transfer, network=network),
+                assembled, recipe=True)
+
+        self._run_transfer(lambda transfer: recipes.plan(
+            self.data_root, package, transfer=transfer, network=network), review, recipe=True)
+
+    def _probe_engine(self, path):
+        import vcctl
+        vcctl._probe(self.root, self.data_root, path)
+
+    def _select_engine(self):
+        if not self.select_engine_button.isEnabled():
+            return
+        if __package__ == "server_gui":
+            import engines
+        else:
+            from .. import engines
+        key = self.engine_combo.currentData()
+        self._component_job(lambda: engines.select_engine(self.data_root, key, self._probe_engine),
+                            "正在验证并切换引擎…", "引擎已切换")
+
+    def _migrate(self, export):
+        if __package__ == "server_gui":
+            import bundle
+        else:
+            from .. import bundle
+        button = self.export_button if export else self.import_button
+        self._choosing = True
+        try:
+            choose = QFileDialog.getSaveFileName if export else QFileDialog.getOpenFileName
+            path, _ = choose(self, button.text(), str(self.root), "ZIP (*.zip)")
+        finally:
+            self._choosing = False
+        if not path or not button.isEnabled():
+            return
+        if export:
+            self._component_job(lambda: bundle.export(self.data_root, Path(path)), "正在导出引擎…",
+                                Message("已导出引擎  ·  {0}", path))
+        elif self._confirm("信任并导入迁移包？",
+                           Message("安装时将运行包内代码。请确认所有本地包的路径和来源可信。\n\n{0}", path),
+                           "信任并安装", button):
+            self._component_job(lambda: bundle.restore(self.data_root, Path(path), self._probe_engine, root=self.root),
+                                "正在校验、安装并验证插件…", "安装完成")
+
     def _change_component(self, rollback):
         import vcctl
         button = self.rollback_button if rollback else self.install_button
         if not button.isEnabled():
             return
         package = self.package_combo.currentData()
-        title = "回退 VCC 并恢复对应配置？" if rollback else "确认信任并安装 VCC？"
         if rollback:
+            title = Message("回退 {0} 并恢复对应配置？", self.active_engine.text())
             detail = "将恢复上一版本及其配置。当前设置可能改变，模型文件会保留。"
         else:
+            key = package.get("engine_id", "vcc")
+            title = Message("确认信任并安装 {0}？", ENGINE_NAMES.get(key, key))
             paths = [package["path"]]
             if package.get("runtime_path"):
                 paths.append(package["runtime_path"])
             detail = Message("安装时将运行包内代码。请确认所有本地包的路径和来源可信。\n\n{0}", "\n".join(paths))
-        dialog = MessageBox(self.translated(title), self.translated(detail), self)
-        dialog.contentLabel.setTextFormat(Qt.TextFormat.PlainText)
-        dialog.yesButton.setText(self.translated("确认回退" if rollback else "信任并安装"))
-        dialog.cancelButton.setText(self.translated("取消"))
-        dialog.cancelButton.setFocus()
-        self._choosing = True
-        try:
-            if not dialog.exec() or not button.isEnabled():
-                return
-        finally:
-            self._choosing = False
-            dialog.deleteLater()
-        self.outcome.show()
-        self.outcome.setText("正在回退并验证插件…" if rollback else "正在校验、安装并验证插件…")
+        if not self._confirm(title, detail, "确认回退" if rollback else "信任并安装", button):
+            return
 
         def change():
             if rollback:
@@ -390,8 +631,15 @@ class ServerWindow(ServerWindowView):
             else:
                 vcctl.install(self.root, Path(package["path"]))
 
+        self._component_job(change, "正在回退并验证插件…" if rollback else "正在校验、安装并验证插件…",
+                            "回退完成" if rollback else "安装完成", rollback=rollback)
+
+    def _component_job(self, change, progress, success, *, rollback=False):
+        self.outcome.show()
+        self.outcome.setText(progress)
+
         def done(_):
-            self.outcome.setText("回退完成" if rollback else "安装完成")
+            self.outcome.setText(success)
             self._scan()
             self._request_refresh()
 
@@ -446,9 +694,9 @@ class ServerWindow(ServerWindowView):
             self.auto_client.blockSignals(True)
             self.auto_client.setCurrentIndex(0)
             self.auto_client.blockSignals(False)
-        self.auto_client.setItemEnabled(2, not lan)
+        self.auto_client.setItemEnabled(2, sys.platform == "win32" and not lan)
         self.settings = replace(
-            self.settings, port=self.port_spin.value(), bind_lan=lan, skip_downloads=self.download_switch.isChecked(),
+            self.settings, port=self.port_spin.value(), bind_lan=lan,
             open_client=not self.launcher and self.auto_client.currentIndex() == 1,
             open_native=self.auto_client.currentIndex() == 2,
             theme=self.theme_combo.currentIndex(),
@@ -502,6 +750,8 @@ class ServerWindow(ServerWindowView):
                     if self.launcher:
                         self._components_state = None
                         self.active_version.setText("未知")
+                        self.active_engine.setText("当前引擎")
+                        self.engine_combo.clear()
                         self.active_runtime.hide()
                         self.runtime_label.hide()
                         self.tool_sources.hide()
@@ -510,6 +760,13 @@ class ServerWindow(ServerWindowView):
                         self._show_package()
                 else:
                     self.sensor_note.setText("资源采样暂不可用")
+                return
+            if operation == "download":
+                self._finish_download()
+                self._operation = None
+                self._progress_note.setText(Message("{0}  ·  {1}", Message("操作未完成"), message))
+                self._update_controls()
+                self._request_refresh()
                 return
             if operation in ("install", "rollback"):
                 self._operation = None
@@ -697,7 +954,7 @@ class ServerWindow(ServerWindowView):
             self.status_title.setText("仅 Host 在线")
             self.status_badge.setText("●  在线")
             self.status_badge.setStyleSheet("color: #65d6b6")
-            self.status_detail.setText("停止服务后，可在离线组件中安装 VCC 插件。" if owned else
+            self.status_detail.setText("停止服务后，可在离线组件中安装引擎。" if owned else
                                        "已连接外部服务。请在原启动器中停止服务。")
         elif unavailable:
             self.status_title.setText("推理服务不可用")
@@ -754,13 +1011,25 @@ class ServerWindow(ServerWindowView):
         package = self.package_combo.currentData()
         self.install_button.setEnabled(available and can_check and _installable(package))
         self.rollback_button.setEnabled(bool(available and can_check and status["can_rollback"]))
+        multiple = self.engine_combo.count() > 1
+        self.engine_combo.setVisible(multiple)
+        self.engine_combo.setEnabled(available)
+        self.select_engine_button.setVisible(multiple)
+        self.select_engine_button.setEnabled(bool(multiple and available and can_check
+                                                 and self.engine_combo.currentData() != status.get("engine_id")))
+        self.import_button.setEnabled(available and can_check)
+        self.export_button.setEnabled(bool(available and can_check and status["version"]))
+        recipe = bool(package and not package["error"] and package.get("kind") == "engine"
+                      and package.get("runtime_state") == "missing" and Path(package["path"]).suffix.lower() == ".zip")
+        self.recipe_button.setVisible(recipe)
+        self.recipe_button.setEnabled(recipe and available and can_check and self._network is not None)
         self.check_hint.setText(
             "正在执行，请等待任务结束。" if self._operation or self._scanning else
             "请先停止服务，再安装或回退插件。" if not can_check else
             "安装或回退后，请从控制台启动服务。")
 
     def _diagnostic_controls(self, can_check):
-        self.verify_button.setEnabled(can_check)
+        self.verify_button.setEnabled(sys.platform == "win32" and can_check)
         self.repair_button.setEnabled(can_check and self._repair_available)
         self.scan_button.setEnabled(not self._scanning and self._operation not in ("check", "repair"))
         self.check_hint.setText(
@@ -777,10 +1046,25 @@ class ServerWindow(ServerWindowView):
         missing = bool(self.launcher and endpoint and endpoint.worker == "absent")
         can_retry = bool(owned and endpoint and endpoint.instance and not missing
                          and endpoint.worker in ("absent", "failed", "stopped"))
-        native = self._ready and self._host_present
+        native = sys.platform == "win32" and self._ready and self._host_present
         conflict = bool(endpoint and not owned and not self._ready and not self._host_present
                         and endpoint.kind not in ("Closed", "Starting"))
         can_check = bool(idle and not self.controller.running and endpoint and endpoint.kind == "Closed")
+        if self.download_settings and hasattr(self, "_network"):
+            for name, button in self.weight_buttons.items():
+                state = self._components_state or {}
+                optional = name in state.get("optional_resources", [])
+                needed = bool(state.get("version") and (optional or name in state.get("missing_resources", [])))
+                button.setVisible(needed)
+                if needed:
+                    size = (self._pins["vcc_resources"][name]["size"] + 999999) // 1000000
+                    caption = "可选 · 下载 {0}（最多 {1} MB）" if optional else "下载 {0}（最多 {1} MB）"
+                    display = "HuBERT / " + Path(name).name if "/" in name else name
+                    self.bind_text(button.setText, Message(caption, display, size))
+            for button in (self.uv_button, self.python_button, *self.weight_buttons.values()):
+                button.setEnabled(can_check and not self._scanning and self._network is not None)
+            for option in (*self.source_combos.values(), self.proxy_url):
+                option.setEnabled(self._operation != "download")
         if self.launcher:
             self._component_controls(can_check)
         else:
@@ -809,8 +1093,7 @@ class ServerWindow(ServerWindowView):
                 self.tray_actions[name].setEnabled(button.isEnabled())
         self.bind_text(self.start_button.setText, "正在启动…" if self._operation == "start" else "启动服务")
         self.bind_text(self.stop_button.setText, "正在停止…" if self._operation == "stop" else "停止服务")
-        self.download_switch.setEnabled(idle and not owned and self.lan_switch.isChecked())
-        self.lan_switch.setEnabled(idle and not owned and not self.launcher)
+        self.lan_switch.setEnabled(sys.platform == "win32" and idle and not owned and not self.launcher)
         for control in (self.port_spin, self.auto_client):
             control.setEnabled(idle and not owned)
 

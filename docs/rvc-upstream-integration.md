@@ -8,7 +8,13 @@ chooses a GPU. The vendored runtime is pinned to
 `81eed5e8f68b6bed1789f682fe78cdd324495afc` (2026-08-04). Metadata and local
 patch rationale live in `third_party/rvc/UPSTREAM.md`.
 
-The runtime selector is `rvcBackend=legacy|official`, defaults to
+The standalone `rvc-official` package runs the pinned inference code in its own
+Worker. It shares the model library with VCC and saves its settings separately.
+Stop the Host before selecting an installed engine. The standalone Worker
+accepts RVC PTH models and requires the three HuBERT files listed in the
+[Windows guide](windows-setup.md#offline-launcher).
+
+Inside the VCC engine, the runtime selector is `rvcBackend=legacy|official`, defaults to
 `legacy`, is persisted as an application setting, and is deliberately not part
 of `RVCModelSlot`.
 
@@ -163,18 +169,14 @@ VCClient's historical fairseq `hubert_base.pt`. Supply it with
 `--rvc_upstream_hubert`; the default is
 `pretrain/rvc-upstream-hubert-base` and must contain `config.json`,
 `preprocessor_config.json`, and `pytorch_model.bin`. The existing
-`--rmvpe pretrain/rmvpe.pt` resource is reused. VCClient's existing weight
-downloader obtains those three files from the model repository linked by the
-Official RVC README, pinned to revision
-`e6d0c1a17da07c33557852f9dfa2bd44cc75737d`; `--rvc_upstream_hubert` remains
-available for offline or custom release layouts.
+`--rmvpe pretrain/rmvpe.pt` resource is reused. Use the files from the model repository
+linked by the Official RVC README, revision
+`e6d0c1a17da07c33557852f9dfa2bd44cc75737d`.
 
-Official-only HuBERT files are no longer part of the unconditional server
-startup download. When Official is selected, the default pinned files are
-downloaded on demand with connection/read timeouts, HTTP status checks,
-SHA-256 verification, and atomic replacement. `--skip-downloads` disables this
-behavior, and a complete custom `--rvc_upstream_hubert` directory is accepted
-without replacing its contents. A missing or invalid Official resource leaves
+Startup and model selection only use local files. Supply the complete
+directory before selecting Official. The server never downloads or replaces
+these files. The legacy `--skip-downloads` flag is accepted for compatibility.
+A missing or invalid Official resource leaves
 the previously ready backend selected and reports `backendError`.
 
 Windows NVIDIA の現行環境は [Windows セットアップ](windows-setup.md) と

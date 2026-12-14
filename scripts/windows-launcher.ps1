@@ -142,7 +142,8 @@ function Start-VCClientServerProcess {
     )
     $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $WindowsScript, '-Action', 'start', '--', '-p', [string]$Port, '--host', $BindHost)
-    if ($SkipDownloads) { $arguments += '--skip-downloads' }
+    # Retain the old switch for callers. Even old saved preferences must start offline.
+    $arguments += '--skip-downloads'
     $start = @{ FilePath = $powershellPath; ArgumentList = (Join-VCClientCommandLine -ArgumentList $arguments); WorkingDirectory = $WorkingDirectory; PassThru = $true }
     if (![string]::IsNullOrEmpty($WindowStyle)) { $start.WindowStyle = $WindowStyle }
     if (![string]::IsNullOrEmpty($StandardOutputPath)) { $start.RedirectStandardOutput = $StandardOutputPath }

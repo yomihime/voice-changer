@@ -190,6 +190,25 @@ class DistributionBoundaryTest(unittest.TestCase):
                 check.assert_called_once()
                 self.assertTrue((root / "installed.sha256").is_file())
 
+    def test_linux_source_does_not_bootstrap_windows_tools(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(manage.sys, "platform", "linux"), \
+                patch.object(manage, "ROOT", Path(temp)), patch.object(manage, "RUNTIME", Path(temp)), \
+                patch.object(manage, "install") as install:
+            manage.ensure_installed()
+            self.assertNotIn("ffmpeg.exe", manage.launch_env().get("PATH", ""))
+            install.assert_not_called()
+
+    def test_missing_or_outdated_stamp_never_installs_at_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            with patch.object(manage, "RUNTIME", runtime), patch.object(manage, "install") as install:
+                for value in (None, "outdated"):
+                    if value:
+                        (runtime / "installed.sha256").write_text(value)
+                    with self.assertRaisesRegex(RuntimeError, "install-windows"):
+                        manage.ensure_installed()
+                install.assert_not_called()
+
     def test_existing_install_leaves_current_compatibility_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

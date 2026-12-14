@@ -37,7 +37,7 @@ try {
         Set-Content -LiteralPath $stdoutPath -Value '' -Encoding UTF8
         Set-Content -LiteralPath $stderrPath -Value '' -Encoding UTF8
         Write-Host "Starting VCClient Server on $bindHost`:$Port ..." -ForegroundColor Cyan
-        Write-Host 'Installation/download and server startup may take several minutes.' -ForegroundColor DarkYellow
+        Write-Host 'Starting the server with local resources only.' -ForegroundColor DarkYellow
         $owner = Start-VCClientServerProcess -WindowsScript $windowsScript -WorkingDirectory $repoRoot `
             -Port $Port -BindHost $bindHost -SkipDownloads:$SkipDownloads -WindowStyle Hidden `
             -StandardOutputPath $stdoutPath -StandardErrorPath $stderrPath
@@ -51,7 +51,7 @@ try {
         }
         if ($wait.Kind -eq 'PortConflict') { throw "Port $Port returned an incompatible HTTP service." }
         if ($wait.Kind -eq 'ProcessExited') { throw "VCClient Server exited before becoming ready (code $($wait.ExitCode))." }
-        if ($wait.Kind -eq 'Timeout') { throw "VCClient Server did not become ready within $ReadyTimeoutSeconds seconds. Installation/download may still be incomplete; see $stdoutPath and $stderrPath." }
+        if ($wait.Kind -eq 'Timeout') { throw "VCClient Server did not become ready within $ReadyTimeoutSeconds seconds. Check your local installation and see $stdoutPath and $stderrPath." }
         Write-Host "VCClient Server is ready ($($wait.State.Kind))." -ForegroundColor Green
     }
 

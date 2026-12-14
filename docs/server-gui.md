@@ -1,31 +1,50 @@
 # Voice Changer Server
 
-服务端控制台使用 **PyQt6 + PyQt6-Fluent-Widgets 社区版**（Python 模块名 `qfluentwidgets`）。
+Windows 默认使用 C++ 启动器。原生版解压后打开 `VoiceChangerServer.exe`，即使没有 Python 也能打开组件页。可选择本地 CPython 3.12.14 x64、导入指定归档，或手动点击下载。源码版先执行 `Build.bat -NativeServer`，再运行 `StartServerGUI.bat`。源码中的原生启动器默认管理 `.runtime/offline` 的独立插件环境。
+
+两种启动器应分目录解压。服务停止后再切换引擎、更新、回退或导入迁移包。同一时间只激活一款引擎。VCC 和独立 Official RVC 共用模型库，分别保存配置。迁移包只带当前引擎及重建推理环境所需的文件。模型、权重、录音和个人设置请单独保管。
+
+## 手动使用 Python 启动器
+
+Python 版继续维护。Windows 用户可自行准备环境后运行 `StartServerPython.bat`，或用 `Build.bat -PythonLauncher` 单独构建。默认 Windows 包不包含 Qt，缺少原生程序时不会自动改用 Python 界面。以下界面说明针对 Python 版。
+
+Python 服务端控制台使用 **PyQt6 + PyQt6-Fluent-Widgets 社区版**（Python 模块名 `qfluentwidgets`）。
 它负责管理 Python 变声服务。本机模式通过 `scripts/launch.py` 启动 Host 和 VCC Worker，可供原生客户端、Tauri 和浏览器使用。
 “网页版”会在默认浏览器中打开兼容页面。首次使用默认不自动打开浏览器，已有设置保持不变。
 
 在「启动设置」→「使用偏好」→「界面语言」中选择简体中文、日本語或 English。切换立即生效并自动保存，无需重启服务。首次使用默认显示简体中文。同一处的「界面主题」可以选择跟随系统、浅色或深色。客户端和启动器分别保存语言和主题，服务日志和许可证正文保留原文。
 
+## 组件下载
+
+在「启动设置」→「组件下载」中分别选择 Python、uv 和普通 Python 依赖包的来源。默认使用官方源。CUDA 版 PyTorch 使用对应的专用源。启动器按锁定的版本和摘要检查文件，镜像缺包时可切回官方源。
+
+「下载连接」可选择跟随系统代理、直接连接或仅使用指定代理。选择「仅使用指定代理」后填写地址和端口，例如 `http://127.0.0.1:7890`。不接受带账号密码的地址。代理不可用时下载停止，已有的本地包和缓存仍可用。设置自动保存在数据目录，只影响组件下载，不改变系统代理、音频连接或源码版的安装脚本。
+
+启动、扫描、检查连接和加载模型都不会下载文件。停止服务后可点「检查并下载 uv」或「下载 Python 归档」。已有匹配的工具或缓存时直接复用。Python 归档只存入缓存，不替换运行中的解释器。可在下载时取消，再次点击时会尝试续传。使用预构建环境包无需下载 uv。
+
+轻量版安装 VCC 后，缺少的 `hubert_base.pt`、`rmvpe.onnx` 和 `rmvpe.pt` 会分别显示下载按钮和大小上限。默认检测器使用 `rmvpe.onnx`，切换至 PyTorch 版 RMVPE 时才需要 `rmvpe.pt`。只点击需要的文件。若已自行准备，可放入数据目录的 `resources/pretrain/` 后重新扫描。启动器不会覆盖已有权重。其他权重请按模型要求手动放置。
+
 ## 启动与依赖
 
-**轻量版**　首次使用时解压启动器，把可信的 VCC 引擎包和运行环境包一起放在 `packages\` 或启动器旁边。双击 `StartServerGUI.bat`，在「离线组件」里选择引擎，核对匹配的环境后安装。运行环境不能单独激活。缺少权重时，按组件页提示放入数据目录的 `resources\pretrain\`。
+**轻量版**　将可信的引擎 ZIP 放在 `packages\` 中。有匹配的预构建运行环境 ZIP 时，放入同一目录后安装引擎。没有运行环境时先准备 uv，选择引擎包预览依赖和下载量，确认下载后再安装生成的 ZIP。独立 Official RVC 使用 PTH 模型，需要 `rmvpe.pt` 和 `rvc-upstream-hubert-base` 下的三个 HuBERT 文件。组件页可逐项获取。
 
 更新或回退前先停止服务。环境要求相同时，只需提供新引擎包，页面会提示复用。回退会同时恢复引擎、对应环境和服务配置。模型与权重独立保留。未安装引擎时可以单独运行 Host。[离线安装、工具选择和命令行操作](windows-setup.md#offline-launcher)
 
 **源码版和完整包**
 
-双击根目录的 [StartServerGUI.bat](../StartServerGUI.bat) 打开控制台。原命令 `.\StartServer.bat -Gui` 也可使用。直接双击 `StartServer.bat` 可只运行命令行服务。
-也可双击 `scripts/windows/server-gui-windows.bat`。保留的 `scripts/server-gui.ps1` 只负责选择解释器、
-检查依赖和转发参数；界面已经完全移至 Python / Qt，没有并行维护的 WinForms 界面。
+要手动启动 Python 版，双击根目录的 [StartServerPython.bat](../StartServerPython.bat)。`scripts/server-gui.ps1` 负责选择解释器、检查依赖和转发参数。根目录的 `StartServerGUI.bat`、`StartServer.bat -Gui` 和 `scripts/windows/server-gui-windows.bat` 均启动原生版。双击 `StartServer.bat` 可单独运行命令行服务。
 
-源码环境缺少 UI 依赖时，入口会安装 `server/requirements/windows-gui.lock` 中校验哈希的固定版本。
-这个过程不安装 CUDA 依赖或加载模型；点击“启动服务”才进入已有服务安装与启动流程。
+源码版缺少 Python 或界面依赖时，只有在提示框明确选择下载后才会准备 Python、uv 和界面依赖。取消后不会联网。要使用完整推理环境，请另行运行 `scripts/windows/install-windows.bat`。启动服务不会安装推理依赖。
 完整安装同时同步 CUDA 与 GUI 两份锁文件；portable 分发包含 GUI 源码、Qt plugins、DLL 和依赖许可证。
 
 ```powershell
 .venv\Scripts\python.exe scripts/manage.py gui-install
 .venv\Scripts\python.exe scripts/server_gui.py
 ```
+
+### Linux 源码入口
+
+自行准备 Python、PyQt6、PyQt6-Fluent-Widgets、psutil 和所需的服务依赖后，在仓库根目录运行 `python3 scripts/server_gui.py`。界面和本机服务使用当前解释器。Windows 的组件下载、环境修复、旧局域网模式和原生客户端入口仅供 Windows 使用。Linux 环境与音频驱动由使用者准备。
 
 ## 关于与许可证
 
@@ -57,11 +76,11 @@
 - 服务概览显示本机地址、进程归属、模型槽位和推理设备。点击地址旁的图标可复制链接。
 - 可切换全部日志、Host / Worker、启动输出和错误输出。点击“打开日志目录”可打开所选日志的目录。日志最多展示 240 行。“暂停更新”会暂停刷新日志，不影响推理。查找关键词时自动暂停，按回车跳到下一处，点击“继续更新”恢复。切至设置页、环境检查页或收起窗口时暂停读取日志，稳定运行时状态轮询间隔从前台的 3 秒延长至托盘的 15 秒。启动过程中仍快速检查服务状态。
 - 本机模式仅监听 `127.0.0.1`，始终使用本地权重。启动前请按 [Windows 指南](windows-setup.md) 准备模型资源。
-- 开启局域网连接会切换到旧版兼容服务，监听所有网卡，适合可信网络中的兼容客户端。此模式可选择跳过权重下载。C++ 客户端跨电脑连接请单独使用 [StartServerLAN.bat](../StartServerLAN.bat)，按[原生客户端局域网步骤](windows-setup.md#native-lan)核对证书并粘贴连接码。只有加上 `--lan-server-device` 才允许远程控制服务器音频设备。
+- 开启局域网连接会切换到旧版兼容服务，监听所有网卡，适合可信网络中的兼容客户端。此模式也只使用本地权重。C++ 客户端跨电脑连接请单独使用 [StartServerLAN.bat](../StartServerLAN.bat)，按[原生客户端局域网步骤](windows-setup.md#native-lan)核对证书并粘贴连接码。只有加上 `--lan-server-device` 才允许远程控制服务器音频设备。
 - 网络和进程操作在后台执行。本机模式优先通过专属管道通知启动器关闭 Host。只有控制台自己创建并核验身份的进程树可以停止。
 - 连接外部服务时，可以查看状态与打开客户端，无法停止服务或重启其推理进程。
 - 托盘图标可用时，点「×」会隐藏窗口并保持服务运行。右键点击托盘图标，选择「退出控制台」。如果本控制台启动的服务仍在运行，退出前会询问是否停止该服务。
-- 端口、局域网设置、跳过下载、就绪后打开的客户端、语言和主题会保存到 `.runtime/server-gui/settings.json`，兼容旧配置。启动器日志位于同目录，Host 日志在 `.runtime/launcher/host-端口.log`。
+- 端口、局域网设置、就绪后打开的客户端、语言和主题会保存到 `.runtime/server-gui/settings.json`，兼容旧配置。启动器日志位于同目录，Host 日志在 `.runtime/launcher/host-端口.log`。
 
 ## 开发边界与测试
 

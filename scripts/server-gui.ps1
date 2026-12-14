@@ -15,12 +15,24 @@ $env:PYTHONUTF8 = '1'
 
 try {
     New-Item -ItemType Directory -Force -Path $runtimeDirectory | Out-Null
-    if (!(Test-Path -LiteralPath $python) -or (!$portable -and !(Test-Path -LiteralPath (Join-Path $repoRoot '.runtime\uv\uv.exe')))) {
+    $missing = !(Test-Path -LiteralPath $python -PathType Leaf)
+    if (!$missing) {
+        & $python (Join-Path $PSScriptRoot 'manage.py') gui-check *> (Join-Path $runtimeDirectory 'gui-check.log')
+        if ($LASTEXITCODE -notin @(0, 3)) { throw 'GUI dependency check failed. See .runtime/server-gui/gui-check.log.' }
+        $missing = $LASTEXITCODE -eq 3
+    }
+    if ($missing) {
+        if ($portable) { throw 'Incomplete portable GUI. Restore the original package.' }
+        if ($SelfTest -or $PreviewPath -or ![Environment]::UserInteractive) {
+            throw 'Missing Python or GUI dependencies. No files were downloaded.'
+        }
+        Add-Type -AssemblyName PresentationFramework
+        $answer = [System.Windows.MessageBox]::Show(
+            "Download and install missing Python, uv and GUI dependencies for this source checkout? No models or inference packages will be downloaded.",
+            'Voice Changer Server', 'YesNo', 'Question', 'No')
+        if ($answer -ne 'Yes') { exit 1 }
         & (Join-Path $PSScriptRoot 'windows.ps1') -Action gui-install *> (Join-Path $runtimeDirectory 'gui-install.log')
         if ($LASTEXITCODE -ne 0) { throw 'GUI installation failed. See .runtime/server-gui/gui-install.log.' }
-    } else {
-        & $python (Join-Path $PSScriptRoot 'manage.py') gui-install *> (Join-Path $runtimeDirectory 'gui-install.log')
-        if ($LASTEXITCODE -ne 0) { throw 'GUI dependency check failed. See .runtime/server-gui/gui-install.log.' }
     }
     $arguments = @((Join-Path $PSScriptRoot 'server_gui.py'))
     if ($SelfTest) { $arguments += '--self-test' }

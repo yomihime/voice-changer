@@ -23,7 +23,7 @@ from voice_changer.Local.ServerDevice import ServerDevice
 
 
 class ResourceIsolationTest(unittest.TestCase):
-    def test_official_missing_assets_respect_downloads_disabled(self):
+    def test_official_loading_never_downloads_even_with_legacy_opt_in(self):
         with tempfile.TemporaryDirectory() as directory:
             model_dir = Path(directory) / "0"
             model_dir.mkdir()
@@ -31,14 +31,14 @@ class ResourceIsolationTest(unittest.TestCase):
             params = SimpleNamespace(
                 model_dir=directory,
                 rvc_upstream_hubert=str(Path(directory) / "missing-hubert"),
-                allow_downloads=False,
+                allow_downloads=True,
             )
             slot = RVCModelSlot(slotIndex=0, modelFile="model.pth")
             backend = UpstreamRvcBackend(
                 RvcBackendConfig(params, slot, RVCSettings(f0Detector="rmvpe"))
             )
             with patch(
-                "voice_changer.RVC.backend.upstream.ensureRvcUpstreamAssets"
+                "downloader.WeightDownloader.ensureRvcUpstreamAssets"
             ) as ensure:
                 with self.assertRaises(RvcModelLoadError):
                     backend.load_model()

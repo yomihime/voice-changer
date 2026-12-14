@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from scripts import build_offline as builder, offline
+from scripts import build_offline as builder, build_native_server as native, offline
 
 
 class PackageTests(unittest.TestCase):
@@ -20,7 +20,38 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.root = Path(work.name).resolve()
 
-    def test_combined_build_is_accepted_by_installer_and_hashes_three_archives(self):
+    def native_fixture(self):
+        binary_dir = Path(self.enterContext(tempfile.TemporaryDirectory(dir=builder.ROOT)))
+        for name in ("VoiceChangerServer.exe", "Native-Notices.txt"):
+            (binary_dir / name).write_bytes(b"test")
+
+        self.enterContext(patch.object(native, "BINARY_DIR", binary_dir))
+        return binary_dir
+
+    def test_native_launcher_keeps_job_monitor_and_excludes_gui_runtime(self):
+        binary_dir = self.native_fixture()
+
+        def files(pins):
+            yield "python.exe", builder.ROOT / "LICENSE", None
+            for name in pins:
+                yield f"Lib/site-packages/{name}/__init__.py", builder.ROOT / "LICENSE", None
+
+        output = self.root / "portable"
+        with patch.object(builder, "runtime_files", files):
+            native.build(binary_dir, output)
+        with zipfile.ZipFile(output / native.NAME) as archive:
+            names = set(archive.namelist())
+            self.assertTrue({"VoiceChangerServer.exe", "scripts/native-setup.ps1", "vcctl.bat",
+                             "scripts/vcctl.py", "scripts/windows-cuda-wheels.json", "scripts/bundle.py",
+                             "_support/site-packages/psutil/__init__.py", "scripts/server_gui/voice-changer.png"} <= names)
+            self.assertFalse(any("pyqt" in n.lower() or n.startswith("_runtime/")
+                                 or (n.startswith("scripts/server_gui") and n.endswith(".py")) for n in names))
+            self.assertIn(b"Scripts\\python.exe", archive.read("vcctl.bat"))
+        self.assertEqual((output / "SHA256SUMS").read_text().split()[0],
+                         hashlib.sha256((output / native.NAME).read_bytes()).hexdigest())
+
+    def test_combined_build_is_accepted_by_installer_and_hashes_four_archives(self):
+        self.native_fixture()
         output = self.root / "release"
         with patch.object(builder, "runtime_files", return_value=[("python.exe", builder.ROOT / "LICENSE", None)]), \
                 patch.object(sys, "prefix", str(builder.ROOT / ".venv")), \
@@ -31,7 +62,7 @@ class PackageTests(unittest.TestCase):
             builder.main()
             with self.assertRaises(FileExistsError):
                 builder.main()
-        files = (builder.PLUGIN, builder.RUNTIME, builder.LAUNCHER)
+        files = (builder.PLUGIN, builder.OFFICIAL, builder.RUNTIME, native.NAME)
         self.assertEqual(set((output / "SHA256SUMS").read_text().splitlines()),
                          {f"{hashlib.sha256((output / name).read_bytes()).hexdigest()}  {name}" for name in files})
         result = offline.plan(self.root, output / builder.PLUGIN, root=output)
@@ -41,7 +72,7 @@ class PackageTests(unittest.TestCase):
             engine = json.loads(package.read("manifest.json"))
             self.assertEqual(engine["kind"], "engine")
             self.assertFalse(engine["wheels"])
-            self.assertEqual(engine["resources"], ["hubert_base.pt", "rmvpe.pt"])
+            self.assertEqual(engine["resources"], ["hubert_base.pt", "rmvpe.onnx", "rmvpe.pt"])
             index = json.loads(package.read("files.json"))
             self.assertIn("server/worker.json", index)
             self.assertIn("third_party/rvc/LICENSE", index)
@@ -50,6 +81,25 @@ class PackageTests(unittest.TestCase):
                 self.assertNotIn("stored_setting.json", name)
                 self.assertFalse(name.endswith((".pt", ".pth", ".wav", ".onnx", ".pyc")))
                 self.assertEqual(hashlib.sha256(package.read("payload/" + name)).hexdigest(), entry["sha256"])
+        official = offline.plan(self.root, output / builder.OFFICIAL, root=output)
+        self.assertEqual(official["engine_id"], "rvc-official")
+        self.assertEqual(official["runtime"], result["runtime"])
+        self.assertEqual(official["resources"], [
+            "rvc-upstream-hubert-base/config.json", "rvc-upstream-hubert-base/preprocessor_config.json",
+            "rvc-upstream-hubert-base/pytorch_model.bin", "rmvpe.pt",
+        ])
+        with zipfile.ZipFile(output / builder.OFFICIAL) as package:
+            index = json.loads(package.read("files.json"))
+            worker = json.loads(package.read("payload/server/worker.json"))
+            vendor = json.loads(package.read("payload/third_party/rvc/vendor-manifest.json"))
+            self.assertEqual(worker["engine_id"], official["engine_id"])
+            self.assertEqual(worker["entry"], "official_worker.py")
+            self.assertIn("server/official_worker.py", index)
+            self.assertNotIn("server/voice_changer/RVC/backend/legacy.py", index)
+            self.assertEqual(vendor["upstreamCommit"], "81eed5e8f68b6bed1789f682fe78cdd324495afc")
+            self.assertIn("third_party/rvc/LICENSE", index)
+            self.assertIn("third_party/rvc/UPSTREAM.md", index)
+            self.assertFalse(any(n.endswith((".pt", ".pth", ".onnx", ".bin", ".wav")) for n in index))
         with zipfile.ZipFile(output / builder.RUNTIME) as package:
             runtime = json.loads(package.read("manifest.json"))
             self.assertEqual(runtime["kind"], "runtime")
@@ -59,22 +109,67 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(runtime["runtime"]["lock_sha256"], builder.manage.file_hash(builder.manage.LOCK))
             self.assertEqual(set(json.loads(package.read("files.json"))),
                              {*builder.LICENSES, builder.LOCK, "runtime/python.exe"})
-        with zipfile.ZipFile(output / builder.LAUNCHER) as package:
-            for name in ("_runtime/python.exe", "host/__main__.py", "scripts/server_gui.py", "scripts/offline.py",
+        with zipfile.ZipFile(output / native.NAME) as package:
+            for name in ("_runtime/python.exe", "host/__main__.py", "VoiceChangerServer.exe", "scripts/offline.py",
+                         "scripts/engines.py", "scripts/recipes.py", "scripts/windows-cuda-wheels.json", "scripts/bundle.py",
                          "scripts/offline_tools.py", "scripts/vcctl.py", "scripts/server_gui/voice-changer.png",
-                         "packages/", "StartServerGUI.bat"):
+                         "scripts/downloads.py", "scripts/runtime-versions.json", "packages/", "StartServerGUI.bat"):
                 self.assertIn(name, package.namelist())
-            self.assertFalse(any(n.startswith("server/") for n in package.namelist()))
+            self.assertEqual([n for n in package.namelist() if n.startswith("server/")], [builder.LOCK])
             self.assertIn(b"host run %*", package.read("StartServer.bat"))
+            self.assertIn(b"VoiceChangerServer.exe", package.read("StartServerGUI.bat"))
+            self.assertNotIn("scripts/server_gui.py", package.namelist())
             ctl = package.read("vcctl.bat")
             self.assertIn(b'"%~dp0scripts\\vcctl.py" %*', ctl)
             self.assertNotIn(b"cd ", ctl.lower())
+
+    def test_lightweight_build_excludes_runtime_and_wheelhouse(self):
+        self.native_fixture()
+        output = self.root / "lightweight"
+        with patch.object(builder, "runtime_files", return_value=[]), \
+                patch.object(builder, "environment_files", side_effect=AssertionError("unexpected runtime")), \
+                patch.object(sys, "prefix", str(builder.ROOT / ".venv")), \
+                patch.object(sys, "base_prefix", str(builder.ROOT / ".runtime/python/local")), \
+                patch.object(builder.sysconfig, "get_platform", return_value="win-amd64"), \
+                patch.object(sys, "version", "3.12.14"), \
+                patch.object(sys, "argv", ["build_offline.py", "lightweight", str(output)]):
+            builder.main()
+        files = {builder.PLUGIN, builder.OFFICIAL, native.NAME}
+        self.assertEqual({f.name for f in output.iterdir()}, files | {"SHA256SUMS"})
+        self.assertEqual(set((output / "SHA256SUMS").read_text().splitlines()),
+                         {f"{builder.manage.file_hash(output / name)}  {name}" for name in files})
+        with zipfile.ZipFile(output / builder.PLUGIN) as package:
+            self.assertFalse(json.loads(package.read("manifest.json"))["wheels"])
+            self.assertFalse(any(name.startswith(("payload/runtime/", "payload/wheels/"))
+                                 for name in package.namelist()))
+
+    def test_trim_applies_only_to_launcher_and_preserves_notices(self):
+        excluded = {
+            "Lib/site-packages/PyWin32.chm", "Lib/site-packages/pythonwin/Scintilla.dll",
+            "Lib/site-packages/pythonwin/pywin/framework/app.py", "DLLs/_tkinter.pyd",
+            "DLLs/tcl86t.dll", "DLLs/tk86t.dll", "Lib/tkinter/__init__.py",
+            "Lib/idlelib/main.py", "Lib/turtledemo/clock.py", "Lib/turtle.py",
+        }
+        retained = {
+            "Lib/site-packages/pythonwin/License.txt", "Lib/site-packages/pythonwin/Scintilla-License.txt",
+            "Lib/site-packages/pythonwin/pywin/idle/LICENSE.txt", "Lib/site-packages/pywin32.pth",
+            "Lib/site-packages/pywin32-312.dist-info/RECORD", "Lib/site-packages/win32/win32api.pyd",
+            "Lib/site-packages/PyQt6/Qt6/bin/Qt6Gui.dll", "DLLs/_ssl.pyd", "pythonw.exe", "python.exe",
+        }
+        records = [(name, self.root / name, None) for name in retained | excluded]
+        with patch.object(builder, "runtime_files", return_value=records):
+            launcher = {n.removeprefix("_runtime/") for n, _, _ in builder.launcher_files()
+                        if n.startswith("_runtime/")}
+            worker = {n.removeprefix("runtime/") for n, _, _ in builder.environment_files()
+                      if n.startswith("runtime/")}
+        self.assertEqual(launcher, retained)
+        self.assertEqual(worker, retained | excluded)
 
     def test_launcher_has_no_inference_dependencies(self):
         with patch.object(builder, "runtime_files", return_value=[]) as runtime:
             list(builder.launcher_files())
         deps = runtime.call_args.args[0]
-        self.assertTrue({"httpx", "pyqt6", "cryptography", "websockets"} <= deps.keys())
+        self.assertTrue({"httpx", "pyqt6", "cryptography", "websockets", "packaging"} <= deps.keys())
         self.assertFalse({"torch", "numpy", "onnxruntime-gpu", "fastapi"} & deps.keys())
 
     def test_runtime_excludes_weights_and_private_files(self):
@@ -187,14 +282,18 @@ class PackageTests(unittest.TestCase):
             return subprocess.run(["cmd.exe", "/d", "/c", "Build.bat", *flags, "-DryRun"], cwd=builder.ROOT,
                                   timeout=20, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
-        for flag, target in (("-Offline", "all"), ("-LauncherOnly", "launcher"), ("-PluginOnly", "plugin"),
+        for flag, target in (("-Lightweight", "lightweight"), ("-Offline", "all"), ("-LauncherOnly", "launcher"), ("-PluginOnly", "plugin"),
                              ("-RuntimeOnly", "runtime")):
             result = dry_run(flag)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"Offline build ({target})".encode(), result.stdout)
+            self.assertIn(f"build ({target})".encode(), result.stdout)
         self.assertEqual(dry_run("-PluginOnly", "-WheelDir", "local wheels").returncode, 0)
         self.assertEqual(dry_run("-Offline", "-WheelDir", "local wheels", "-WheelLock", "trusted.lock").returncode, 0)
-        for flags in (("-Offline", "-ServerOnly"), ("-PluginOnly", "-LauncherOnly"), ("-NativeOnly", "-PluginOnly"),
+        self.assertIn(b"VoiceChangerServer.exe", dry_run("-Lightweight").stdout)
+        self.assertIn(b"scripts/server_gui.py", dry_run("-PythonLauncher").stdout)
+        for flags in (("-PythonLauncher", "-Lightweight"), ("-PythonLauncher", "-NativeServer"),
+                      ("-Lightweight", "-Offline"), ("-Lightweight", "-WheelDir", "wheels"),
+                      ("-Offline", "-ServerOnly"), ("-PluginOnly", "-LauncherOnly"), ("-NativeOnly", "-PluginOnly"),
                       ("-RuntimeOnly", "-PluginOnly"), ("-RuntimeOnly", "-WheelDir", "wheels"),
                       ("-LauncherOnly", "-WheelDir", "wheels"), ("-WheelDir", "wheels"),
                       ("-PluginOnly", "-WheelLock", "trusted.lock"), ("-Offline", "-WheelLock", "trusted.lock")):

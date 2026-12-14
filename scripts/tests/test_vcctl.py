@@ -27,6 +27,35 @@ class PortableControl(unittest.TestCase):
         self.assertEqual(reply["ok"], ok, reply)
         return reply
 
+    def test_rmvpe_detector_uses_exactly_its_own_weight(self):
+        names = ["hubert_base.pt", "rmvpe.onnx", "rmvpe.pt"]
+        settings = self.data / "server/stored_setting.json"
+        settings.parent.mkdir(parents=True)
+        for config, needed in (({}, ["rmvpe.onnx"]), ({"f0Detector": "rmvpe"}, ["rmvpe.pt"]),
+                               ({"f0Detector": "dio"}, []), ({"rvcBackend": "official"}, ["rmvpe.pt"])):
+            settings.write_text(json.dumps(config))
+            options = vcctl._resource_options(self.data, names)
+            self.assertEqual(options["missing_resources"], ["hubert_base.pt", *needed])
+            self.assertEqual(set(options["optional_resources"]), set(names[1:]) - set(needed))
+
+    def test_resources_need_active_declaration_and_explicit_download(self):
+        from scripts import downloads, offline
+        with patch.object(downloads.httpx, "Client") as client:
+            self.command("resources", "plan", "rmvpe.pt", ok=False)
+            with patch.object(offline, "status", return_value={"resources": ["rmvpe.pt", "../../untrusted.pt"]}):
+                self.command("resources", "plan", "hubert_base.pt", ok=False)
+                self.command("resources", "plan", "../../untrusted.pt", ok=False)
+                plan = self.command("resources", "plan", "rmvpe.pt")["plan"]
+                self.assertEqual(plan["download_bytes"], 181184272)
+                self.command("resources", "install", "rmvpe.pt", ok=False)
+                self.command("resources", "install", "rmvpe.pt", "--online", ok=False)
+                target = Path(plan["path"])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"user file")
+                self.command("resources", "install", "rmvpe.pt", ok=False)
+                self.assertEqual(target.read_bytes(), b"user file")
+            client.assert_not_called()
+
     def test_missing_and_read_only_diagnostics(self):
         result = self.command("doctor")
         self.assertEqual(result["component"]["version"], "")
@@ -34,6 +63,19 @@ class PortableControl(unittest.TestCase):
         self.assertFalse(self.data.exists())
         self.assertFalse(self.command("components", "scan", "--path", self.data)["packages"])
         self.command("operations", "wait", "--id", "../outside", ok=False)
+
+    def test_tool_management_keeps_offline_and_online_exclusive(self):
+        from scripts import downloads
+        with patch.object(downloads, "install_uv", return_value={"source": "archive"}) as install:
+            self.command("tools", "install", "uv", "--online", ok=False)
+            install.assert_not_called()
+            archive = self.data / "uv.zip"
+            result = self.command("tools", "install", "uv", "--archive", archive)
+            self.assertEqual(result["tool"]["source"], "archive")
+            from scripts.download_sources import Network
+            install.assert_called_once_with(vcctl.ROOT, self.data, archive=archive, online=False, network=Network())
+            install.side_effect = KeyboardInterrupt()
+            self.assertEqual(self.command("tools", "install", "uv", ok=False)["code"], "CANCELLED")
 
     def test_install_receipt_and_plan_scope(self):
         path = self.data / "my plan.json"
@@ -110,3 +152,5 @@ class PortableControl(unittest.TestCase):
             self.command("host", "stop", "--port", port)
         with vcctl.offline.lock(self.data):
             self.assertFalse(vcctl._owner(self.data, port).exists())
+        # Windows refuses the move while background.log is still open.
+        self.data.rename(self.data.with_name("moved after shutdown"))

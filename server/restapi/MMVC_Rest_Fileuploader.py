@@ -77,7 +77,9 @@ class MMVC_Rest_Fileuploader:
         try:
             info = self.voiceChangerManager.get_info()
             info["clientCapabilities"] = {
-                "safeModelRegistration": True, "audioEpoch": True, "modelFormats": model_formats()
+                "safeModelRegistration": True, "audioEpoch": True,
+                "modelFormats": {"RVC": ["pth"]} if getattr(self.voiceChangerManager, "official_only", False) is True
+                else model_formats(),
             }
             model_dir = self.voiceChangerManager.params.model_dir
             info["occupiedModelSlots"] = sorted(int(entry.name) for entry in os.scandir(model_dir)
@@ -116,6 +118,10 @@ class MMVC_Rest_Fileuploader:
             json_compatible_item_data = jsonable_encoder(info)
             return JSONResponse(content=json_compatible_item_data)
         except Exception as e:
+            if (getattr(self.voiceChangerManager, "official_only", False) is True and isinstance(e, ValueError)
+                    and key in {"beatriceSelection", "rvcBackend", "modelSlotIndex", "f0Detector"}):
+                return JSONResponse(status_code=400,
+                                    content={"status": "ERROR", "error": {"code": "unsupported_engine_selection"}})
             if key == "serverReadChunkSize" and isinstance(e, ValueError):
                 return JSONResponse(status_code=400,
                                     content={"status": "ERROR", "error": {"code": "invalid_block_size"}})

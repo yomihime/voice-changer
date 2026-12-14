@@ -1,0 +1,386 @@
+#pragma once
+#include "view.hpp"
+#include <commctrl.h>
+
+namespace vc {
+enum Action {
+    Panel=1, Components, Logs, Settings, About,
+    Toggle=10, Retry, WorkerStop, Restart, Refresh, Folder, GoComponents,
+    PythonFile, PythonDownload, PythonLocal, Install, Rollback, SelectEngine,
+    RemoveEngine, Import, Export, Fetch, Uv, Weight, Network, Save, Language,
+    Theme, CloseMode, Mode, PythonSource, UvSource, IndexSource, ShowHostLog,
+    ShowActions, ProjectLicense, Notices, Cancel, Repair, Hide, Quit, Restore
+};
+const wchar_t zipFilter[] = L"ZIP\0*.zip\0\0";
+const wchar_t title[] = L"Voice Changer Server";
+constexpr UINT trayMessage = WM_APP + 3;
+inline Text summary(const Json& record) {
+    if (record.is_null() || record.is_discarded()) return L"";
+    return wide(record.dump(2, ' ', false, Json::error_handler_t::replace));
+}
+inline Text rows(const Json& values) {
+    Text result;
+    if (values.is_array()) for (auto& v : values) {
+        if (!result.empty()) result += L"   ·   ";
+        if (v.is_string()) result += wide(v.get<std::string>());
+        else result += field(v, "engine_id") + L" " + field(v, "version");
+    }
+    return result;
+}
+inline Text tail(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return {};
+    file.seekg(0, std::ios::end);
+    if (file.tellg() > 128 * 1024) file.seekg(-128 * 1024, std::ios::end);
+    else file.seekg(0);
+    std::string bytes((std::istreambuf_iterator<char>(file)), {});
+    Text text;
+    for (auto c : wide(bytes)) {
+        if (c == L'\n' && !text.empty() && text.back() != L'\r') text += L'\r';
+        text += c;
+    }
+    return text;
+}
+struct App {
+    Launcher cli;
+    fs::path bin, prefs, work;
+    HWND win{}, portBox{}, proxyBox{}, memo{};
+    HBRUSH brush{};
+    HFONT face{};
+    HICON smallIcon{}, largeIcon{};
+    int dpi = 96, page = Panel, language = 0, theme = 0, port = 18888;
+    bool tray = true, registered = false, test = false, dark = false, readHostLog = false;
+    bool events = false, ready = false, failed = false, closing = false;
+    bool hostReady = false;
+    bool cancelable = false, showThird = false, repairing = false;
+    Text runtime, message, log, progress, stateKey, lastView;
+    HWND hovered{};
+    Json state, doctor, engines, packages, net, scratch;
+    Host host;
+    std::shared_ptr<Monitor> monitor;
+    std::map<int, Button> buttons;
+    std::map<int, HWND> controls;
+    std::future<Json> job;
+    std::function<void(Json)> completed;
+    fs::path cancelFile, progressFile;
+    UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
+    NOTIFYICONDATAW icon{};
+
+    ~App() {
+        if (monitor) monitor->done = true;
+        if (brush) DeleteObject(brush);
+        if (face) DeleteObject(face);
+        if (smallIcon) DestroyIcon(smallIcon);
+        if (largeIcon) DestroyIcon(largeIcon);
+    }
+    Text tr(const wchar_t* zh, const wchar_t* ja, const wchar_t* en) const {
+        return language == 2 ? en : language == 1 ? ja : zh;
+    }
+    Text name(int id) const {
+        switch (id) {
+        case Panel: return tr(L"服务面板",L"サーバー",L"Server");
+        case Components: return tr(L"组件",L"構成",L"Components");
+        case Logs: return tr(L"日志",L"ログ",L"Logs");
+        case Settings: return tr(L"设置",L"設定",L"Settings");
+        case About: return tr(L"关于",L"情報",L"About");
+        case Save: return tr(L"保存设置",L"設定を保存",L"Save settings");
+        case Install: return tr(L"安装引擎",L"エンジンを導入",L"Install engine");
+        case Refresh: return tr(L"检查组件",L"構成を確認",L"Check setup");
+        case Toggle: return host.alive() ? tr(L"停止服务",L"停止",L"Stop server") :
+            tr(L"启动服务",L"起動",L"Start server");
+        case Import: return tr(L"导入离线包",L"オフライン復元",L"Import bundle");
+        case Export: return tr(L"导出离线包",L"オフライン出力",L"Export bundle");
+        case Rollback: return tr(L"回退",L"元に戻す",L"Roll back");
+        case SelectEngine: return tr(L"切换",L"切り替え",L"Switch");
+        case RemoveEngine: return tr(L"卸载",L"削除",L"Uninstall");
+        case Cancel: return tr(L"取消",L"キャンセル",L"Cancel");
+        case Quit: return tr(L"退出并停止自有服务",L"自分のサーバーを停止して終了",L"Quit and stop owned server");
+        case Restore: return tr(L"显示窗口",L"ウィンドウを表示",L"Show window");
+        case Fetch: return tr(L"获取依赖",L"依存関係を取得",L"Get dependencies");
+        case Folder: return tr(L"数据目录",L"データフォルダー",L"Data folder");
+        case PythonFile: return tr(L"导入归档",L"アーカイブを指定",L"Import archive");
+        case PythonLocal: return tr(L"选择解释器",L"Python を選択",L"Use existing");
+        case PythonDownload: return tr(L"下载 Python",L"Python を取得",L"Get Python");
+        case WorkerStop: return tr(L"停止",L"停止",L"Stop");
+        case Retry: return tr(L"启动",L"起動",L"Start");
+        case Restart: return tr(L"重启",L"再起動",L"Restart");
+        case ShowActions: return tr(L"操作记录",L"操作履歴",L"Activity");
+        case ShowHostLog: return tr(L"服务日志",L"サーバーログ",L"Host log");
+        case Uv: return tr(L"管理 uv",L"uv を管理",L"Manage uv");
+        case Weight: return tr(L"管理权重",L"重みを管理",L"Manage weights");
+        default: return title;
+        }
+    }
+    bool busy() const { return job.valid(); }
+    bool online() const { return valid(state); }
+    bool locked() const { return host.alive() || online() || busy(); }
+    bool audio() const { return get(get(state, "audio_session"), "busy") == true; }
+    bool ask(const Text& prompt) {
+        return MessageBoxW(win, prompt.c_str(), title, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES;
+    }
+    void note(const Text& text, bool error = false) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        wchar_t clock[20];
+        swprintf_s(clock, L"%02d:%02d:%02d   ", t.wHour, t.wMinute, t.wSecond);
+        log += clock + text + L"\r\n";
+        if (log.size() > 64000) log.erase(0, log.size() - 60000);
+        message = text.substr(0, text.find_first_of(L"\r\n"));
+        failed = error;
+        InvalidateRect(win, nullptr, FALSE);
+    }
+    int menu(int button, const Args& options, const Text& selected = {}) {
+        if (options.empty()) return -1;
+        auto popup = CreatePopupMenu();
+        int id = 0;
+        for (auto& option : options) {
+            Text label;
+            for (auto c : option) { label += c; if (c == L'&') label += c; }
+            AppendMenuW(popup, MF_STRING | (option == selected ? MF_CHECKED : 0), ++id, label.c_str());
+        }
+        RECT r;
+        GetWindowRect(controls.at(button), &r);
+        int answer = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY, r.left, r.bottom, 0, win, nullptr);
+        DestroyMenu(popup);
+        return answer - 1;
+    }
+    void watch() {
+        if (test) return;
+        if (monitor) monitor->done = true;
+        state = {};
+        monitor = std::make_shared<Monitor>();
+        std::thread([m=monitor, p=port] {m->run(p);}).detach();
+    }
+    void refreshTheme() {
+        dark = theme == 2 || (!theme && systemDark());
+        BOOL on = dark;
+        DwmSetWindowAttribute(win, 20, &on, sizeof(on));
+        if (brush) DeleteObject(brush);
+        brush = CreateSolidBrush(rgb(Palette{dark}.paper));
+        HFONT old = face;
+        face = font(MulDiv(15, dpi, 96), 400, language);
+        for (auto box : {memo, portBox, proxyBox}) SendMessageW(box, WM_SETFONT, WPARAM(face), TRUE);
+        if (old) DeleteObject(old);
+        for (auto& item : controls) InvalidateRect(item.second, nullptr, FALSE);
+        InvalidateRect(win, nullptr, FALSE);
+    }
+    void init(int overridePort) {
+        dpi = GetDpiForWindow(win);
+        Gdiplus::Bitmap logo((cli.root / "scripts/server_gui/voice-changer.png").c_str());
+        if (logo.GetLastStatus() == Gdiplus::Ok) {
+            auto setIcon = [&](int metric, int type, HICON& iconHandle) {
+                int side = GetSystemMetricsForDpi(metric,dpi);
+                Gdiplus::Bitmap scaled(side,side,PixelFormat32bppARGB);
+                Gdiplus::Graphics canvas(&scaled);
+                canvas.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+                canvas.DrawImage(&logo,0,0,side,side);
+                if (scaled.GetHICON(&iconHandle) == Gdiplus::Ok)
+                    SendMessageW(win,WM_SETICON,type,LPARAM(iconHandle));
+            };
+            setIcon(SM_CXSMICON,ICON_SMALL,smallIcon);
+            setIcon(SM_CXICON,ICON_BIG,largeIcon);
+        }
+        auto edit = [this](DWORD style, const wchar_t* label) {
+            return CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", label, WS_CHILD | WS_TABSTOP | style,
+                                   0,0,0,0,win,nullptr,GetModuleHandleW(nullptr),nullptr);
+        };
+        portBox = edit(ES_NUMBER, L"");
+        proxyBox = edit(ES_AUTOHSCROLL, L"");
+        memo = edit(ES_READONLY | ES_MULTILINE | WS_VSCROLL | ES_AUTOVSCROLL, L"");
+        SendMessageW(portBox, EM_SETLIMITTEXT, 5, 0);
+        SendMessageW(proxyBox, EM_SETLIMITTEXT, 512, 0);
+        SendMessageW(proxyBox, EM_SETCUEBANNER, TRUE, LPARAM(L"http://127.0.0.1:7890"));
+        SendMessageW(memo, EM_SETLIMITTEXT, 262144, 0);
+        if (cli.data.empty()) {
+            bool source = fs::exists(cli.root / ".venv/Scripts/python.exe") &&
+                          !fs::exists(cli.root / "_runtime/Scripts/python.exe") &&
+                          !fs::exists(cli.root / "_runtime/python.exe");
+            if (source) cli.data = cli.root / ".runtime/offline";
+        }
+        auto data = cli.data.empty() ? cli.root : cli.data;
+        auto uiRoot = data == cli.root / ".runtime/offline" ? cli.root : data;
+        prefs = uiRoot / ".runtime/server-gui/settings.json";
+        work = data / "state/native";
+        auto saved = test ? Json() : read(prefs);
+        if (get(saved, "language").is_number_unsigned() && get(saved, "language") <= 2) language = saved["language"];
+        if (get(saved, "theme").is_number_unsigned() && get(saved, "theme") <= 2) theme = saved["theme"];
+        if (int p = portOf(field(saved, "port"))) port = p;
+        if (overridePort) port = overridePort;
+        tray = get(saved, "nativeTray") != false;
+        change(portBox, std::to_wstring(port));
+        net = {{"mode","system"},{"proxy",""},{"python","official"},{"pypi","official"},{"uv","official"}};
+        if (!test && fs::exists(data / "state/downloads.json")) {
+            auto conf = read(data / "state/downloads.json");
+            if (conf.is_object() && conf.size() == 5 &&
+                (get(conf,"mode") == "proxy" || get(conf,"mode") == "direct" || get(conf,"mode") == "system") &&
+                get(conf,"proxy").is_string() && get(conf,"python").is_string() &&
+                get(conf,"pypi").is_string() && get(conf,"uv").is_string()) net = conf;
+            else net["mode"] = "proxy";
+        }
+        scratch = net;
+        change(proxyBox, field(net, "proxy"));
+        refreshTheme();
+        watch();
+        if (!test) { SetTimer(win, 1, 350, nullptr); check(); }
+    }
+    void run(const Text& label, std::function<Json()> action,
+             std::function<void(Json)> callback = {}) {
+        if (busy()) return;
+        note(label + L" …");
+        completed = std::move(callback);
+        job = std::async(std::launch::async, std::move(action));
+    }
+    void showChecks(Json j) {
+        // A damaged Worker must never hide the tools used to replace it.
+        runtime = field(j["version"],"runtime");
+        ready = true;
+        repairing = false;
+        doctor = j["doctor"];
+        hostReady = get(doctor,"component").is_object();
+        auto path = field(doctor,"data_dir");
+        if (!path.empty()) {
+            cli.data = path;
+            work = cli.data / "state/native";
+        }
+        engines = get(j["engines"],"engines");
+        packages = get(j["scan"],"packages");
+        if (!hostReady) {
+            for (auto& row : engines)
+                if (get(row,"active")==true) doctor["component"] = row;
+        }
+        auto& saved = get(j["network"],"settings");
+        if (saved.is_object()) {
+            if (scratch == net && content(proxyBox) == field(net,"proxy")) {
+                scratch = saved;
+                change(proxyBox,field(scratch,"proxy"));
+            }
+            net = saved;
+        }
+        auto error = field(j,"error");
+        if (!error.empty()) note(error,true);
+        else note(tr(L"本机检查完成",L"ローカル確認が完了しました",L"Local checks complete"));
+    }
+    void check() {
+        if (busy()) return;
+        ready = hostReady = false;
+        if (!fs::is_regular_file(cli.python())) {
+            note(tr(L"尚未配置 Python。请在组件页选择安装方式。",L"「構成」で Python を用意してください。",L"Choose a Python setup method in Components."));
+            return;
+        }
+        run(name(Refresh), [c=cli] {
+            auto v = c.call({L"version"});
+            if (get(v,"launcher_api") != 1 || get(v,"worker_ipc") != 1)
+                throw std::runtime_error("Unsupported launcher API or Worker IPC");
+            Json result{{"version",v}};
+            auto probe = [&](const char* key, Args args) {
+                try { result[key] = c.call(args); }
+                catch (const std::exception& e) {
+                    std::string errors = result.value("error",std::string{});
+                    if (!errors.empty()) errors += "\r\n";
+                    result["error"] = errors + key + "   " + e.what();
+                }
+            };
+            probe("doctor",{L"doctor",L"--quick"});
+            probe("engines",{L"engines",L"list"});
+            probe("scan",{L"components",L"scan"});
+            probe("network",{L"settings",L"get"});
+            return result;
+        },[this](Json j){showChecks(std::move(j));});
+    }
+    void command(int id, Args args, bool download = false, std::function<void(Json)> next = {}) {
+        if (busy()) return;
+        if (download) {
+            cancelable = true;
+            cancelFile = work / (uuid() + L".cancel");
+            progressFile = work / (uuid() + L".json");
+            fs::create_directories(work);
+            args.insert(args.end(), {L"--online", L"--cancel-file",cancelFile.native(),
+                                    L"--progress-file",progressFile.native()});
+        }
+        run(name(id), [c=cli,args] {return c.call(args);}, [this,id,next](Json result) {
+            note(name(id) + L"   ✓");
+            if (next) next(result);
+            else check();
+        });
+    }
+    void install(const Text& package) {
+        auto path = work / (uuid() + L".plan");
+        run(name(Install), [c=cli,path,package] {
+            return c.call({L"install",L"plan",L"--package",package,L"--out",path.native()});
+        }, [this,path](Json j) {
+            auto& p = j["plan"];
+            Text desc = name(Install) + L" ?\n\n" + field(p,"path") + L"\n" + field(p,"version") +
+                L"   ·   " + field(p,"size") + L" bytes\nSHA-256  " + field(p,"sha256") +
+                L"\n\nRuntime   " + field(p,"runtime_state") + L"\n" + field(get(p,"runtime"),"path") +
+                L"\n" + field(get(p,"runtime"),"sha256") + L"\n\n" + rows(j["missing_resources"]);
+            if (!ask(desc)) { note(name(Cancel)); return; }
+            command(Install,{L"install",L"apply",L"--plan",path.native(),L"--background"},false,
+                [this](Json result) {
+                    command(Install,{L"operations",L"wait",L"--id",field(result,"operation_id"),L"--timeout",L"7200"});
+                });
+        });
+    }
+    void recipe() {
+        Text zip = pick(win, zipFilter);
+        if (zip.empty()) return;
+        auto path = work / (uuid() + L".recipe");
+        run(name(Fetch), [c=cli,zip,path] {
+            return c.call({L"recipes",L"plan",L"--package",zip,L"--out",path.native()});
+        }, [this,path,zip](Json j) {
+            auto& p = j["plan"];
+            if (get(p,"ready") != true) {
+                note(tr(L"需要本地文件，详见日志。",L"ローカルファイルが必要です。ログを確認してください。",L"Local files required. See Logs.") + L"\n" +
+                    summary(get(p,"unresolved")) + L"\n" + summary(get(p,"local_required")), true);
+                return;
+            }
+            if (!ask(name(Fetch) + L" ?\n\n" + zip + L"\n" + field(p,"count") + L" wheels   ·   " +
+                    field(p,"download_bytes") + L" bytes\nPyPI   " + field(p,"source_id") +
+                    L"\nPyTorch   ·   " + field(p,"mode"))) { note(name(Cancel)); return; }
+            command(Fetch,{L"recipes",L"fetch",L"--package",zip,L"--plan",path.native()},true,
+                [this](Json receipt) {
+                    auto package = field(receipt,"package");
+                    note(package);
+                    install(package);
+                });
+        });
+    }
+    void resource(int id) {
+        bool uv = id == Uv;
+        Args names;
+        if (uv) names.push_back(L"uv");
+        else {
+            auto& list = get(get(doctor,"component"),"resources");
+            for (auto& e : list) if (e.is_string()) names.push_back(wide(e.get<std::string>()));
+        }
+        int n = names.size() == 1 ? 0 : menu(id,names);
+        if (n < 0) return;
+        Text family = uv ? L"tools" : L"resources";
+        auto key = names[n];
+        run(name(id), [c=cli,family,key] {return c.call({family,L"plan",key});},
+            [this,id,key,family,uv](Json j) {
+                auto& p = j["plan"];
+                Text info = key + L"   ·   " + field(p,"size") + L" bytes\n" + field(p,"url") +
+                    L"\nSHA-256  " + field(p,"sha256") + L"\n\n" + field(net,"mode");
+                if (get(p,"installed") == true) { note(key + L"   ✓"); return; }
+                int mode = menu(id,{tr(L"本地导入",L"ローカルから導入",L"Import file"),
+                    get(p,"cached") == true ? tr(L"使用缓存",L"キャッシュを使う",L"Use cache") :
+                    tr(L"下载并安装",L"ダウンロードして導入",L"Download and install")});
+                if (mode < 0) { note(name(Cancel)); return; }
+                Args args{family,L"install",key};
+                if (!mode) {
+                    Text file = pick(win,uv ? zipFilter : L"Weights\0*.pt;*.onnx;*.json;*.bin\0\0");
+                    if (file.empty()) { note(name(Cancel)); return; }
+                    args.insert(args.end(),{L"--archive",file});
+                }
+                if (!ask(info)) { note(name(Cancel)); return; }
+                command(id,args,mode && get(p,"cached") != true);
+            });
+    }
+    void tick();
+    void action(int id);
+    void draw(Surface s, int width, int height);
+    void layout(Surface s, int width, int height, bool capture = false);
+    void trayIcon(bool show);
+    LRESULT receive(UINT msg, WPARAM w, LPARAM l);
+};
+} // namespace vc

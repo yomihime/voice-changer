@@ -1,4 +1,4 @@
-"""Build the independent Windows launcher and VCC ZIPs from local, pinned dependencies."""
+"""Build the Windows launcher, engine ZIPs and runtime from local, pinned dependencies."""
 
 import argparse
 import base64
@@ -25,12 +25,14 @@ RUNTIME_VERSION = "1.0.0"
 RUNTIME_REVISION = "1"
 LOCK = "server/requirements/windows-cuda.lock"
 PLUGIN = f"vcc-engine-{VERSION}-windows-x64-cuda.zip"
+OFFICIAL_VERSION = "1.0.0"
+OFFICIAL = f"rvc-official-engine-{OFFICIAL_VERSION}-windows-x64-cuda.zip"
 RUNTIME = f"vcc-runtime-{RUNTIME_VERSION}-windows-x64-cuda.zip"
 LAUNCHER = "voice-changer-launcher-windows-x64.zip"
 LICENSES = ("LICENSE", "LICENSE-CLA", "LICENSE-NOTICE")
 HOST_TRANSITIVE = (
     "anyio", "certifi", "cffi", "click", "colorama", "h11", "httpcore", "idna",
-    "pycparser", "typing-extensions",
+    "pycparser", "typing-extensions", "packaging",
 )
 QT_MODULES = ("Core", "Gui", "Network", "Svg", "Widgets", "Xml")
 
@@ -158,14 +160,23 @@ def wheel_files(directory, lock):
     return wheels
 
 
-def plugin_files(wheel_dir=None, lock=None, lock_digest=None):
+def plugin_files(wheel_dir=None, lock=None, lock_digest=None, *, official=False):
     lock = lock or manage.LOCK
     if wheel_dir:
         yield from wheel_files(wheel_dir, lock)
     for path in manage.application_files():
-        if path.relative_to(ROOT).parts[0] in {"server", "third_party"}:
-            yield path.relative_to(ROOT).as_posix(), path, None
-    for name in (*LICENSES, "server/worker.json"):
+        relative = path.relative_to(ROOT)
+        if official and relative.as_posix() in {"server/voice_changer/RVC/backend/legacy.py",
+                                                "server/voice_changer/RVC/backend/hybrid.py"}:
+            continue
+        if relative.parts[0] in {"server", "third_party"}:
+            yield relative.as_posix(), path, None
+    if official:
+        yield "server/official_worker.py", ROOT / "server/official_worker.py", None
+        yield "server/worker.json", ROOT / "server/official_worker.json", None
+    else:
+        yield "server/worker.json", ROOT / "server/worker.json", None
+    for name in LICENSES:
         yield name, ROOT / name, None
     yield LOCK, lock, lock_digest
 
@@ -180,20 +191,38 @@ def environment_files(lock=None, lock_digest=None):
         yield f"runtime/{name}", path, digest
 
 
-def launcher_files():
+def include_launcher_runtime(name):
+    """Keep Qt and Windows integration, omit optional editors and the Tk GUI stack."""
+    path = name.casefold()
+    if "license" in path or "copyright" in path:
+        return True
+    if path.startswith(("lib/idlelib/", "lib/tkinter/", "lib/turtledemo/", "lib/site-packages/pythonwin/")):
+        return False
+    if path in {"lib/turtle.py", "dlls/_tkinter.pyd", "lib/site-packages/pywin32.chm"}:
+        return False
+    return not re.fullmatch(r"dlls/(?:tcl|tk)\d+t?\.dll", path)
+
+
+def launcher_files(*, native=False):
     for name in (*LICENSES, "third_party/rvc/LICENSE", "scripts/offline.py", "scripts/offline_tools.py", "scripts/vcctl.py",
+                 LOCK, "scripts/engines.py", "scripts/recipes.py", "scripts/windows-cuda-wheels.json", "scripts/bundle.py",
+                 "scripts/downloads.py", "scripts/download_sources.py", "scripts/runtime-versions.json",
                  "scripts/server_gui.py", "scripts/server_gui/__init__.py", "scripts/server_gui/app.py",
                  "scripts/server_gui/view.py", "scripts/server_gui/i18n.py", "scripts/server_gui/runtime.py",
                  "scripts/server_gui/diagnostics.py", "scripts/server_gui/voice-changer.png"):
-        yield name, ROOT / name, None
+        if not native or not (name.startswith("scripts/server_gui") and name.endswith(".py")):
+            yield name, ROOT / name, None
     for path in manage.application_files():
         if path.parent == ROOT / "host":
             yield path.relative_to(ROOT).as_posix(), path, None
+    if native:
+        return
     locked = pins(manage.LOCK)
     packages = pins(ROOT / "host/requirements.txt") | pins(manage.GUI_LOCK)
     packages.update({name: locked[name] for name in HOST_TRANSITIVE})
     for name, path, digest in runtime_files(packages):
-        yield f"_runtime/{name}", path, digest
+        if include_launcher_runtime(name):
+            yield f"_runtime/{name}", path, digest
 
 
 def launcher_entries():
@@ -227,7 +256,7 @@ def write_file(bundle, name, source, expected):
     return {"size": size, "sha256": digest.hexdigest()}
 
 
-def package_metadata(files, kind):
+def package_metadata(files, kind, *, official=False):
     index = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
     manifest = {
         "format": 2, "engine": "vcc", "kind": kind, "platform": "windows-x64",
@@ -238,24 +267,33 @@ def package_metadata(files, kind):
                     "lock_sha256": files[LOCK]["sha256"]},
     }
     if kind == "engine":
-        manifest["resources"] = ["hubert_base.pt", "rmvpe.pt"]
+        manifest["resources"] = ["hubert_base.pt", "rmvpe.onnx", "rmvpe.pt"]
+        if official:
+            manifest.update(engine="rvc-official", version=OFFICIAL_VERSION, resources=[
+                "rvc-upstream-hubert-base/config.json", "rvc-upstream-hubert-base/preprocessor_config.json",
+                "rvc-upstream-hubert-base/pytorch_model.bin", "rmvpe.pt",
+            ])
         manifest["wheels"] = any(name.startswith("wheels/") for name in files)
     return {"manifest.json": manage.manifest_bytes(manifest), "files.json": index}
 
 
-def build(output, sources, *, kind):
+def build(output, sources, *, kind, official=False, entries=None):
     partial = output.with_suffix(".zip.partial")
     prefix = "" if kind == "launcher" else "payload/"
     files = {}
     names = set()
     print(f"Building {output.name}", flush=True)
-    with zipfile.ZipFile(partial, "x", zipfile.ZIP_DEFLATED, compresslevel=1) as bundle:
+    level = 6 if kind == "launcher" else 1
+    with zipfile.ZipFile(partial, "x", zipfile.ZIP_DEFLATED, compresslevel=level) as bundle:
         for name, source, digest in sources:
             if name.casefold() in names:
                 raise RuntimeError(f"Duplicate package entry: {name}")
             names.add(name.casefold())
             files[name] = write_file(bundle, prefix + name, source, digest)
-        extras = launcher_entries() if kind == "launcher" else package_metadata(files, kind)
+        if kind == "launcher":
+            extras = launcher_entries() if entries is None else entries
+        else:
+            extras = package_metadata(files, kind, official=official)
         for name, data in extras.items():
             bundle.writestr(name, data)
 
@@ -276,12 +314,15 @@ def build(output, sources, *, kind):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", choices=("plugin", "runtime", "launcher", "all"))
+    parser.add_argument("target", choices=("plugin", "official", "runtime", "launcher", "lightweight", "all"))
     parser.add_argument("output", type=Path)
+    parser.add_argument("--python-gui", action="store_true", help="Build the optional Qt launcher instead of native")
     parser.add_argument("--wheel-dir", type=Path)
     parser.add_argument("--wheel-lock", type=Path, help="trusted wheel hashes for the same complete set of pins")
     args = parser.parse_args()
-    if args.wheel_dir and args.target not in {"plugin", "all"}:
+    if args.python_gui and args.target != "launcher":
+        parser.error("--python-gui requires launcher")
+    if args.wheel_dir and args.target not in {"plugin", "official", "all"}:
         parser.error("--wheel-dir requires an engine build")
     if args.wheel_lock and not args.wheel_dir:
         parser.error("--wheel-lock requires --wheel-dir")
@@ -293,12 +334,22 @@ def main():
     lock, lock_digest = select_lock(args.wheel_lock)
     args.output.mkdir(parents=True)
     with (args.output / "SHA256SUMS").open("x", encoding="ascii", newline="\n") as sums:
-        if args.target in {"plugin", "all"}:
+        if args.target in {"plugin", "lightweight", "all"}:
             sums.write(build(args.output / PLUGIN, plugin_files(args.wheel_dir, lock, lock_digest), kind="engine"))
+        if args.target in {"official", "lightweight", "all"}:
+            sources = plugin_files(args.wheel_dir, lock, lock_digest, official=True)
+            sums.write(build(args.output / OFFICIAL, sources, kind="engine", official=True))
         if args.target in {"runtime", "all"}:
             sums.write(build(args.output / RUNTIME, environment_files(lock, lock_digest), kind="runtime"))
-        if args.target in {"launcher", "all"}:
-            sums.write(build(args.output / LAUNCHER, launcher_files(), kind="launcher"))
+        if args.target in {"launcher", "lightweight", "all"}:
+            if args.python_gui:
+                sums.write(build(args.output / LAUNCHER, launcher_files(), kind="launcher"))
+            else:
+                if __package__:
+                    from . import build_native_server as native
+                else:
+                    import build_native_server as native
+                sums.write(native.archive(native.BINARY_DIR, args.output, offline=args.target == "all"))
     print(f"Build complete: {args.output}")
 
 

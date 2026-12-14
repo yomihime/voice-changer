@@ -85,8 +85,6 @@ def show_weight_guidance(data_dir):
         for item in missing:
             print(f"  {item}")
         print("Host will not download weights. See docs/windows-setup.md.")
-        print(r"For online setup, stop this Host first and run scripts\windows\start-windows.bat")
-        print("This starts the compatibility Server and may download samples into server/.")
         if data_dir != manage.ROOT / "server":
             print("A custom -DataDir requires its own pretrain/ directory.")
 

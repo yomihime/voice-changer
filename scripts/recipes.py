@@ -1,0 +1,373 @@
+"""Windows CUDA recipe for explicitly requested, local-only engine assembly.
+
+The launcher chooses every index, filename and digest. The engine contributes
+code and a matching dependency lock, never build instructions or URLs.
+"""
+from base64 import urlsafe_b64encode
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tarfile
+import tempfile
+import zipfile
+
+from packaging.tags import compatible_tags, cpython_tags
+from packaging.utils import parse_wheel_filename
+
+if __package__:
+    from . import download_sources, downloads, offline, offline_tools
+else:
+    import download_sources
+    import downloads
+    import offline
+    import offline_tools
+
+
+LOCK = offline.ROOT / offline.LOCK_FILE
+CATALOG = Path(__file__).with_name("windows-cuda-wheels.json")
+TAGS = set(cpython_tags((3, 12), ["cp312"], ["win_amd64"]))
+TAGS.update(compatible_tags((3, 12), "cp312", ["win_amd64"]))
+ANTLR = ("antlr4-python3-runtime", "4.9.3")
+ANTLR_SOURCE = {
+    "filename": "antlr4-python3-runtime-4.9.3.tar.gz", "size": 117034,
+    "sha256": "f224469b4168294902bb1efa80a8bf7855f24c99aef99cbefc1bcd3cce77881b",
+}
+
+
+def _antlr_wheel(source):
+    """Only the pure Python 4.9.3 runtime. No setup.py, CLI scripts or extraction."""
+    info = "antlr4_python3_runtime-4.9.3.dist-info/"
+    files = {}
+    prefix = ANTLR_SOURCE["filename"].removesuffix(".tar.gz") + "/"
+    with tarfile.open(source, "r:gz") as archive:
+        for item in archive:
+            if not item.isfile() or not item.name.startswith(prefix):
+                continue
+            name = item.name[len(prefix):]
+            if name == "PKG-INFO":
+                name = info + "METADATA"
+            elif re.fullmatch(r"src/antlr4/(?:(?:atn|dfa|error|tree|xpath)/)?[a-zA-Z0-9_]+\.py", name):
+                name = name[4:]
+            else:
+                continue
+            if name in files or len(files) >= 57 or not 0 <= item.size <= 256 * 1024:
+                raise ValueError("Unexpected ANTLR source contents")
+            with archive.extractfile(item) as stream:
+                files[name] = stream.read()
+    if len(files) != 57 or info + "METADATA" not in files:
+        raise ValueError("Incomplete ANTLR runtime")
+    files[info + "WHEEL"] = b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+    files[info + "top_level.txt"] = b"antlr4\n"
+    output = BytesIO()
+    records = []
+    with zipfile.ZipFile(output, "w") as wheel:
+        for name, body in sorted(files.items()):
+            digest = urlsafe_b64encode(sha256(body).digest()).rstrip(b"=").decode("ascii")
+            records.append(f"{name},sha256={digest},{len(body)}\n")
+        records.append(f"{info}RECORD,,\n")
+        files[info + "RECORD"] = "".join(records).encode("ascii")
+        for name, body in sorted(files.items()):
+            # Fixed fields and ZIP_STORED keep the pinned digest platform-independent.
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3
+            wheel.writestr(entry, body)
+    return output.getvalue()
+
+
+def _pin(filename):
+    if not re.fullmatch(r"[A-Za-z0-9_.+-]+\.whl", filename):
+        raise ValueError("Invalid wheel filename")
+    name, version, _, tags = parse_wheel_filename(filename)
+    if not TAGS.intersection(tags):
+        raise ValueError(f"Expected CPython 3.12 Windows x64 wheel: {filename}")
+    return name, str(version)
+
+
+def _catalog(pins):
+    result = {}
+    for row in json.loads(CATALOG.read_bytes()):
+        if row.keys() != {"filename", "size", "sha256"}:
+            raise ValueError("Unexpected wheel recipe fields")
+        pin = _pin(row["filename"])
+        digest = ANTLR_SOURCE["sha256"] if pin == ANTLR else row["sha256"]
+        if pin in result or digest not in pins.get(pin, ()):
+            raise ValueError(f"Recipe differs from dependency lock: {row['filename']}")
+        downloads.Artifact(row["size"], row["sha256"], ())
+        result[pin] = row
+    if result.keys() != pins.keys():
+        raise ValueError("Incomplete Windows CUDA recipe")
+    return result
+
+
+def _check_wheel(path, pin):
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            items = [n for n in names if re.fullmatch(r"[^/]+\.dist-info/WHEEL", n)]
+            if len(items) == 1:
+                prefix = items[0].removesuffix("WHEEL")
+                stem = prefix.removesuffix(".dist-info/")
+                if (_pin(stem + "-py3-none-any.whl") == pin
+                        and {prefix + "METADATA", prefix + "RECORD"} <= names):
+                    return
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Not a wheel archive") from exc
+    raise ValueError(f"Expected wheel metadata for {pin[0]}=={pin[1]}")
+
+
+def _local_wheels(wheel_dir, pins, transfer):
+    if wheel_dir is None:
+        return {}
+    root = wheel_dir.absolute()
+    if root.resolve() != root or not root.is_dir():
+        raise ValueError("Expected an unlinked wheel directory")
+    local = {}
+    for path in root.glob("*.whl"):
+        transfer.check()
+        pin = _pin(path.name)
+        if pin not in pins or pin in local:
+            raise ValueError(f"Unexpected or duplicate wheel: {path.name}")
+        info = offline._plain(path)
+        digest = offline_tools._sha256(path)
+        if digest not in pins[pin]:
+            raise ValueError(f"Untrusted wheel: {path.name}. Supply a trusted --wheel-lock.")
+        _check_wheel(path, pin)
+        local[pin] = dict(filename=path.name, size=info.st_size, sha256=digest, archive=str(path))
+    return local
+
+
+def _cached(data, row):
+    item = downloads.Artifact(row["size"], row["sha256"], ())
+    path = item.cache_path(data)
+    downloads._check_path(data, path)
+    return downloads._valid(path, item.digest, item.size)
+
+
+def _prepare(data, source, network, transfer, wheel_dir, wheel_lock):
+    transfer.check()
+    manifest = source.manifest
+    if not source.archive or manifest.get("kind") != "engine" or manifest["wheels"]:
+        raise ValueError("Select an engine ZIP without bundled wheels")
+    package = source.inspect()
+    raw = source.metadata("payload/" + offline.LOCK_FILE, 4 * 1024**2)
+    if (sha256(raw).hexdigest() != manifest["runtime"]["lock_sha256"]
+            or raw.replace(b"\r\n", b"\n") != LOCK.read_bytes().replace(b"\r\n", b"\n")):
+        raise ValueError("Engine lock differs from the launcher recipe")
+    pins = offline_tools.locked_hashes(LOCK)
+    registered = _catalog(pins)
+    if ANTLR in registered:
+        pins[ANTLR].add(registered[ANTLR]["sha256"])
+    # A lock supplied explicitly by the operator only authorizes additional local files.
+    if wheel_lock is not None:
+        offline._plain(wheel_lock)
+        supplied = offline_tools.locked_hashes(wheel_lock)
+        if not supplied.keys() <= pins.keys():
+            raise ValueError("Local wheel lock changes a package name or version")
+        for pin, hashes in supplied.items():
+            if pin == ANTLR and ANTLR_SOURCE["sha256"] in hashes:
+                hashes.add(registered[pin]["sha256"])
+            pins[pin] = hashes
+    local = _local_wheels(wheel_dir, pins, transfer)
+    rows, missing = [], []
+    for pin, known in registered.items():
+        transfer.check()
+        name, version = pin
+        wheel = local.get(pin, known)
+        required = pin not in local and wheel["sha256"] not in pins[pin]
+        if required:
+            missing.append(f"{name}=={version}")
+        source_file = ANTLR_SOURCE if pin == ANTLR and pin not in local else wheel
+        cached = _cached(data, wheel)
+        source_cached = cached or (wheel is not source_file and _cached(data, source_file))
+        url = "" if pin in local or required else downloads.wheel_index(network, name, version)
+        rows.append(dict(wheel, name=name, version=version, url=url, cached=cached,
+                         source_file=source_file["filename"], source_sha256=source_file["sha256"],
+                         source_size=source_file["size"], source_cached=source_cached,
+                         download_bytes=0 if source_cached or not url else source_file["size"]))
+    key = sha256((package["sha256"] + "".join(row["filename"] + row["sha256"] for row in rows)).encode()).hexdigest()
+    output = data / "cache/recipes" / (key + ".zip")
+    downloads._check_path(data, output)
+    return dict(engine=manifest["engine"], version=manifest["version"], package=package["path"],
+                sha256=package["sha256"], output=str(output), count=len(rows), wheels=rows,
+                cached=sum(row["cached"] for row in rows), downloaded=0,
+                download_bytes=sum(row["download_bytes"] for row in rows),
+                unresolved=missing, local_required=missing, ready=not missing,
+                mode=network.mode, source_id=network.pypi)
+
+
+def plan(data, package, *, wheel_dir=None, wheel_lock=None, online=False, network=None, transfer=None):
+    """Always local and read-only. Even online plans use the launcher's fixed catalog."""
+    with offline._source(package.absolute()) as source:
+        return _prepare(data, source, network or download_sources.load(data),
+                        transfer or downloads.Transfer(), wheel_dir, wheel_lock)
+
+
+class _Progress:
+    """Cumulative network bytes across individual downloads."""
+    def __init__(self, transfer, total):
+        self.transfer = transfer
+        self.total = total
+        self.offset = 0
+        self.check = transfer.check
+        self.progress = (0, total)
+
+    @property
+    def progress(self):
+        return self.transfer.progress
+
+    @progress.setter
+    def progress(self, value):
+        self.transfer.progress = (self.offset + value[0], self.total)
+
+
+def _acquire(data, row, online, network, progress):
+    wheel = downloads.Artifact(row["size"], row["sha256"], ())
+    if row["cached"]:
+        return wheel.cache_path(data), "cache"
+    artifact = downloads.Artifact(row["source_size"], row["source_sha256"],
+                                  (row["url"],) if row["url"] else (), row["source_file"])
+    result, origin = downloads.acquire(data, artifact, online=online and bool(row["download_bytes"]),
+                                       archive=Path(row["archive"]) if "archive" in row else None,
+                                       network=network, transfer=progress)
+    if artifact.digest != wheel.digest:
+        progress.check()
+        body = _antlr_wheel(result)
+        result = wheel.cache_path(data)
+        downloads._publish(result, (body,), wheel.digest, wheel.size)
+    if origin == "download":
+        progress.offset += artifact.size
+    return result, origin
+
+
+def _metadata(source, wheels):
+    # Keep the release lock identity for lightweight updates and the other engine.
+    # A local override has a different trust root and must use a separate runtime.
+    trusted = _catalog(offline_tools.locked_hashes(LOCK))
+    if all(row["sha256"] == trusted[row["name"], row["version"]]["sha256"] for row in wheels):
+        lock = source.metadata("payload/" + offline.LOCK_FILE, 4 * 1024**2)
+    else:
+        lock = "".join(f"{row['name']}=={row['version']} --hash=sha256:{row['sha256']}\n"
+                       for row in wheels).encode("ascii")
+    files = dict(source.files)
+    digest = sha256(lock).hexdigest()
+    files[offline.LOCK_FILE] = dict(size=len(lock), sha256=digest)
+    for row in wheels:
+        files["wheels/" + row["filename"]] = dict(size=row["size"], sha256=row["sha256"])
+    index = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+    manifest = dict(source.manifest, wheels=True, files_sha256=sha256(index).hexdigest(),
+                    runtime=dict(source.manifest["runtime"], lock_sha256=digest))
+    offline._index(index, manifest)
+    return lock, index, manifest
+
+
+def _copy(bundle, name, stream, expected, transfer):
+    digest = sha256()
+    total = 0
+    with bundle.open("payload/" + name, "w", force_zip64=expected["size"] >= 2**30) as writer:
+        while block := stream.read(1024 * 1024):
+            transfer.check()
+            total += writer.write(block)
+            digest.update(block)
+    if total != expected["size"] or digest.hexdigest() != expected["sha256"]:
+        raise ValueError(f"Assembly checksum mismatch: {name}")
+
+
+def _assemble(output, source, wheels, paths, transfer, metadata):
+    lock, index, manifest = metadata
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+        partial = Path(folder) / "engine.zip"
+        with zipfile.ZipFile(partial, "x") as bundle:
+            for name, record in source.files.items():
+                if name != offline.LOCK_FILE:
+                    with source.archive.open("payload/" + name) as reader:
+                        _copy(bundle, name, reader, record, transfer)
+            for row, path in zip(wheels, paths, strict=True):
+                with path.open("rb") as reader:
+                    _copy(bundle, "wheels/" + row["filename"], reader, row, transfer)
+            bundle.writestr("payload/" + offline.LOCK_FILE, lock)
+            bundle.writestr(offline.INDEX, index)
+            bundle.writestr(offline.MANIFEST, json.dumps(manifest, sort_keys=True))
+        transfer.check()
+        if os.name == "nt":
+            partial.rename(output)
+        else:
+            os.link(partial, output)
+
+
+def _confirmed(plan, actual):
+    # A saved plan may never introduce an artifact or permit a larger download.
+    if not isinstance(plan, dict) or not isinstance(plan.get("wheels"), list):
+        return False
+    if any(plan.get(key) != actual[key] for key in ("package", "sha256", "source_id", "mode", "count", "ready")):
+        return False
+    if len(plan["wheels"]) != actual["count"]:
+        return False
+    for before, row in zip(plan["wheels"], actual["wheels"]):
+        if not isinstance(before, dict) or before.get("download_bytes") not in (row["download_bytes"], row["source_size"]):
+            return False
+        if any(before.get(k) != v for k, v in row.items() if k not in ("cached", "source_cached", "download_bytes")):
+            return False
+    return plan.get("download_bytes") == sum(row["download_bytes"] for row in plan["wheels"])
+
+
+def _space(data, output, source, wheels):
+    # Account for both the persistent download cache and the uncompressed ZIP.
+    parent = next(path for path in output.parents if path.exists())
+    if not parent.is_dir():
+        raise ValueError("Expected a directory for ZIP output")
+    archive = sum(item["size"] for item in source.files.values()) + sum(row["size"] for row in wheels)
+    cache = sum(row["size"] for row in wheels if not row["cached"])
+    cache += sum(row["download_bytes"] for row in wheels if row["source_sha256"] != row["sha256"])
+    if parent.stat().st_dev == data.stat().st_dev:
+        archive += cache
+    if shutil.disk_usage(parent).free < archive or shutil.disk_usage(data).free < cache:
+        raise OSError("Insufficient free space for the wheel cache and engine ZIP")
+
+
+def fetch(data, package, *, wheel_dir=None, wheel_lock=None, online=False, network=None,
+          transfer=None, output=None, plan=None):
+    """Only fetch explicitly requested files. This never installs or activates code."""
+    network = network or download_sources.load(data)
+    transfer = transfer or downloads.Transfer()
+    transfer.check()
+    with offline.lock(data), offline._source(package.absolute()) as source:
+        result = _prepare(data, source, network, transfer, wheel_dir, wheel_lock)
+        if plan is not None and not _confirmed(plan, result):
+            raise ValueError("Recipe changed. Review a new plan before downloading.")
+        if not result["ready"]:
+            raise ValueError("Missing trusted local wheels: " + ", ".join(result["local_required"]))
+        output = output.absolute() if output else Path(result["output"])
+        if output.suffix.lower() != ".zip":
+            raise ValueError("Expected a new .zip output")
+        source.verify()
+        rows = result["wheels"]
+        metadata = _metadata(source, rows)
+        if offline._plain(output, optional=True):
+            with offline._source(output) as existing:
+                if existing.manifest != metadata[2]:
+                    raise ValueError("Output exists and differs from this recipe")
+                existing.inspect()
+                existing.verify()
+            transfer.check()
+            return dict(result, output=str(output), download_bytes=0, downloaded_bytes=0, reused=True)
+        if result["download_bytes"] and not online:
+            raise ValueError("Missing wheels. Supply --wheel-dir or explicitly allow --online.")
+        _space(data, output, source, rows)
+        progress = _Progress(transfer, result["download_bytes"])
+        paths = []
+        for row in rows:
+            transfer.check()
+            path, origin = _acquire(data, row, online, network, progress)
+            _check_wheel(path, (row["name"], row["version"]))
+            paths.append(path)
+            row.update(cached=True, source_cached=True, download_bytes=0, origin=origin)
+            result["downloaded"] += int(origin == "download")
+        transfer.check()
+        _assemble(output, source, rows, paths, transfer, metadata)
+        result.update(output=str(output), cached=len(rows), download_bytes=0, downloaded_bytes=progress.offset)
+    return result

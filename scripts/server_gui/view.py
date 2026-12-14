@@ -323,9 +323,10 @@ class ServerWindowView(FramelessMainWindow):
             self.bind_text(control.setToolTip, text)
         bar.raise_()
 
-    def __init__(self, *, launcher=False):
+    def __init__(self, *, launcher=False, download_settings=False):
         super().__init__()
         self.launcher = launcher
+        self.download_settings = launcher or download_settings
         self.env_title = "离线组件" if launcher else "环境检查"
         self.language = 0
         self._bindings = {}
@@ -582,11 +583,19 @@ class ServerWindowView(FramelessMainWindow):
         active = panel()
         group = layout(active, pad=18)
         row = layout(row=True)
-        row.addWidget(label("VCC", "section"))
+        self.active_engine = label("当前引擎", "section")
+        row.addWidget(self.active_engine)
         self.active_version = label("检测中", "metric", wrap=True)
         row.addWidget(self.active_version, 1)
         self.rollback_button = self._caption(PushButton(Icon.HISTORY, "回退版本…"))
         row.addWidget(self.rollback_button)
+        group.addLayout(row)
+        row = layout(row=True)
+        self.engine_combo = ComboBox()
+        self.bind_text(self.engine_combo.setAccessibleName, "已安装的引擎")
+        self.select_engine_button = self._caption(PushButton("切换引擎"))
+        row.addWidget(self.engine_combo, 1)
+        row.addWidget(self.select_engine_button)
         group.addLayout(row)
         row = layout(row=True)
         self.runtime_label = label("当前运行环境", "muted")
@@ -642,6 +651,12 @@ class ServerWindowView(FramelessMainWindow):
         row = layout(row=True)
         self.install_button = self._caption(PrimaryPushButton(Icon.DOWNLOAD, "安装插件…"))
         row.addWidget(self.install_button)
+        self.recipe_button = self._caption(PushButton("预览依赖…"))
+        self.cancel_recipe = self._caption(PushButton("取消下载"))
+        self.recipe_button.hide()
+        self.cancel_recipe.hide()
+        row.addWidget(self.recipe_button)
+        row.addWidget(self.cancel_recipe)
         self.check_hint = label("", "muted", wrap=True)
         row.addWidget(self.check_hint, 1)
         group.addLayout(row)
@@ -652,6 +667,13 @@ class ServerWindowView(FramelessMainWindow):
         self.outcome.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.outcome.hide()
         column.addWidget(self.outcome)
+        row = layout(row=True)
+        self.import_button = self._caption(PushButton("导入迁移包…"))
+        self.export_button = self._caption(PushButton("导出当前引擎…"))
+        row.addWidget(self.import_button)
+        row.addWidget(self.export_button)
+        row.addStretch()
+        column.addLayout(row)
         column.addStretch()
 
     def _environment(self, column, header):
@@ -710,10 +732,8 @@ class ServerWindowView(FramelessMainWindow):
         self.port_spin = SpinBox()
         self.port_spin.setRange(1, 65535)
         self.lan_switch = SwitchButton()
-        self.download_switch = SwitchButton()
-        for toggle in (self.lan_switch, self.download_switch):
-            self.bind_text(toggle.setOnText, "开启")
-            self.bind_text(toggle.setOffText, "关闭")
+        self.bind_text(self.lan_switch.setOnText, "开启")
+        self.bind_text(self.lan_switch.setOffText, "关闭")
         self.auto_client = ComboBox()
         self._choices(self.auto_client, ["不自动打开", "网页版", "C++ 客户端"])
         if self.launcher:
@@ -728,7 +748,6 @@ class ServerWindowView(FramelessMainWindow):
                 ("服务端口", "客户端使用此端口连接服务。", self.port_spin),
                 ("局域网兼容模式", "请使用 vcctl 启动局域网服务。" if self.launcher else
                  "允许其他设备访问，仅在可信网络使用。此模式不支持 C++ 客户端。", self.lan_switch),
-                ("跳过启动下载", "仅适用于局域网兼容模式。本机 Host 始终跳过下载。", self.download_switch),
             )),
             ("使用偏好", (
                 ("服务就绪后", "仅在从此处启动服务时自动打开客户端。", self.auto_client),
@@ -740,8 +759,6 @@ class ServerWindowView(FramelessMainWindow):
             box = panel()
             group = layout(box, pad=(20, 15, 20, 15), gap=15)
             for title, desc, control in rows:
-                if self.launcher and control is self.download_switch:
-                    continue
                 row = layout(row=True)
                 text = layout(gap=5)
                 text.addWidget(label(title, "metric"))
@@ -752,7 +769,59 @@ class ServerWindowView(FramelessMainWindow):
                 group.addLayout(row)
             column.addWidget(box)
         column.addWidget(label("请先停止此控制台启动的服务，再修改连接和自动打开设置。", "muted", wrap=True))
+        if self.download_settings:
+            self._download_settings(column)
         column.addStretch()
+
+    def _download_settings(self, column):
+        column.addWidget(label("组件下载", "section"))
+        box = panel()
+        group = layout(box, pad=18, gap=12)
+        self.source_combos = {}
+        for family, title, choices in (
+            ("pypi", "Python 依赖包", ["PyPI · 官方", "清华大学", "中国科学技术大学", "阿里云", "上海交通大学", "Kakao"]),
+            ("python", "Python 解释器", ["Astral · 官方", "GitHub", "中国科学技术大学", "南京大学"]),
+            ("uv", "uv 工具", ["GitHub · 官方", "Astral CDN"]),
+            ("mode", "下载连接", ["跟随系统代理", "直接连接", "仅使用指定代理"]),
+        ):
+            row = layout(row=True)
+            row.addWidget(label(title, "metric"), 1)
+            combo = self.source_combos[family] = ComboBox()
+            self._choices(combo, choices)
+            self.bind_text(combo.setAccessibleName, title)
+            combo.setMinimumWidth(224)
+            row.addWidget(combo)
+            group.addLayout(row)
+        self.proxy_url = LineEdit()
+        self.proxy_url.setPlaceholderText("http://127.0.0.1:7890")
+        self.bind_text(self.proxy_url.setAccessibleName, "下载代理地址")
+        group.addWidget(self.proxy_url)
+        self.network_hint = label("", "muted", wrap=True)
+        group.addWidget(self.network_hint)
+        group.addWidget(label("仅影响组件下载。CUDA 依赖使用 PyTorch 专用源。", "muted", wrap=True))
+        self.uv_button = self._caption(PushButton(Icon.DOWNLOAD, "检查并下载 uv"))
+        self.python_button = self._caption(PushButton(Icon.DOWNLOAD, "下载 Python 归档"))
+        self.cancel_download = self._caption(PushButton("取消下载"))
+        self.cancel_download.hide()
+        actions = layout(row=True)
+        for button in (self.uv_button, self.python_button, self.cancel_download):
+            actions.addWidget(button)
+        group.addLayout(actions)
+        self.weight_buttons = {}
+        if self.launcher:
+            for name in ("hubert_base.pt", "rmvpe.onnx", "rmvpe.pt",
+                         "rvc-upstream-hubert-base/config.json",
+                         "rvc-upstream-hubert-base/preprocessor_config.json",
+                         "rvc-upstream-hubert-base/pytorch_model.bin"):
+                button = PushButton(Icon.DOWNLOAD, "")
+                button.setToolTip(name)
+                button.hide()
+                self.weight_buttons[name] = button
+                group.addWidget(button)
+        group.addWidget(label("只在点击后下载。Python 归档仅缓存，不替换正在运行的解释器。", "muted", wrap=True))
+        self.uv_note = label("仅从 wheel 安装依赖时需要。", "muted", wrap=True)
+        group.addWidget(self.uv_note)
+        column.addWidget(box)
 
     def _about(self):
         dialog = AboutDialog(self)

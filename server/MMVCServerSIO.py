@@ -6,9 +6,6 @@ import socket
 import platform
 import os
 import argparse
-from Exceptions import WeightDownladException
-from downloader.SampleDownloader import downloadInitialSamples
-from downloader.WeightDownloader import downloadWeight
 from voice_changer.VoiceChangerParamsManager import VoiceChangerParamsManager
 
 from voice_changer.utils.VoiceChangerParams import VoiceChangerParams
@@ -46,7 +43,8 @@ def setupArgParser():
     parser.add_argument("--https", type=strtobool, default=False, help="use https")
     parser.add_argument("--no-native-client", action="store_true", help="use a browser instead of the optional native client")
     parser.add_argument("--no-reload", action="store_true", help="disable development autoreload")
-    parser.add_argument("--skip-downloads", action="store_true", help="start with existing resources only (offline/diagnostics)")
+    parser.add_argument("--skip-downloads", action="store_true", help="compatibility flag; startup is always offline")
+    parser.add_argument("--official-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--test_connect", type=str, default="8.8.8.8", help="test connect to detect ip in https mode. default 8.8.8.8")
     parser.add_argument("--httpsKey", type=str, default="ssl.key", help="path for the key of https")
     parser.add_argument("--httpsCert", type=str, default="ssl.cert", help="path for the cert of https")
@@ -121,7 +119,8 @@ voiceChangerParams = VoiceChangerParams(
     sample_mode=args.sample_mode,
     whisper_tiny=args.whisper_tiny,
     rvc_upstream_hubert=args.rvc_upstream_hubert,
-    allow_downloads=not args.skip_downloads,
+    allow_downloads=False,
+    official_only=args.official_only,
 )
 vcparams = VoiceChangerParamsManager.get_instance()
 vcparams.setParams(voiceChangerParams)
@@ -168,21 +167,7 @@ if __name__ == "__main__":
     printMessage(f"PYTHON:{sys.version}", level=2)
     # printMessage("Voice Changerを起動しています。", level=2)
     printMessage("Activating the Voice Changer.", level=2)
-    # ダウンロード(Weight)
-    try:
-        if not args.skip_downloads:
-            downloadWeight(voiceChangerParams)
-    except WeightDownladException:
-        # printMessage("RVC用のモデルファイルのダウンロードに失敗しました。", level=2)
-        printMessage("failed to download weight for rvc", level=2)
-
-    # ダウンロード(Sample)
-    try:
-        if not args.skip_downloads:
-            downloadInitialSamples(args.sample_mode, args.model_dir)
-    except Exception as e:
-        printMessage(f"[Voice Changer] loading sample failed {e}", level=2)
-
+    # Resources must be supplied locally or downloaded explicitly before launch.
     # PORT = args.p
 
     if os.getenv("EX_PORT"):

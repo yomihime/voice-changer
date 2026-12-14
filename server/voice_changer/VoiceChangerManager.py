@@ -10,6 +10,7 @@ from voice_changer.Local.ServerDevice import ServerDevice, ServerDeviceCallbacks
 from voice_changer.ModelSlotManager import ModelSlotManager
 from voice_changer import beatrice_library
 from voice_changer.RVC.RVCModelMerger import RVCModelMerger
+from voice_changer.RVC.backend.config_mapping import SUPPORTED_UPSTREAM_F0_METHODS
 from voice_changer.VoiceChanger import VoiceChanger
 from const import STORED_SETTING_FILE, UPLOAD_DIR, StaticSlot
 from voice_changer.VoiceChangerV2 import VoiceChangerV2
@@ -54,6 +55,7 @@ class VoiceChangerManagerSettings:
 
 class VoiceChangerManager(ServerDeviceCallbacks):
     _instance = None
+    official_only = False
 
     ############################
     # ServerDeviceCallbacks
@@ -80,6 +82,7 @@ class VoiceChangerManager(ServerDeviceCallbacks):
         self._model_registration_lock = threading.RLock()
         logger.info("[Voice Changer] VoiceChangerManager initializing...")
         self.params = params
+        self.official_only = getattr(params, "official_only", False) is True
         self.voiceChanger: VoiceChanger = None
         self.settings: VoiceChangerManagerSettings = VoiceChangerManagerSettings()
 
@@ -95,14 +98,21 @@ class VoiceChangerManager(ServerDeviceCallbacks):
 
         # 設定保存用情報
         self.stored_setting: dict[str, str | int | float] = {}
-        if os.path.exists(STORED_SETTING_FILE):
-            with open(STORED_SETTING_FILE, encoding="utf-8") as stream:
+        initial = self._settings_file()
+        if self.official_only and not os.path.exists(initial):
+            initial = STORED_SETTING_FILE
+        if os.path.exists(initial):
+            with open(initial, encoding="utf-8") as stream:
                 self.stored_setting = json.load(stream)
+        if self.official_only:
+            self.stored_setting["rvcBackend"] = "official"
+            if self.stored_setting.get("f0Detector") not in SUPPORTED_UPSTREAM_F0_METHODS:
+                self.stored_setting["f0Detector"] = "rmvpe"
         if "modelSlotIndex" in self.stored_setting:
             # A portable installation can have saved settings but no models
             # yet. Leave the runtime unselected and keep the saved slot intact.
             selected = self._slot_key(self.stored_setting["modelSlotIndex"])
-            if any(slot.slotIndex == selected and slot.voiceChangerType
+            if any(slot.slotIndex == selected and slot.voiceChangerType and self._supports_slot(slot)
                    for slot in self.modelSlotManager.getAllSlotInfo()):
                 try:
                     self.update_settings("modelSlotIndex", selected)
@@ -115,6 +125,17 @@ class VoiceChangerManager(ServerDeviceCallbacks):
         # for key, val in self.stored_setting.items():
         #     self.update_settings(key, val)
         logger.info("[Voice Changer] VoiceChangerManager initializing... done.")
+
+    def _settings_file(self):
+        if self.official_only:
+            return os.path.join(os.path.dirname(STORED_SETTING_FILE), "stored_setting.rvc-official.json")
+        return STORED_SETTING_FILE
+
+    def _supports_slot(self, slot):
+        return not self.official_only or (
+            slot is not None and slot.voiceChangerType == "RVC" and not slot.isONNX
+            and slot.modelFile.lower().endswith(".pth")
+        )
 
     def _model_preferences(self):
         model = getattr(self.voiceChanger, "voiceChanger", None)
@@ -152,6 +173,11 @@ class VoiceChangerManager(ServerDeviceCallbacks):
         saved = self.stored_setting
         block_keys = {"beatriceReadChunkSize", "beatriceOpenReadChunkSize"}
         excluded = block_keys | {"modelSlotIndex", "beatriceBackend", "rvcInt8Gpu"}
+        if self.official_only:
+            # Initialize the selected device before replaying runtime controls.
+            # Never restore a running audio stream or Legacy-specific controls.
+            excluded.update({"gpu", "rvcBackend", "silentThreshold", "serverAudioStated", "recordIO"})
+            self.update_settings("gpu", saved.get("gpu", 0))
         values = {key: value for key, value in saved.items() if key not in excluded}
         prefs = self._model_preferences()
         if block_keys.intersection(saved) and "serverReadChunkSize" not in prefs:
@@ -184,7 +210,7 @@ class VoiceChangerManager(ServerDeviceCallbacks):
     def _save_preferences(self, changes):
         if any(self.stored_setting.get(k) != v for k, v in changes.items()):
             updated = {**self.stored_setting, **changes}
-            with open(STORED_SETTING_FILE, "w", encoding="utf-8") as stream:
+            with open(self._settings_file(), "w", encoding="utf-8") as stream:
                 json.dump(updated, stream)
             self.stored_setting.update(changes)
 
@@ -315,6 +341,8 @@ class VoiceChangerManager(ServerDeviceCallbacks):
 
     def get_info(self):
         data = asdict(self.settings)
+        if self.official_only:
+            data["rvcBackend"] = "official"
         data["beatriceBackend"] = beatrice_library.preferred(self.stored_setting.get("beatriceBackend"))
         data["gpus"] = self.gpus
         data["modelSlots"] = self.modelSlotManager.getAllSlotInfo(reload=True)
@@ -359,6 +387,9 @@ class VoiceChangerManager(ServerDeviceCallbacks):
             from voice_changer.RVC.RVCr2 import RVCr2
 
             self.voiceChangerModel = RVCr2(self.params, slotInfo)
+            if self.official_only:
+                # The detector is needed during warmup, before settings are replayed.
+                self.voiceChangerModel.settings.f0Detector = self.stored_setting["f0Detector"]
             self.voiceChanger = VoiceChangerV2(self.params)
             self.voiceChanger.setModel(self.voiceChangerModel)
 
@@ -482,6 +513,15 @@ class VoiceChangerManager(ServerDeviceCallbacks):
         return self.get_info()
 
     def update_settings(self, key: str, val: str | int | float | bool):
+        if self.official_only:
+            if key == "beatriceSelection" or (key == "rvcBackend" and val != "official"):
+                raise ValueError("Official RVC is the only available backend")
+            if key == "f0Detector" and val not in SUPPORTED_UPSTREAM_F0_METHODS:
+                raise ValueError("Unsupported Official RVC pitch detector")
+            if key == "modelSlotIndex" and not self._supports_slot(
+                self.modelSlotManager.get_slot_info(self._slot_key(val))
+            ):
+                raise ValueError("Official RVC requires a PyTorch RVC model")
         if key == "beatriceSelection":
             with self._model_registration_lock:
                 return self._select_beatrice(val)
@@ -491,10 +531,12 @@ class VoiceChangerManager(ServerDeviceCallbacks):
                 val = self._open_block(val)
         if key in self.settings.boolData:
             previous = getattr(self.settings, key)
-            if val == "true":
-                newVal = True
-            elif val == "false":
-                newVal = False
+            if isinstance(val, bool):
+                newVal = val
+            elif val in ("true", "false"):
+                newVal = val == "true"
+            else:
+                raise ValueError(f"Expected a boolean for {key}")
             setattr(self.settings, key, newVal)
             model = getattr(self.voiceChanger, 'voiceChanger', None)
             if key == 'passThrough' and previous != newVal and callable(getattr(model, 'reset_stream', None)):

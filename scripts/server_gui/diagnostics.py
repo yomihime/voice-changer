@@ -81,7 +81,8 @@ def scan_environment(root, native):
     weights = server / "pretrain"
     upstream = weights / "rvc-upstream-hubert-base"
     results = [("Python", sys.version_info[:2] == (3, 12), Message("{0}  ·  需要 3.12", sys.version.split()[0]))]
-    for title, lock in (("推理依赖", "windows-cuda.lock"), ("界面依赖", "windows-gui.lock")):
+    locks = (("推理依赖", "windows-cuda.lock"), ("界面依赖", "windows-gui.lock")) if sys.platform == "win32" else ()
+    for title, lock in locks:
         path = server / "requirements" / lock
         if not path.is_file():
             results.append((title, False, Message("缺少 {0}，请还原安装文件。", lock)))
