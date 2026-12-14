@@ -11,7 +11,7 @@
 
 > **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
 
-C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md#リアルタイムモード)もご覧ください。
+C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/native/README.md#リアルタイムモード)もご覧ください。
 
 ソース版では `git submodule update --init client/frontend` で独立したクライアントを取得します。
 ルートの **Start.bat** をダブルクリックすると、ローカル Host と VCC Worker を起動し、Tauri Client を開きます。
@@ -109,7 +109,7 @@ npm run dev
 ```
 
 接続設定と必要な Node 環境は新リポジトリの README を参照してください。
-ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/TAURI.md) を参照してください。
+ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/TAURI.md) を参照してください。
 
 ## Voice Changer Server GUI
 

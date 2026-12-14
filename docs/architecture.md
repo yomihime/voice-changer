@@ -23,6 +23,7 @@ flowchart TD
         Supervisor --> Manifest[worker.json]
     end
     subgraph WorkerProcess[VCC Worker プロセス]
+        PCM[バイナリ PCM] --> Manager
         API[既存の REST / Socket.IO] --> Manager[VoiceChangerManager]
         ServerDevice[Server Device] --> Manager
         Manager --> Audio[VoiceChangerV2 / RVCr2]
@@ -31,6 +32,7 @@ flowchart TD
         Official --> Upstream[third_party/rvc]
     end
     Host -->|ローカル転送| API
+    Host -->|音声 WebSocket| PCM
     Supervisor -->|起動・状態取得・終了| WorkerProcess
 ```
 
@@ -44,8 +46,8 @@ flowchart TD
 
 [voice-changer-client](https://github.com/yomihime/voice-changer-client) は `client/frontend/` に配置する独立した Git サブモジュールです。
 
-- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
-- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
+- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
+- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
 
 従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) はC++ 版のポータブル ZIP、サーバー ZIP、Tauri の EXE・インストーラーを別々に作成します。
 
@@ -59,13 +61,14 @@ flowchart TD
 | --- | --- |
 | `GET /api/v1/hello`、`GET /api/v1/status` | Host の識別、Worker の世代・状態、モデルと音声の状態 |
 | `POST /api/v1/session/acquire`、`release` | 現在の Host インスタンスと Worker 世代に紐づく音声セッションの取得・解放 |
-| `POST /api/v1/session/{reset_audio,test,update_settings}` | 所有者のリクエストのみを Worker の互換 API に転送 |
+| `POST /api/v1/session/{reset_audio,test,update_settings,update_model_info}` | 所有者による音声リセット、互換変換、設定やモデル情報の変更。モデル情報の変更はローカルのみ |
 | `GET /api/v1/engines` | エンジンの検出結果と対応機能 |
-| `WS /api/v1/events` | 状態スナップショットの購読 |
+| `WS /api/v1/audio` | ローカルの音声セッション専用。モノラル 48 kHz、Int16 PCM |
+| `WS /api/v1/events` | 音声と独立した状態・負荷情報の購読 |
 | `POST /api/v1/worker/start`、`stop`、`restart` | 状態取得時の `instance_id` を `X-VCC-Instance` に指定して操作 |
 | `/info`、`/update_settings`、`/test`、`/reset_audio`、`/socket.io/` など | Worker が処理する既存の VCC 通信 |
 
-C++ クライアントは設定の適用または変換時にセッションを取得します。Host は処理中の通信を保護し、解放後も最後の応答が完了するまで次の取得を待たせます。旧 REST の変換とリセットには明示的な終了通知がないため、最後の通信後も 12 秒間保護します。Socket.IO では接続中も保護します。旧クライアント同士の通信には従来の世代管理を使います。管理者による Worker 停止・再起動は引き続き可能です。
+複数の画面で状態を確認できます。変換に使える音声入力は同時に 1 系統です。ローカルの C++ 版と Tauri 版は変換時にセッションを取得します。旧 REST には終了通知がないため、設定変更や再リセットは音声送信を停止してから 12 秒後に行ってください。ストリーム識別子のない旧クライアント同士は区別できないため、同時に送信しないでください。管理者による Worker 停止・再起動は引き続き可能です。
 
 Worker が停止していても管理 API は使用できます。変声処理を再開する際は Worker とモデルの準備を確認し、新しいストリームを開始します。既存の直接起動と LAN 用の手順は [Windows ガイド](windows-setup.md) を参照してください。
 
@@ -81,13 +84,15 @@ Worker が停止していても管理 API は使用できます。変声処理�
 | Tauri / Client Device | Tauri 内の Web Audio と AudioWorklet が入力、主出力、モニターを管理。Client を閉じるとそのストリームが終了 |
 | Server Device | Worker の ServerDevice が入出力を管理。制御画面を閉じても継続し、明示停止、デバイス障害、Worker 終了で停止 |
 
-Client Device の VCC 互換通信はモノラル Int16 PCM を Base64 にして HTTP で送ります。事前処理と実際の入力を分け、ストリームの世代と連番で古い応答や重複を検出します。主出力とモニターにはそれぞれ独立したゲインがあります。メーターはアプリ内の電平を示し、機器から聞こえる音量は測定しません。
+ローカルの Client Device では、双方が対応する場合にバイナリ WebSocket を使用します。LAN と旧版との互換通信では引き続き HTTP で Base64 形式の PCM を送ります。バッファーを消去するとストリームが更新され、古い音声は破棄されます。
+
+処理 RTF はサーバーの音声処理時間、往復 RTF はクライアントから送信して応答を受け取るまでの時間を、それぞれ入力音声の長さで割った値です。1 を超える状態が続くと遅延が蓄積しやすくなります。再生待ちの時間は別に表示します。
 
 RVC の音声処理では `VoiceChangerV2` が SOLA とクロスフェードを担当します。Legacy / Official は推論実装の選択です。現在の Official は VCC Worker 内のアダプターで、独立した配布用プラグインの作成は今後の課題です。
 
 ## ネイティブ版のモデル管理
 
-管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md)も参照してください。
+管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/native/README.md)も参照してください。
 
 - Worker が `/info` の `clientCapabilities.modelFormats` で登録可能な形式を通知します。各スロットの `descriptor` にモデルの種類、形式、バージョン、精度、対応バックエンド、調整項目、変換可能な精度を返します。実行中のプロバイダーと入力の受け渡し方法は `pipelineInfo.inferencer` で確認できます。
 - C++ 版はモデルとバックエンドの組み合わせに応じて操作を制限します。Legacy は対応する RVC PTH と ONNX、Official は対応する RVC PTH を扱います。選択したモデルで無効な設定はプリセットからも復元しません。古いサーバーには従来の操作だけを表示します。

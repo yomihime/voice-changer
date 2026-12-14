@@ -71,6 +71,7 @@ async def serve(config, args):
             server = uvicorn.Server(uvicorn.Config(
                 gateway, lifespan="off", proxy_headers=False,
                 access_log=False, log_level="warning", timeout_graceful_shutdown=3,
+                ws_max_queue=2, ws_per_message_deflate=False,
             ))
             if args.lan_ip:
                 from .lan import make_server

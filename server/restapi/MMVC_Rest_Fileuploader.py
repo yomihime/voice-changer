@@ -1,6 +1,8 @@
 import json
 import os
 import logging
+from contextlib import nullcontext
+from functools import wraps
 from typing import Union
 from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
@@ -21,8 +23,21 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(MODEL_DIR, exist_ok=True)
 
 
+def model_write(handler):
+    @wraps(handler)
+    def guarded(self, *args, **kwargs):
+        if not self.audio:
+            return handler(self, *args, **kwargs)
+        with self.audio.tlock, self.voiceChangerManager._model_registration_lock:
+            if self.audio.server_device_running() or not self.audio.admit_writer(kwargs.get("http")):
+                return JSONResponse(status_code=409, content={"error": {"code": "session_busy"}})
+            return handler(self, *args, **kwargs)
+    return guarded
+
+
 class MMVC_Rest_Fileuploader:
-    def __init__(self, voiceChangerManager: VoiceChangerManager):
+    def __init__(self, voiceChangerManager: VoiceChangerManager, audio=None):
+        self.audio = audio
         self.voiceChangerManager = voiceChangerManager
         self.router = APIRouter()
         self.router.add_api_route("/info", self.get_info, methods=["GET"])
@@ -85,9 +100,17 @@ class MMVC_Rest_Fileuploader:
     def post_update_settings(self, key: str = Form(...), val: Union[int, str, float] = Form(...),
                              request: Request = None):
         try:
-            with client_device_access(self.voiceChangerManager, request, switching=key == "serverAudioStated") as allowed:
-                if not allowed:
+            with (self.audio.tlock if self.audio else nullcontext(),
+                  client_device_access(self.voiceChangerManager, request, switching=key == "serverAudioStated") as allowed):
+                stopping = key == "serverAudioStated" and str(val) == "0"
+                if not allowed or (self.audio and self.audio.server_device_running() and not stopping):
                     return JSONResponse(status_code=409, content={"error": {"code": "session_busy"}})
+                if self.audio:
+                    if not self.audio.admit_writer(request):
+                        return self.audio.error(409, 'stale_session', 'Writer changed')
+                    # A cancelled request can still be waiting in a Worker
+                    # thread. Invalidate its binding before changing the model.
+                    self.audio.stream_epoch = None
                 print("[Voice Changer] update configuration:", key, val)
                 info = self.voiceChangerManager.update_settings(key, val)
             json_compatible_item_data = jsonable_encoder(info)
@@ -105,11 +128,13 @@ class MMVC_Rest_Fileuploader:
             import traceback
             traceback.print_exc()
 
+    @model_write
     def post_load_model(
         self,
         slot: int = Form(...),
         isHalf: bool = Form(...),
         params: str = Form(...),
+        http: Request = None,
     ):
         try:
             paramDict = json.loads(params)
@@ -126,7 +151,9 @@ class MMVC_Rest_Fileuploader:
             import traceback
             traceback.print_exc()
             
-    def post_load_model_if_empty(self, slot: int = Form(...), isHalf: bool = Form(...), params: str = Form(...)):
+    @model_write
+    def post_load_model_if_empty(self, slot: int = Form(...), isHalf: bool = Form(...), params: str = Form(...),
+                                 http: Request = None):
         try:
             values = json.loads(params)
             load_params = LoadModelParams(**values)
@@ -146,7 +173,8 @@ class MMVC_Rest_Fileuploader:
             return JSONResponse(status_code=422, content={"error": {
                 "code": "model_load_failed", "reason": "The uploaded model could not be registered. Partial files have been preserved."}})
 
-    def get_onnx(self):
+    @model_write
+    def get_onnx(self, http: Request = None):
         try:
             info = self.voiceChangerManager.export2onnx()
             json_compatible_item_data = jsonable_encoder(info)
@@ -156,7 +184,8 @@ class MMVC_Rest_Fileuploader:
             import traceback
             traceback.print_exc()
 
-    def post_merge_models(self, request: str = Form(...)):
+    @model_write
+    def post_merge_models(self, request: str = Form(...), http: Request = None):
         try:
             print(request)
             info = self.voiceChangerManager.merge_models(request)
@@ -167,7 +196,8 @@ class MMVC_Rest_Fileuploader:
             import traceback
             traceback.print_exc()
 
-    def post_update_model_default(self):
+    @model_write
+    def post_update_model_default(self, http: Request = None):
         try:
             info = self.voiceChangerManager.update_model_default()
             json_compatible_item_data = jsonable_encoder(info)
@@ -177,7 +207,8 @@ class MMVC_Rest_Fileuploader:
             import traceback
             traceback.print_exc()
 
-    def post_update_model_info(self, newData: str = Form(...)):
+    @model_write
+    def post_update_model_info(self, newData: str = Form(...), http: Request = None):
         try:
             info = self.voiceChangerManager.update_model_info(newData)
             json_compatible_item_data = jsonable_encoder(info)
@@ -185,7 +216,8 @@ class MMVC_Rest_Fileuploader:
         except Exception as e:
             print("[Voice Changer] post_update_model_info ex:", e)
 
-    def post_upload_model_assets(self, params: str = Form(...)):
+    @model_write
+    def post_upload_model_assets(self, params: str = Form(...), http: Request = None):
         try:
             info = self.voiceChangerManager.upload_model_assets(params)
             json_compatible_item_data = jsonable_encoder(info)

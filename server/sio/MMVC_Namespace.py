@@ -24,6 +24,8 @@ class MMVC_Namespace(socketio.AsyncNamespace):
     def __init__(self, namespace: str, voiceChangerManager: VoiceChangerManager):
         super().__init__(namespace)
         self.voiceChangerManager = voiceChangerManager
+        self.writers = {}
+        self.processing = False
         # self.voiceChangerManager.voiceChanger.emitTo = self.emit_coroutine
         self.voiceChangerManager.setEmitTo(self.emit_coroutine)
 
@@ -35,6 +37,8 @@ class MMVC_Namespace(socketio.AsyncNamespace):
 
     def on_connect(self, sid, environ):
         self.sid = sid
+        value = environ.get("HTTP_X_VCC_WRITER", "0")
+        self.writers[sid] = int(value) if value.isascii() and value.isdecimal() and len(value) < 16 else 0
         print("[{}] connet sid : {}".format(datetime.now().strftime("%Y-%m-%d %H:%M:%S"), sid))
         pass
 
@@ -47,18 +51,28 @@ class MMVC_Namespace(socketio.AsyncNamespace):
             print(data)
             await self.emit("response", [timestamp, 0], to=sid)
         else:
-            unpackedData = np.array(struct.unpack("<%sh" % (len(data) // struct.calcsize("<h")), data)).astype(np.int16)
-
-            try:
-                res = self.voiceChangerManager.changeVoice(unpackedData)
-            except AudioStreamBusyError:
-                await self.emit('exception', ['AUDIO_STREAM_BUSY', 'Server Device owns the audio stream'], to=sid)
+            if self.processing or sid not in self.writers:
+                await self.emit('exception', ['AUDIO_STREAM_BUSY', 'A block is already in progress'], to=sid)
                 return
+            if not isinstance(data, bytes) or not 0 < len(data) <= 480000 or len(data) % 2:
+                await self.emit('exception', ['INVALID_AUDIO', 'Expected mono Int16 PCM'], to=sid)
+                return
+            unpackedData = np.frombuffer(data, dtype="<i2").copy()
+            self.processing = True
+            try:
+                res = await asyncio.to_thread(self.audio.socket_audio, sid, unpackedData, self.writers[sid])
+            except AudioStreamBusyError:
+                await self.emit('exception', ['AUDIO_STREAM_BUSY', 'Another source owns the audio stream'], to=sid)
+                return
+            except ValueError:
+                await self.emit('exception', ['RESET_FAILED', 'Unable to start a fresh stream'], to=sid)
+                return
+            finally:
+                self.processing = False
             audio1 = res[0]
             perf = res[1] if len(res) == 2 else [0, 0, 0]
             bin = struct.pack("<%sh" % len(audio1), *audio1)
             await self.emit("response", [timestamp, bin, perf], to=sid)
 
     def on_disconnect(self, sid):
-        # print('[{}] disconnect'.format(datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
-        pass
+        self.writers.pop(sid, None)

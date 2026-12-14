@@ -467,7 +467,10 @@ class ServerWindowView(FramelessMainWindow):
         section = layout(row=True)
         section.addWidget(label("推理统计", "section"))
         section.addStretch()
-        section.addWidget(label("Worker 上报  ·  不含设备与缓冲延迟", "muted"))
+        section.addWidget(label("Worker 上报  ·  不含设备与缓冲延迟", "muted", wrap=True))
+        self.audio_button = self._caption(PushButton(Icon.CHEVRON_RIGHT, "音频详情"))
+        self.audio_button.setCheckable(True)
+        section.addWidget(self.audio_button)
         column.addLayout(section)
         stats = panel()
         row = layout(stats, row=True, pad=(18, 12, 18, 12))
@@ -480,6 +483,32 @@ class ServerWindowView(FramelessMainWindow):
             row.addLayout(group, 1)
             self.stats.append(value)
         column.addWidget(stats)
+        self.audio_panel = panel()
+        self.audio_panel.hide()
+        self.audio_button.toggled.connect(self.audio_panel.setVisible)
+        self.audio_button.toggled.connect(
+            lambda expanded: self.audio_button.setIcon(Icon.CHEVRON_DOWN_MED if expanded else Icon.CHEVRON_RIGHT)
+        )
+        details = layout(self.audio_panel, pad=(18, 12, 18, 12))
+        self.audio_summary = label("音频统计暂不可用", "metric", wrap=True)
+        details.addWidget(self.audio_summary)
+        self.audio_values = {}
+        for fields in (
+            (("server_processing_ms", "服务端处理"), ("audio_roundtrip_ms", "音频往返"),
+             ("server_rtf", "服务端 RTF"), ("link_rtf", "链路 RTF")),
+            (("host_queue_ms", "Host 排队"), ("worker_queue_ms", "Worker 排队"),
+             ("playback_queue_ms", "主输出缓冲"), ("monitor_queue_ms", "监听缓冲")),
+        ):
+            row = layout(row=True)
+            for key, name in fields:
+                group = layout(gap=3)
+                group.addWidget(label(name, "muted", wrap=True))
+                self.audio_values[key] = label("—", "stat", wrap=True)
+                group.addWidget(self.audio_values[key])
+                row.addLayout(group, 1)
+            details.addLayout(row)
+        details.addWidget(label("往返不含设备与播放缓冲延迟  ·  — 表示暂无读数", "muted", wrap=True))
+        column.addWidget(self.audio_panel)
         footer = panel()
         last = layout(footer, row=True, pad=(17, 9, 12, 9))
         last.addWidget(label("日志摘录", "metric"))

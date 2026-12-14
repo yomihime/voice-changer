@@ -31,6 +31,7 @@ class MMVC_SocketIOApp:
                 normalized_origins = normalize_origins(allowedOrigins)
                 allowed_origins.update(normalized_origins)
             sio = MMVC_SocketIOServer.get_instance(voiceChangerManager, list(allowed_origins))
+            sio.namespace_handlers["/test"].audio = app_fastapi.state.audio
 
             app_socketio = socketio.ASGIApp(
                 sio,
