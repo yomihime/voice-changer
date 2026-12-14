@@ -22,6 +22,10 @@ import webbrowser
 from .i18n import LANGUAGES, Message
 
 
+def is_launcher(root: Path) -> bool:
+    return (root / "_runtime/python.exe").is_file()
+
+
 @dataclass(frozen=True)
 class Settings:
     port: int = 18888
@@ -330,7 +334,11 @@ def _stop_tree(owner, psutil) -> None:
 class ServerController:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
-        self.runtime_directory = self.root / ".runtime/server-gui"
+        self.data_root = self.root
+        if is_launcher(self.root):
+            import vcctl
+            self.data_root = vcctl.data_root(self.root)
+        self.runtime_directory = self.data_root / ".runtime/server-gui"
         self._mutation_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._process = None
@@ -362,10 +370,14 @@ class ServerController:
             if state.kind != "Closed":
                 raise RuntimeError(Message("端口 {0} 已被占用或没有响应，请更换端口。", settings.port))
             psutil = _process_library()
-            script = self.root / ("scripts/windows.ps1" if settings.bind_lan else "scripts/launch.py")
+            launcher = is_launcher(self.root)
+            if launcher and settings.bind_lan:
+                raise RuntimeError("请使用 vcctl 启动局域网服务。")
+            script = self.root / ("scripts/vcctl.py" if launcher else
+                                  "scripts/windows.ps1" if settings.bind_lan else "scripts/launch.py")
             if not script.is_file():
                 raise FileNotFoundError(script)
-            save_settings(self.root, settings)
+            save_settings(self.data_root, settings)
             environment = os.environ.copy()
             environment.update(PYTHONUTF8="1", PYTHONUNBUFFERED="1")
             instance = None
@@ -376,8 +388,11 @@ class ServerController:
                 if settings.skip_downloads:
                     command.append("--skip-downloads")
             else:
-                # Same launch path, environment preparation and lifetime as Start.bat -ServerOnly.
-                command = [sys.executable, str(script), "--port", str(settings.port)]
+                if launcher:
+                    command = [str(self.root / "_runtime/python.exe"), "-E", "-s", "-B",
+                               str(script), "host", "run", "--port", str(settings.port)]
+                else:
+                    command = [sys.executable, str(script), "--port", str(settings.port)]
                 instance = str(uuid.uuid4())
                 environment.update(VC_PANEL_INSTANCE=instance, VC_PANEL_PIPE="1",
                                    UV_CACHE_DIR=str(self.root / ".runtime/cache"))
@@ -396,7 +411,7 @@ class ServerController:
             with self._state_lock:
                 self._process, self._owner = process, owner
                 self._host_instance = instance
-                self._host_log = None if settings.bind_lan else self.root / f".runtime/launcher/host-{settings.port}.log"
+                self._host_log = None if settings.bind_lan else self.data_root / f".runtime/launcher/host-{settings.port}.log"
             return EndpointState("Starting", settings.port)
 
     def stop(self) -> bool:

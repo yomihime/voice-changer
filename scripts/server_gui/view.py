@@ -259,7 +259,8 @@ class AboutDialog(MessageBoxBase):
         name = label("Voice Changer   /   Server", "section")
         name.setStyleSheet("color: #67e8f2;")
         summary.addWidget(name)
-        mode = tr("便携版") if (parent.root / ".runtime/portable/python.exe").is_file() else tr("源码版")
+        mode = tr("轻量版") if parent.launcher else (
+            tr("便携版") if (parent.root / ".runtime/portable/python.exe").is_file() else tr("源码版"))
         detail = label(f"{mode}   ·   Python {sys.version.split()[0]}   ·   Host API v1   ·   {parent.mode_value.text()}")
         detail.setStyleSheet("color: white;")
         detail.setMinimumHeight(24)
@@ -322,8 +323,10 @@ class ServerWindowView(FramelessMainWindow):
             self.bind_text(control.setToolTip, text)
         bar.raise_()
 
-    def __init__(self):
+    def __init__(self, *, launcher=False):
         super().__init__()
+        self.launcher = launcher
+        self.env_title = "离线组件" if launcher else "环境检查"
         self.language = 0
         self._bindings = {}
         self.setWindowTitle("Voice Changer Server")
@@ -355,7 +358,8 @@ class ServerWindowView(FramelessMainWindow):
         for index, (name, icon, build) in enumerate((
             ("控制台", Icon.TILES, self._dashboard),
             ("运行日志", Icon.COMMAND_PROMPT, self._logs),
-            ("环境检查", Icon.SPEED_HIGH, self._environment),
+            (self.env_title, Icon.APPLICATION if launcher else Icon.SPEED_HIGH,
+             self._components if launcher else self._environment),
             ("启动设置", Icon.SETTING, self._settings),
         )):
             link = button("", "nav", icon, "#b3cdd7")
@@ -426,7 +430,8 @@ class ServerWindowView(FramelessMainWindow):
         self.retry_button.hide()
         self.settings_link = self._caption(button("更换端口", "cta", Icon.SETTING, "#092c42"))
         self.settings_link.clicked.connect(lambda: self.stackedWidget.setCurrentWidget(self.settings_page))
-        self.env_link = self._caption(button("环境检查", "ghost", Icon.SPEED_HIGH, "#ffffff"))
+        self.env_link = self._caption(button(self.env_title, "ghost", Icon.APPLICATION if self.launcher else Icon.SPEED_HIGH,
+                                             "#ffffff"))
         self.env_link.clicked.connect(lambda: self.stackedWidget.setCurrentWidget(self.env_page))
         self.settings_link.hide()
         self.env_link.hide()
@@ -571,6 +576,84 @@ class ServerWindowView(FramelessMainWindow):
         output.setMinimumHeight(115)
         return output
 
+    def _components(self, column, header):
+        self.scan_button = self._caption(PushButton(Icon.SYNC, "重新扫描"))
+        header.addWidget(self.scan_button)
+        active = panel()
+        group = layout(active, pad=18)
+        row = layout(row=True)
+        row.addWidget(label("VCC", "section"))
+        self.active_version = label("检测中", "metric", wrap=True)
+        row.addWidget(self.active_version, 1)
+        self.rollback_button = self._caption(PushButton(Icon.HISTORY, "回退版本…"))
+        row.addWidget(self.rollback_button)
+        group.addLayout(row)
+        row = layout(row=True)
+        self.runtime_label = label("当前运行环境", "muted")
+        row.addWidget(self.runtime_label)
+        self.active_runtime = LineEdit()
+        self.active_runtime.setReadOnly(True)
+        self.bind_text(self.active_runtime.setAccessibleName, "当前运行环境")
+        self.bind_text(self.active_runtime.setPlaceholderText, "完整包内置")
+        row.addWidget(self.active_runtime, 1)
+        group.addLayout(row)
+        self.runtime_label.hide()
+        self.active_runtime.hide()
+        self.tool_sources = label("", "muted", wrap=True)
+        self.tool_sources.hide()
+        group.addWidget(self.tool_sources)
+        group.addWidget(label("插件不含模型和预训练权重。仅启动 Host 时无需安装插件。", "muted", wrap=True))
+        row = layout(row=True)
+        row.addWidget(label("数据目录", "muted"))
+        self.data_path = LineEdit()
+        self.data_path.setReadOnly(True)
+        self.bind_text(self.data_path.setAccessibleName, "数据目录")
+        row.addWidget(self.data_path, 1)
+        group.addLayout(row)
+        self.resource_note = label("", "muted", wrap=True)
+        group.addWidget(self.resource_note)
+        column.addWidget(active)
+
+        box = panel()
+        group = layout(box, pad=18)
+        row = layout(row=True)
+        row.addWidget(label("本地插件包", "section"))
+        row.addStretch()
+        self.zip_button = self._caption(PushButton(Icon.FOLDER, "选择 ZIP…"))
+        self.folder_button = self._caption(PushButton(Icon.FOLDER, "选择目录…"))
+        row.addWidget(self.zip_button)
+        row.addWidget(self.folder_button)
+        group.addLayout(row)
+        self.package_combo = ComboBox()
+        self.bind_text(self.package_combo.setAccessibleName, "本地插件包")
+        self.package_combo.setMaxVisibleItems(8)
+        group.addWidget(self.package_combo)
+        self.package_path = LineEdit()
+        self.package_path.setReadOnly(True)
+        self.bind_text(self.package_path.setAccessibleName, "插件包路径")
+        group.addWidget(self.package_path)
+        self.package_note = label("", "muted", wrap=True)
+        group.addWidget(self.package_note)
+        self.runtime_path = LineEdit()
+        self.runtime_path.setReadOnly(True)
+        self.bind_text(self.runtime_path.setAccessibleName, "运行环境包路径")
+        self.runtime_path.hide()
+        group.addWidget(self.runtime_path)
+        row = layout(row=True)
+        self.install_button = self._caption(PrimaryPushButton(Icon.DOWNLOAD, "安装插件…"))
+        row.addWidget(self.install_button)
+        self.check_hint = label("", "muted", wrap=True)
+        row.addWidget(self.check_hint, 1)
+        group.addLayout(row)
+        column.addWidget(box)
+        self.check_note = label("检测中", "muted", wrap=True)
+        column.addWidget(self.check_note)
+        self.outcome = label("", "metric", wrap=True)
+        self.outcome.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.outcome.hide()
+        column.addWidget(self.outcome)
+        column.addStretch()
+
     def _environment(self, column, header):
         self.scan_button = self._caption(PushButton(Icon.SYNC, "重新扫描"))
         header.addWidget(self.scan_button)
@@ -633,6 +716,8 @@ class ServerWindowView(FramelessMainWindow):
             self.bind_text(toggle.setOffText, "关闭")
         self.auto_client = ComboBox()
         self._choices(self.auto_client, ["不自动打开", "网页版", "C++ 客户端"])
+        if self.launcher:
+            self.auto_client.setItemEnabled(1, False)
         self.language_combo = ComboBox()
         self.language_combo.addItems(list(LANGUAGES))
         self.bind_text(self.language_combo.setAccessibleName, "界面语言")
@@ -641,7 +726,8 @@ class ServerWindowView(FramelessMainWindow):
         for name, rows in (
             ("连接与访问", (
                 ("服务端口", "客户端使用此端口连接服务。", self.port_spin),
-                ("局域网兼容模式", "允许其他设备访问，仅在可信网络使用。此模式不支持 C++ 客户端。", self.lan_switch),
+                ("局域网兼容模式", "请使用 vcctl 启动局域网服务。" if self.launcher else
+                 "允许其他设备访问，仅在可信网络使用。此模式不支持 C++ 客户端。", self.lan_switch),
                 ("跳过启动下载", "仅适用于局域网兼容模式。本机 Host 始终跳过下载。", self.download_switch),
             )),
             ("使用偏好", (
@@ -654,6 +740,8 @@ class ServerWindowView(FramelessMainWindow):
             box = panel()
             group = layout(box, pad=(20, 15, 20, 15), gap=15)
             for title, desc, control in rows:
+                if self.launcher and control is self.download_switch:
+                    continue
                 row = layout(row=True)
                 text = layout(gap=5)
                 text.addWidget(label(title, "metric"))

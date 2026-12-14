@@ -51,6 +51,8 @@ flowchart TD
 
 従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) はC++ 版のポータブル ZIP、サーバー ZIP、Tauri の EXE・インストーラーを別々に作成します。
 
+[軽量版](windows-setup.md#offline-launcher)では Host と管理画面を専用の Python で起動します。VCC エンジンは実行環境の要件と使用するウェイトを宣言します。管理画面と `vcctl` は同じ導入処理を使い、エンジンを `plugins/`、Worker の依存環境を `envs/`、共通ウェイトを `resources/pretrain/` に分けて保存します。Worker の起動と通信を確認した後に、エンジンと環境の組み合わせを一括で切り替えます。
+
 ### Host と VCC Worker
 
 [Host](../host/__main__.py) は既定で `127.0.0.1:18888` を使用します。推論ライブラリはインポートせず、[マニフェスト](../server/worker.json) を確認して [VCC Worker](../server/vcc_worker.py) を別プロセスで起動します。Worker はデータディレクトリを作業場所とし、モデル、設定、サーバー側の入出力を管理します。現在は VCC 用のエントリのみを認識します。

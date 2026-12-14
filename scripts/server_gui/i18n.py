@@ -5,6 +5,102 @@ LANGUAGES = ("简体中文", "日本語", "English")
 # Chinese source -> Japanese, English. The order matches the native client.
 MESSAGES = {
     "{0}，{1}": ("{0}、{1}", "{0}, {1}"),
+    # Offline launcher
+    "轻量版": ("軽量版", "Lightweight"),
+    "离线组件": ("オフライン管理", "Components"),
+    "仅 Host 在线": ("Host のみ稼働中", "Only Host is running"),
+    "停止服务后，可在离线组件中安装 VCC 插件。": (
+        "サーバーを停止し、オフライン管理で VCC をインストールしてください。",
+        "Stop the server to install VCC under Components.",
+    ),
+    "请使用 vcctl 启动局域网服务。": (
+        "LAN で使用する場合は vcctl から起動してください。",
+        "Use vcctl to start the LAN server.",
+    ),
+    "数据目录": ("データ保存先", "Data folder"),
+    "本地插件包": ("ローカルパッケージ", "Local package"),
+    "插件包路径": ("パッケージのパス", "Package path"),
+    "运行环境包路径": ("ランタイムのパス", "Runtime package path"),
+    "当前运行环境": ("使用中のランタイム", "Active runtime"),
+    "当前运行环境 · 预构建": ("使用中のランタイム · 構築済み", "Active runtime · Prebuilt"),
+    "当前运行环境 · 本地 wheel": ("使用中のランタイム · ローカル wheel", "Active runtime · Local wheels"),
+    "启动器管理": ("ランチャー管理", "Launcher-managed"),
+    "用户指定": ("ユーザー指定", "User-specified"),
+    "安装工具来源  ·  Python（{0}）  ·  uv（{1}）": (
+        "インストールに使用したツール  ·  Python（{0}）  ·  uv（{1}）",
+        "Installation tools  ·  Python ({0})  ·  uv ({1})",
+    ),
+    "完整包内置": ("一体型パッケージに同梱", "Bundled with the engine"),
+    "引擎包": ("エンジン", "Engine"),
+    "运行环境包": ("ランタイム", "Runtime"),
+    "完整包": ("一体型", "Full package"),
+    "选择 ZIP…": ("ZIP を選択…", "Select ZIP…"),
+    "选择目录…": ("フォルダーを選択…", "Select folder…"),
+    "安装插件…": ("インストール…", "Install plugin…"),
+    "更新插件…": ("更新…", "Update plugin…"),
+    "回退版本…": ("前の版に戻す…", "Roll back…"),
+    "插件不含模型和预训练权重。仅启动 Host 时无需安装插件。": (
+        "モデルと事前学習済みの重みは別途用意してください。Host 単体ならプラグインは不要です。",
+        "Models and pretrained weights are separate. Host can run without a plugin.",
+    ),
+    "按需补充至 resources/pretrain  ·  {0}": (
+        "必要に応じて resources/pretrain に追加してください  ·  {0}",
+        "Add to resources/pretrain as needed  ·  {0}",
+    ),
+    "请先停止服务，再安装或回退插件。": (
+        "インストールやロールバックの前にサーバーを停止してください。",
+        "Stop the server before installing or rolling back.",
+    ),
+    "安装或回退后，请从控制台启动服务。": (
+        "インストールやロールバックの後はコンソールから起動してください。",
+        "Start the server from the dashboard after installation or rollback.",
+    ),
+    "正在扫描本地插件包…": ("ローカルパッケージを検索中…", "Scanning for local packages…"),
+    "扫描完成  ·  发现 {0} 个本地包": ("検索完了  ·  ローカルパッケージ {0} 件", "Scan complete  ·  Local packages found: {0}"),
+    "首次安装时，将引擎包和运行环境包一起放入启动器目录或 packages 目录，再重新扫描。也可手动选择引擎包。依赖不变时，只需更新引擎包。": (
+        "初回はエンジンとランタイムをランチャーと同じ場所か packages フォルダーに置き、再検索してください。エンジンは手動でも選択できます。依存関係が同じなら、次回からはエンジンだけ更新できます。",
+        "For the first install, put the engine and runtime together beside the launcher or in packages and rescan. You can also select the engine manually. If dependencies stay the same, update just the engine.",
+    ),
+    "无法安装  ·  {0}": ("インストール不可  ·  {0}", "Cannot install  ·  {0}"),
+    "运行环境包不能单独安装。请将它与引擎包放在同一目录，再选择引擎包。": (
+        "ランタイム単体ではインストールできません。エンジンと同じフォルダーに置き、エンジンを選択してください。",
+        "The runtime cannot be installed on its own. Put it beside the engine and select the engine.",
+    ),
+    "将复用已安装的运行环境。": ("インストール済みのランタイムを再利用します。", "The installed runtime will be reused."),
+    "已找到匹配的运行环境包。": ("対応するランタイムが見つかりました。", "Found a matching runtime package."),
+    "将使用启动器管理的 Python 和 uv 从本地 wheel 创建运行环境。": (
+        "ランチャーが管理する Python と uv でローカルの wheel からランタイムを作成します。",
+        "The launcher will use its own Python and uv to build a runtime from local wheels.",
+    ),
+    "本地 wheel 安装缺少 {0}。请在 vcctl install apply 中用 {1} 指定工具的绝对路径。": (
+        "ローカルの wheel からのインストールに必要なツールがありません（{0}）。vcctl install apply のオプション（{1}）でツールの絶対パスを指定してください。",
+        "Missing tools for local wheel installation ({0}). Use the relevant options ({1}) in vcctl install apply to specify absolute paths.",
+    ),
+    "缺少匹配的运行环境包。请将它放在引擎包旁或 packages 目录中，再重新扫描。": (
+        "対応するランタイムがありません。エンジンと同じ場所か packages フォルダーに置き、再検索してください。",
+        "No matching runtime was found. Put one beside the engine or in packages and rescan.",
+    ),
+    "多个运行环境包发生冲突。请将多余的包移出扫描目录，或在 vcctl install plan 中用 --runtime 指定一个包。": (
+        "複数のランタイムが競合しています。余分なパッケージを検索対象外のフォルダーに移すか、vcctl install plan の --runtime で指定してください。",
+        "Runtime packages conflict. Move the extra packages outside the scanned folders or select one with --runtime in vcctl install plan.",
+    ),
+    "完整包已包含运行环境。": ("一体型パッケージにはランタイムが含まれています。", "The full package includes a runtime."),
+    "确认信任并安装 VCC？": ("この VCC パッケージを信頼してインストールしますか？", "Trust and install VCC?"),
+    "安装时将运行包内代码。请确认所有本地包的路径和来源可信。\n\n{0}": (
+        "インストール時にコードが実行されます。すべてのローカルパッケージのパスと提供元を確認してください。\n\n{0}",
+        "Installation runs code from local packages. Verify the path and source of every package before continuing.\n\n{0}",
+    ),
+    "信任并安装": ("信頼してインストール", "Trust and install"),
+    "回退 VCC 并恢复对应配置？": ("VCC と設定を前の版に戻しますか？", "Roll back VCC and its settings?"),
+    "将恢复上一版本及其配置。当前设置可能改变，模型文件会保留。": (
+        "前のバージョンと設定を復元します。現在の設定は変わる場合があります。モデルファイルは保持されます。",
+        "The previous version and its settings will be restored. Current settings may change. Model files are kept.",
+    ),
+    "确认回退": ("元に戻す", "Roll back"),
+    "正在回退并验证插件…": ("プラグインを復元して検証中…", "Rolling back and verifying the plugin…"),
+    "正在校验、安装并验证插件…": ("パッケージを確認し、インストールと動作確認を実行中…", "Checking, installing and testing the plugin…"),
+    "回退完成": ("復元しました", "Rollback complete"),
+    "安装完成": ("インストールしました", "Installation complete"),
     # Window, notices and navigation
     "关于与许可证": ("情報とライセンス", "About & licenses"),
     "确定": ("OK", "OK"),

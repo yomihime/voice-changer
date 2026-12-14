@@ -175,6 +175,48 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows.ps1 -Action 
 
 Legacy / Official のモジュール読み込み、リサンプリング、HTTPS 証明書の生成、Torch CUDA 演算、ONNX CUDA セッションを確認します。モデルの音質や音声デバイス、長時間動作の確認は別途必要です。初回は Numba のコンパイルに時間がかかる場合があります。
 
+<a id="offline-launcher"></a>
+## 軽量版とオフラインプラグイン
+
+Windows x64 用です。起動用 ZIP に管理画面、コマンドライン、Host と専用の Python が入っています。変換には別途 VCC プラグイン、モデルと共通ウェイトが必要です。システムへの Python のインストールや初回ダウンロードは不要です。
+
+1. `voice-changer-launcher-windows-x64.zip` を `C:\VC` などの短い書き込み可能なパスに展開します。フォルダーは既存のサーバーと分けてください。
+2. 初回は `vcc-engine-1.0.0-windows-x64-cuda.zip` と `vcc-runtime-1.0.0-windows-x64-cuda.zip` を、展開せずに `packages\` または `StartServerGUI.bat` と同じ場所に置きます。両方に実行コードが含まれます。信頼できる配布元から入手し、`SHA256SUMS` と照合してください。
+3. `StartServerGUI.bat` を開き、「オフライン管理」でエンジンを選びます。対応する環境と保存先を確認して「インストール…」を選んでください。展開済みの場合は `manifest.json` があるフォルダーを指定します。環境の ZIP だけでは起動できません。
+4. データ保存先の `resources\pretrain\` に必要なウェイトを置きます。Legacy の HuBERT には `hubert_base.pt`、RMVPE には `rmvpe.pt` を使います。Torch 版 CREPE と FCPE のウェイトは付属しません。サーバーを起動し、C++ 版からモデルを登録してください。
+
+データ保存先は通常、起動用 ZIP の展開先です。モデルは `server\model_dir\`、サーバー設定は `server\stored_setting.json` に保存されます。更新はサーバーを停止してから「更新…」を選びます。Python のバージョン、依存関係のロックと環境のリビジョンが一致すれば、エンジンの ZIP だけで更新できます。起動確認に失敗すると現在の版が残ります。「前の版に戻す…」では環境と更新前の設定も復元されます。モデルと共通ウェイトはそのまま残ります。旧形式の環境一体型プラグインも利用できます。
+
+### コマンドライン
+
+展開先で `StartServer.bat` を実行すると、Enter キーで停止できます。スクリプトから操作する場合は、以下のように PowerShell で実行します。計画ファイルには新しい名前を指定してください。
+
+```powershell
+.\vcctl.bat doctor --offline --no-input --json
+.\vcctl.bat components scan --offline --json
+.\vcctl.bat install plan --package packages\vcc-engine-1.0.0-windows-x64-cuda.zip --out offline-plan.json --offline --no-input --json
+$job = .\vcctl.bat install apply --plan offline-plan.json --offline --no-input --json --background | ConvertFrom-Json
+.\vcctl.bat operations wait --id $job.operation_id --timeout 600 --no-input --json
+```
+
+各コマンドの `ok` が `true` であることを確認してから次に進みます。候補が複数ある場合は `install plan` に `--runtime <環境のZIP>` を指定します。エンジンと環境の ZIP はそれぞれ `--sha256` と `--runtime-sha256` で検証できます。バックグラウンドで起動した Host は同じデータ保存先の `host stop` で停止できます。`verify` は Worker との通信とモデルの準備状態を表示します。
+
+```powershell
+.\vcctl.bat host start --port 18888 --json --no-input
+.\vcctl.bat verify --level protocol --port 18888 --json --no-input
+.\vcctl.bat host stop --port 18888 --json --no-input
+```
+
+### 軽量版をビルドする
+
+ソース版の Windows CUDA と GUI の依存関係を用意してから `Build.bat -Offline` を実行すると、`dist/offline-日時/` に上記 3 つの ZIP と `SHA256SUMS` が生成されます。個別に作成する場合は `-LauncherOnly`、`-PluginOnly`、`-RuntimeOnly` を指定します。
+
+### ローカルの wheel から環境を作る場合
+
+通常の実行環境 ZIP には uv は不要です。代わりにすべての依存パッケージを含むエンジンを作るには、`Build.bat -PluginOnly -WheelDir C:\VC\wheels` を使用します。ソース配布物から作成した wheel など、標準ロックに対象の SHA-256 がない場合は、信頼できるビルド元が検証した全依存分のロックを `-WheelLock C:\VC\wheels.lock` で指定します。パッケージ名とバージョンは標準ロックと一致する必要があります。
+
+互換性のある導入済み環境や実行環境 ZIP がない場合、同梱の wheel から専用の仮想環境を作ります。起動用 ZIP の Python と、別途用意した `_runtime\uv.exe` を優先します。足りないツールは `install apply` に `--uv`、`--python` で絶対パスを指定できます。対応する組み合わせは Windows x64 の CPython 3.12.14 と uv 0.12.7 です。システムの環境へのインストールやオンラインでの補完は行いません。仮想環境は元の Python のパスに依存するため、移動先で使う場合は新しいフォルダーで再作成してください。
+
 ## ポータブルパッケージを作成する
 
 ルートで **Build.bat** を実行します。ビルドごとに `dist/windows-日時/` を新規作成し、既存の配布物を保持します。

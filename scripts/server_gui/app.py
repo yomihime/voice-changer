@@ -9,13 +9,35 @@ from time import monotonic
 
 from PyQt6.QtCore import QEvent, QObject, QRunnable, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QFontDatabase
-from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PyQt6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
 from qfluentwidgets import FluentIcon, InfoBar, InfoBarPosition, MessageBox, Theme, setTheme, setThemeColor
 
 from .diagnostics import repair_available, run_diagnostic, sample_system, scan_environment
 from .i18n import Message
-from .runtime import AudioSnapshot, EndpointState, Settings, ServerController, probe_endpoint, read_settings, save_settings
+from .runtime import (
+    AudioSnapshot, EndpointState, Settings, ServerController, is_launcher, probe_endpoint, read_settings, save_settings,
+)
 from .view import ServerWindowView
+
+
+PACKAGE_KINDS = {"engine": "引擎包", "runtime": "运行环境包", "legacy": "完整包"}
+RUNTIME_LABELS = {"prebuilt": "当前运行环境 · 预构建", "wheels": "当前运行环境 · 本地 wheel"}
+TOOL_SOURCES = {"managed": "启动器管理", "explicit": "用户指定"}
+RUNTIME_NOTES = {
+    "reused": "将复用已安装的运行环境。",
+    "available": "已找到匹配的运行环境包。",
+    "wheels": "将使用启动器管理的 Python 和 uv 从本地 wheel 创建运行环境。",
+    "missing": "缺少匹配的运行环境包。请将它放在引擎包旁或 packages 目录中，再重新扫描。",
+    "conflict": "多个运行环境包发生冲突。请将多余的包移出扫描目录，或在 vcctl install plan 中用 --runtime 指定一个包。",
+    "bundled": "完整包已包含运行环境。",
+}
+
+
+def _installable(package):
+    if not package or package["error"] or package.get("missing_tools"):
+        return False
+    kind = package.get("kind", "legacy")
+    return kind == "legacy" or (kind == "engine" and package.get("runtime_state") in ("available", "reused", "wheels"))
 
 
 class _Signals(QObject):
@@ -44,11 +66,22 @@ class _Task(QRunnable):
 
 class ServerWindow(ServerWindowView):
     def __init__(self, root, *, preview=False):
-        super().__init__()
-        self.root = Path(root)
+        root = Path(root).resolve()
+        super().__init__(launcher=is_launcher(root))
+        self.root = root
         self.preview = preview
         self.controller = None if preview else ServerController(self.root)
-        self.settings = Settings() if preview else read_settings(self.root)
+        self.data_root = self.controller.data_root if self.launcher and not preview else self.root
+        self.settings = Settings() if preview else read_settings(self.data_root)
+        if self.launcher:
+            self.settings = replace(self.settings, bind_lan=False, skip_downloads=False, open_client=False)
+            self._components_state = None
+            self._manual_package = None
+            self._first_scan = True
+            self._choosing = False
+            self.data_path.setText(str(self.data_root))
+            self.lan_switch.setEnabled(False)
+            self.client_button.hide()
         self._workers = set()
         self._operation = None
         self._probing = False
@@ -84,7 +117,7 @@ class ServerWindow(ServerWindowView):
         self.pause_button.toggled.connect(self._pause_logs)
         self._sampling = self._scanning = False
         self._last_sample = None
-        self._repair_available = not preview and repair_available(self.root)
+        self._repair_available = not preview and not self.launcher and repair_available(self.root)
         self.logs.textChanged.connect(self._latest_line)
         if preview:
             self.status_title.setText("服务已就绪")
@@ -128,8 +161,16 @@ class ServerWindow(ServerWindowView):
         for switch in (self.lan_switch, self.download_switch):
             switch.checkedChanged.connect(self._settings_changed)
         self.scan_button.clicked.connect(self._scan)
-        self.verify_button.clicked.connect(lambda: self._diagnose(False))
-        self.repair_button.clicked.connect(lambda: self._diagnose(True))
+        if self.launcher:
+            self.package_combo.currentIndexChanged.connect(self._show_package)
+            self.zip_button.clicked.connect(lambda: self._choose_package(False))
+            self.folder_button.clicked.connect(lambda: self._choose_package(True))
+            self.install_button.clicked.connect(lambda: self._change_component(False))
+            self.rollback_button.clicked.connect(lambda: self._change_component(True))
+            QTimer.singleShot(0, self._scan)
+        else:
+            self.verify_button.clicked.connect(lambda: self._diagnose(False))
+            self.repair_button.clicked.connect(lambda: self._diagnose(True))
         self._create_tray()
         self._update_controls()
         self.refresh_timer = QTimer(self)
@@ -156,6 +197,8 @@ class ServerWindow(ServerWindowView):
     def _language_changed(self, index):
         self.settings = replace(self.settings, language=index)
         self.apply_language(index)
+        if self.launcher and self._components_state:
+            self._list_packages()
         if self.preview:
             self._preview_log()
         else:
@@ -211,14 +254,148 @@ class ServerWindow(ServerWindowView):
 
         self._submit(sample_system, update, background="sampling")
 
-    def _scan(self):
-        if self._scanning or self._quitting or self._operation in ("check", "repair"):
+    def _scan(self, *, select=None):
+        if self._scanning or self._quitting or self._operation in ("check", "repair", "install", "rollback"):
             return
         self._scanning = True
         self.scan_button.setEnabled(False)
+        if self.launcher:
+            import vcctl
+            manual = self._manual_package
+            self.check_note.setText("正在扫描本地插件包…")
+            self._update_controls()
+            self._submit(lambda: vcctl.components(self.root, manual) if manual else vcctl.components(self.root),
+                         lambda state: self._show_components(state, select), background="scanning")
+            return
         self.check_note.setText("正在核对依赖版本与本地文件…")
         self._submit(lambda: scan_environment(self.root, self.controller.native_path),
                      self.show_checks, background="scanning")
+
+    def _show_components(self, state, select=None):
+        self._components_state = state
+        version = state["version"]
+        self.active_version.setText(Message("{0}", version) if version else "未安装")
+        self.runtime_label.setText(RUNTIME_LABELS.get(state.get("runtime_mode"), "当前运行环境"))
+        self.active_runtime.setText(state.get("runtime_id", ""))
+        self.active_runtime.setVisible(bool(version))
+        self.runtime_label.setVisible(bool(version))
+        self.tool_sources.setVisible(bool(state.get("python_source") or state.get("uv_source")))
+        self.tool_sources.setText(Message("安装工具来源  ·  Python（{0}）  ·  uv（{1}）",
+                                          Message(TOOL_SOURCES.get(state.get("python_source"), "未知")),
+                                          Message(TOOL_SOURCES.get(state.get("uv_source"), "未知"))))
+        self.bind_text(self.install_button.setText, "更新插件…" if version else "安装插件…")
+        missing = state["missing_resources"]
+        self.resource_note.setVisible(bool(missing))
+        self.resource_note.setText(Message("按需补充至 resources/pretrain  ·  {0}", ", ".join(missing)))
+        self.check_note.setText(Message("扫描完成  ·  发现 {0} 个本地包", len(state["packages"])))
+        self._list_packages(select)
+        if self._first_scan and not version and self.stackedWidget.currentWidget() is self.dashboard:
+            self.stackedWidget.setCurrentWidget(self.env_page)
+        self._first_scan = False
+
+    def _list_packages(self, select=None):
+        combo = self.package_combo
+        if not select and combo.currentData():
+            select = Path(combo.currentData()["path"])
+        combo.blockSignals(True)
+        combo.clear()
+        packages = sorted(self._components_state["packages"],
+                          key=lambda p: (not _installable(p), p.get("kind") == "runtime"))
+        for item in packages:
+            name = Path(item["path"]).name
+            caption = f'{item["version"]}  ·  {name}' if item["version"] else name
+            kind = PACKAGE_KINDS.get(item.get("kind", "legacy"))
+            if item["error"]:
+                caption = "⚠  " + caption
+            elif kind:
+                caption = f"{self.translated(kind)}  ·  {caption}"
+            combo.addItem(combo.fontMetrics().elidedText(caption, Qt.TextElideMode.ElideMiddle, 450), userData=item)
+            if select and Path(item["path"]) == select:
+                combo.setCurrentIndex(combo.count() - 1)
+        combo.blockSignals(False)
+        self._show_package()
+
+    def _show_package(self):
+        package = self.package_combo.currentData()
+        self.package_combo.setVisible(bool(package))
+        self.package_path.setVisible(bool(package))
+        self.package_path.setText(package["path"] if package else "")
+        runtime_path = package.get("runtime_path") if package else None
+        self.runtime_path.setVisible(bool(runtime_path))
+        self.runtime_path.setText(runtime_path or "")
+        if not package:
+            note = "首次安装时，将引擎包和运行环境包一起放入启动器目录或 packages 目录，再重新扫描。也可手动选择引擎包。依赖不变时，只需更新引擎包。"
+        elif package["error"]:
+            note = Message("无法安装  ·  {0}", package["error"])
+        elif package.get("kind") == "runtime":
+            note = "运行环境包不能单独安装。请将它与引擎包放在同一目录，再选择引擎包。"
+        elif package.get("kind", "legacy") == "legacy":
+            note = RUNTIME_NOTES["bundled"]
+        elif tools := package.get("missing_tools"):
+            names = ", ".join("Python" if name == "python" else name for name in tools)
+            flags = ", ".join("--" + name for name in tools)
+            note = Message("本地 wheel 安装缺少 {0}。请在 vcctl install apply 中用 {1} 指定工具的绝对路径。", names, flags)
+        else:
+            note = RUNTIME_NOTES.get(package.get("runtime_state"), "未知")
+        self.package_note.setText(note)
+        self._update_controls()
+
+    def _choose_package(self, folder):
+        self._choosing = True
+        try:
+            if folder:
+                path = QFileDialog.getExistingDirectory(self, self.translated("选择目录…"), str(self.root))
+            else:
+                path, _ = QFileDialog.getOpenFileName(self, self.translated("选择 ZIP…"), str(self.root), "ZIP (*.zip)")
+        finally:
+            self._choosing = False
+        if path:
+            self._manual_package = Path(path)
+            self._scan(select=self._manual_package)
+
+    def _change_component(self, rollback):
+        import vcctl
+        button = self.rollback_button if rollback else self.install_button
+        if not button.isEnabled():
+            return
+        package = self.package_combo.currentData()
+        title = "回退 VCC 并恢复对应配置？" if rollback else "确认信任并安装 VCC？"
+        if rollback:
+            detail = "将恢复上一版本及其配置。当前设置可能改变，模型文件会保留。"
+        else:
+            paths = [package["path"]]
+            if package.get("runtime_path"):
+                paths.append(package["runtime_path"])
+            detail = Message("安装时将运行包内代码。请确认所有本地包的路径和来源可信。\n\n{0}", "\n".join(paths))
+        dialog = MessageBox(self.translated(title), self.translated(detail), self)
+        dialog.contentLabel.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.yesButton.setText(self.translated("确认回退" if rollback else "信任并安装"))
+        dialog.cancelButton.setText(self.translated("取消"))
+        dialog.cancelButton.setFocus()
+        self._choosing = True
+        try:
+            if not dialog.exec() or not button.isEnabled():
+                return
+        finally:
+            self._choosing = False
+            dialog.deleteLater()
+        self.outcome.show()
+        self.outcome.setText("正在回退并验证插件…" if rollback else "正在校验、安装并验证插件…")
+
+        def change():
+            if rollback:
+                vcctl.rollback(self.root)
+            elif package.get("runtime_path"):
+                vcctl.install(self.root, Path(package["path"]), runtime=Path(package["runtime_path"]))
+            else:
+                vcctl.install(self.root, Path(package["path"]))
+
+        def done(_):
+            self.outcome.setText("回退完成" if rollback else "安装完成")
+            self._scan()
+            self._request_refresh()
+
+        self._submit(change, done, operation="rollback" if rollback else "install")
 
     def _diagnose(self, repair):
         if (self._operation or self._quitting or self.controller.running
@@ -258,13 +435,13 @@ class ServerWindow(ServerWindowView):
 
     def _save(self):
         try:
-            save_settings(self.root, self.settings)
+            save_settings(self.data_root, self.settings)
         except Exception as exc:
             self._notify("无法保存设置", str(exc))
 
     def _settings_changed(self, *_):
         self._state_epoch += 1
-        lan = self.lan_switch.isChecked()
+        lan = not self.launcher and self.lan_switch.isChecked()
         if lan and self.auto_client.currentIndex() == 2:
             self.auto_client.blockSignals(True)
             self.auto_client.setCurrentIndex(0)
@@ -272,7 +449,8 @@ class ServerWindow(ServerWindowView):
         self.auto_client.setItemEnabled(2, not lan)
         self.settings = replace(
             self.settings, port=self.port_spin.value(), bind_lan=lan, skip_downloads=self.download_switch.isChecked(),
-            open_client=self.auto_client.currentIndex() == 1, open_native=self.auto_client.currentIndex() == 2,
+            open_client=not self.launcher and self.auto_client.currentIndex() == 1,
+            open_native=self.auto_client.currentIndex() == 2,
             theme=self.theme_combo.currentIndex(),
         )
         self._endpoint = None
@@ -321,8 +499,23 @@ class ServerWindow(ServerWindowView):
             if background:
                 if background == "scanning":
                     self.check_note.setText(Message("扫描失败  ·  {0}", message))
+                    if self.launcher:
+                        self._components_state = None
+                        self.active_version.setText("未知")
+                        self.active_runtime.hide()
+                        self.runtime_label.hide()
+                        self.tool_sources.hide()
+                        self.resource_note.hide()
+                        self.package_combo.clear()
+                        self._show_package()
                 else:
                     self.sensor_note.setText("资源采样暂不可用")
+                return
+            if operation in ("install", "rollback"):
+                self._operation = None
+                self.outcome.setText(Message("{0}  ·  {1}", Message("操作未完成"), message))
+                self._scan()
+                self._request_refresh()
                 return
             if operation in ("check", "repair"):
                 self._operation = None
@@ -357,7 +550,7 @@ class ServerWindow(ServerWindowView):
                 self._sampling = False
             elif background == "scanning":
                 self._scanning = False
-                self.scan_button.setEnabled(self._operation not in ("check", "repair"))
+                self._update_controls()
             if probe:
                 self._probing = False
             self._workers.discard(task)
@@ -500,6 +693,12 @@ class ServerWindow(ServerWindowView):
                 "局域网兼容服务已就绪。请仅在可信网络使用。" if owned else
                 "已连接外部服务。请在原启动器中停止服务。"
             )
+        elif self.launcher and state.worker == "absent":
+            self.status_title.setText("仅 Host 在线")
+            self.status_badge.setText("●  在线")
+            self.status_badge.setStyleSheet("color: #65d6b6")
+            self.status_detail.setText("停止服务后，可在离线组件中安装 VCC 插件。" if owned else
+                                       "已连接外部服务。请在原启动器中停止服务。")
         elif unavailable:
             self.status_title.setText("推理服务不可用")
             self.status_badge.setText("●  需处理")
@@ -545,15 +744,22 @@ class ServerWindow(ServerWindowView):
             else:
                 self.open_client()
 
-    def _update_controls(self):
-        owned = self._owns_endpoint()
-        idle = self._operation is None and not self._quitting
-        endpoint = self._endpoint
-        can_retry = bool(owned and endpoint and endpoint.instance and endpoint.worker in ("absent", "failed", "stopped"))
-        native = self._ready and self._host_present
-        conflict = bool(endpoint and not owned and not self._ready and not self._host_present
-                        and endpoint.kind not in ("Closed", "Starting"))
-        can_check = bool(idle and not self.controller.running and endpoint and endpoint.kind == "Closed")
+    def _component_controls(self, can_check):
+        status = self._components_state
+        idle = not self._operation and not self._quitting and not self._scanning
+        self.scan_button.setEnabled(idle)
+        available = bool(idle and status)
+        for control in (self.zip_button, self.folder_button, self.package_combo):
+            control.setEnabled(available)
+        package = self.package_combo.currentData()
+        self.install_button.setEnabled(available and can_check and _installable(package))
+        self.rollback_button.setEnabled(bool(available and can_check and status["can_rollback"]))
+        self.check_hint.setText(
+            "正在执行，请等待任务结束。" if self._operation or self._scanning else
+            "请先停止服务，再安装或回退插件。" if not can_check else
+            "安装或回退后，请从控制台启动服务。")
+
+    def _diagnostic_controls(self, can_check):
         self.verify_button.setEnabled(can_check)
         self.repair_button.setEnabled(can_check and self._repair_available)
         self.scan_button.setEnabled(not self._scanning and self._operation not in ("check", "repair"))
@@ -563,8 +769,24 @@ class ServerWindow(ServerWindowView):
             "验证会短暂使用显卡。修复仅处理 Python 依赖，需联网。" if self._repair_available else
             "验证会短暂使用显卡。修复仅限带 uv 的源码环境，便携版请重新解压完整包。"
         )
+
+    def _update_controls(self):
+        owned = self._owns_endpoint()
+        idle = self._operation is None and not self._quitting
+        endpoint = self._endpoint
+        missing = bool(self.launcher and endpoint and endpoint.worker == "absent")
+        can_retry = bool(owned and endpoint and endpoint.instance and not missing
+                         and endpoint.worker in ("absent", "failed", "stopped"))
+        native = self._ready and self._host_present
+        conflict = bool(endpoint and not owned and not self._ready and not self._host_present
+                        and endpoint.kind not in ("Closed", "Starting"))
+        can_check = bool(idle and not self.controller.running and endpoint and endpoint.kind == "Closed")
+        if self.launcher:
+            self._component_controls(can_check)
+        else:
+            self._diagnostic_controls(can_check)
         state = (owned, idle, self._operation, self._ready, self._host_present, self.lan_switch.isChecked(),
-                 can_retry, conflict)
+                 can_retry, conflict, missing)
         if state == self._control_state:
             return
         self._control_state = state
@@ -575,11 +797,11 @@ class ServerWindow(ServerWindowView):
         self.native_button.setVisible(native)
         self.native_button.setEnabled(idle and native)
         self.stop_button.setEnabled(idle and owned)
-        self.client_button.setEnabled(idle and self._ready)
+        self.client_button.setEnabled(idle and self._ready and not self.launcher)
         self.start_button.setVisible(not self._ready and not owned and not self._host_present and not conflict)
         self.settings_link.setVisible(conflict)
-        self.env_link.setVisible(can_retry or (not self._ready and not owned and not conflict and not self._host_present))
-        self.client_button.setVisible(self._ready)
+        self.env_link.setVisible(missing or can_retry or (not self._ready and not owned and not conflict and not self._host_present))
+        self.client_button.setVisible(self._ready and not self.launcher)
         self.stop_button.setVisible(owned)
         for name, button in (("start", self.start_button), ("stop", self.stop_button), ("client", self.client_button),
                              ("native", self.native_button), ("retry", self.retry_button)):
@@ -588,7 +810,8 @@ class ServerWindow(ServerWindowView):
         self.bind_text(self.start_button.setText, "正在启动…" if self._operation == "start" else "启动服务")
         self.bind_text(self.stop_button.setText, "正在停止…" if self._operation == "stop" else "停止服务")
         self.download_switch.setEnabled(idle and not owned and self.lan_switch.isChecked())
-        for control in (self.port_spin, self.lan_switch, self.auto_client):
+        self.lan_switch.setEnabled(idle and not owned and not self.launcher)
+        for control in (self.port_spin, self.auto_client):
             control.setEnabled(idle and not owned)
 
     def start_server(self):
@@ -636,7 +859,7 @@ class ServerWindow(ServerWindowView):
         self._submit(lambda: self.controller.open_native(port), lambda _: None, operation="native")
 
     def open_client(self):
-        if self._operation or self._quitting or not self._ready:
+        if self.launcher or self._operation or self._quitting or not self._ready:
             return
         port = self.settings.port
         self._submit(lambda: self.controller.open_client(port), lambda _: None, operation="client")
@@ -651,7 +874,7 @@ class ServerWindow(ServerWindowView):
                         position=InfoBarPosition.TOP, duration=2000, parent=self)
 
     def open_log_folder(self):
-        folder = self.root / ".runtime" / ("launcher" if self.log_source.currentIndex() == 1 else "server-gui")
+        folder = self.data_root / ".runtime" / ("launcher" if self.log_source.currentIndex() == 1 else "server-gui")
         try:
             folder.mkdir(parents=True, exist_ok=True)
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
@@ -676,6 +899,8 @@ class ServerWindow(ServerWindowView):
                                     ("retry", "重试推理进程", self.retry_worker),
                                     ("native", "打开 C++ 客户端", self.open_native),
                                     ("client", "打开网页版", self.open_client)):
+            if self.launcher and name == "client":
+                continue
             action = QAction(menu)
             self.bind_text(action.setText, text)
             action.triggered.connect(handler)
@@ -744,6 +969,9 @@ class ServerWindow(ServerWindowView):
 
     def changeEvent(self, event):
         super().changeEvent(event)
+        if (event.type() == QEvent.Type.ActivationChange and self.isActiveWindow()
+                and getattr(self, "refresh_timer", None) and self.launcher and not self._choosing):
+            self._scan()
         if event.type() == QEvent.Type.WindowStateChange and self.isMinimized() and getattr(self, "tray", None):
             QTimer.singleShot(0, self.hide)
 
@@ -787,7 +1015,7 @@ def main(argv=None):
         assert window.logs.document().maximumBlockCount() == 240
         window.resize(window.minimumSize())
         app.processEvents()
-        assert window.client_button.isVisible() and window.dashboard.isVisible()
+        assert window.client_button.isVisible() != window.launcher and window.dashboard.isVisible()
         window.links[1].click()
         app.processEvents()
         assert window.logs.isVisible()

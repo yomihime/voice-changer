@@ -1,6 +1,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Build')][string]$Action,
     [switch]$ServerOnly, [switch]$ClientOnly, [switch]$NativeOnly, [switch]$DryRun,
+    [switch]$Offline, [switch]$LauncherOnly, [switch]$PluginOnly, [switch]$RuntimeOnly,
+    [string]$WheelDir, [string]$WheelLock,
     [ValidateRange(1, 65535)][int]$Port = 18888,
     [string]$DataDir, [string]$ProfileDir,
     [switch]$Browser, [switch]$DenyMedia, [switch]$Hidden
@@ -9,6 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
+if ($WheelDir) { $WheelDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WheelDir) }
+if ($WheelLock) { $WheelLock = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WheelLock) }
 Set-Location -LiteralPath $root
 $portable = Test-Path -LiteralPath '.runtime/portable/python.exe'
 $frontend = Join-Path $root 'client/frontend'
@@ -180,6 +184,28 @@ try {
     if ($portable -and $Action -eq 'Build') { throw 'Build requires a source checkout.' }
     if ($Action -eq 'Build' -and ($Browser -or $ProfileDir -or $DataDir -or $Hidden -or $DenyMedia -or $PSBoundParameters.ContainsKey('Port'))) {
         throw 'Use Start.bat for launch options.'
+    }
+    if ($PSBoundParameters.ContainsKey('WheelDir') -and (!$WheelDir -or !($Offline -or $PluginOnly))) {
+        throw 'Use -WheelDir with Build.bat -Offline or -PluginOnly.'
+    }
+    if ($PSBoundParameters.ContainsKey('WheelLock') -and (!$WheelLock -or !$WheelDir)) {
+        throw 'Use -WheelLock only with -WheelDir.'
+    }
+    $offlineTargets = @($Offline, $LauncherOnly, $PluginOnly, $RuntimeOnly | Where-Object { $_ })
+    if ($offlineTargets.Count) {
+        if ($Action -ne 'Build' -or $ServerOnly -or $ClientOnly -or $NativeOnly -or
+            $offlineTargets.Count -ne 1) {
+            throw 'Choose one Build.bat target: -Offline, -LauncherOnly, -PluginOnly or -RuntimeOnly.'
+        }
+        $target = if ($LauncherOnly) { 'launcher' } elseif ($PluginOnly) { 'plugin' } elseif ($RuntimeOnly) { 'runtime' } else { 'all' }
+        $output = Join-Path $root ("dist/offline-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        Write-Host "Offline build ($target): $output"
+        if ($DryRun) { exit 0 }
+        $options = @()
+        if ($WheelDir) { $options += @('--wheel-dir', $WheelDir) }
+        if ($WheelLock) { $options += @('--wheel-lock', $WheelLock) }
+        & '.venv/Scripts/python.exe' -E -s -B 'scripts/build_offline.py' $target $output @options
+        exit $LASTEXITCODE
     }
     if ($ClientOnly -and $DataDir) { throw '-DataDir is a server option.' }
     if ($ServerOnly -and ($ProfileDir -or $Hidden -or $DenyMedia)) { throw 'Client options require a Client.' }

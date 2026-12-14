@@ -23,7 +23,7 @@ ADAPTERS = {"vcc": ("vcc_worker.py", {"client_device", "server_device", "legacy_
 class Settings:
     instance_id: str
     port: int
-    plugin_dir: Path
+    plugin_dir: Path | None
     worker_python: Path
     data_dir: Path
     pretrain_dir: Path
@@ -31,6 +31,8 @@ class Settings:
 
 
 def discover(directory):
+    if directory is None:
+        return None, None
     manifest = directory / "worker.json"
     if manifest.is_symlink():
         return None, "invalid_manifest"

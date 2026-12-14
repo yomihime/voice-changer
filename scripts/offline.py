@@ -1,0 +1,762 @@
+"""Local VCC packages. Integrity checks do not authenticate their publisher.
+
+Only active.json publishes an installation. Each candidate has its own directory
+on the destination volume and is probed before publication. The Host holds the
+same process lock as the installer for its entire lifetime.
+"""
+
+from contextlib import contextmanager, ExitStack, nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import file_digest, sha256
+from itertools import batched
+import json
+import os
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import zipfile
+import zlib
+
+
+COMPATIBLE = {
+    "format": 1, "engine": "vcc", "platform": "windows-x64", "profile": "cuda",
+    "ipc": 1, "config_schema": 1, "weights": False,
+}
+REQUIRED = {"runtime/python.exe", "server/worker.json", "server/vcc_worker.py"}
+LOCK_FILE = "server/requirements/windows-cuda.lock"
+# v1 predated resource declarations. Empty installations and v2 have no implicit weights.
+V1_RESOURCES = ("hubert_base.pt", "rmvpe.pt")
+ROOT = Path(__file__).resolve().parents[1]
+MAX_FILES = 100_000
+MAX_BYTES = 32 * 1024**3
+MANIFEST = "manifest.json"
+INDEX = "files.json"
+HASH = re.compile("[0-9a-f]{64}")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]", re.I)
+
+
+def _object(pairs):
+    result = dict(pairs)
+    if len(pairs) != len(result):
+        raise ValueError("duplicate JSON key")
+    return result
+
+
+def _json(raw):
+    try:
+        result = json.loads(raw.decode("utf-8"), object_pairs_hook=_object)
+    except RecursionError as exc:
+        raise ValueError("invalid JSON nesting") from exc
+    if not isinstance(result, dict):
+        raise ValueError("expected JSON object")
+    return result
+
+
+def _matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value)
+
+
+def _plain(path, *, optional=False):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if optional:
+            return None
+        raise
+    return _regular(path, info)
+
+
+def _regular(path, info):
+    if (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))):
+        raise ValueError(f"links and special files are not allowed: {path}")
+    return info
+
+
+def _member(name):
+    parts = name.split("/")
+    if (len(parts) > 64 or re.search(r'[\x00-\x1f<>:"\\|?*\ud800-\udfff]', name)
+            or any(not part or part.endswith((" ", ".")) or len(part) > 255
+                   or DEVICE.fullmatch(part.partition(".")[0].rstrip()) for part in parts)):
+        raise ValueError(f"invalid package path: {name!r}")
+
+
+def _manifest(raw):
+    obj = _json(raw)
+    expected = COMPATIBLE
+    fields = {"version", "files_sha256"}
+    if obj.get("format") == 2:
+        expected = dict(COMPATIBLE, format=2)
+        fields.update(("kind", "runtime"))
+        spec = obj.get("runtime")
+        if (not isinstance(spec, dict) or spec.keys() != {"python", "revision", "lock_sha256"}
+                or spec["python"] != "3.12.14" or not _matches(r"[1-9][0-9]{0,7}", spec["revision"])
+                or not _matches(HASH, spec["lock_sha256"])):
+            raise ValueError("incompatible runtime requirements")
+        if obj.get("kind") == "engine":
+            fields.update(("resources", "wheels"))
+            names = obj.get("resources")
+            if (type(obj.get("wheels")) is not bool or not isinstance(names, list)
+                    or any(not isinstance(n, str) for n in names) or len(set(names)) != len(names)):
+                raise ValueError("invalid engine requirements")
+            for name in names:
+                _member(name)
+        elif obj.get("kind") != "runtime":
+            raise ValueError("unsupported package kind")
+    if (obj.keys() != expected.keys() | fields
+            or any(type(obj[k]) is not type(v) or obj[k] != v for k, v in expected.items())
+            or not _matches(VERSION, obj["version"]) or len(obj["version"]) > 100
+            or not _matches(HASH, obj["files_sha256"])):
+        raise ValueError("incompatible or invalid VCC package manifest")
+    return obj
+
+
+def _index(raw, manifest):
+    if sha256(raw).hexdigest() != manifest["files_sha256"]:
+        raise ValueError("files.json checksum mismatch")
+    files = _json(raw)
+    kind = manifest.get("kind", "legacy")
+    required = REQUIRED
+    if kind == "runtime":
+        required = {"runtime/python.exe", LOCK_FILE}
+        if any(not name.startswith("runtime/") and name not in
+               (LOCK_FILE, "LICENSE", "LICENSE-CLA", "LICENSE-NOTICE") for name in files):
+            raise ValueError("unexpected content in runtime package")
+    elif kind == "engine":
+        required = (REQUIRED - {"runtime/python.exe"}) | {LOCK_FILE}
+        if any(name.casefold().startswith("runtime/") for name in files):
+            raise ValueError("engine package contains a runtime")
+        wheels = [n for n in files if n.casefold().startswith("wheels/")]
+        if (bool(wheels) != manifest["wheels"]
+                or any(not re.fullmatch(r"wheels/[A-Za-z0-9_.+-]+\.whl", n) for n in wheels)):
+            raise ValueError("invalid offline wheel inventory")
+    if (len(files) > MAX_FILES or not required <= files.keys()
+            or (kind != "runtime" and not any(name.startswith("third_party/rvc/") for name in files))):
+        raise ValueError("incomplete or oversized VCC package")
+    seen = set()
+    total = 0
+    for name, entry in files.items():
+        _member(name)
+        key = name.casefold()
+        if (key in seen or not isinstance(entry, dict) or entry.keys() != {"size", "sha256"}
+                or type(entry["size"]) is not int or entry["size"] < 0
+                or not _matches(HASH, entry["sha256"])):
+            raise ValueError(f"invalid file record: {name}")
+        seen.add(key)
+        total += entry["size"]
+    if kind != "legacy" and files[LOCK_FILE]["sha256"] != manifest["runtime"]["lock_sha256"]:
+        raise ValueError("runtime lock checksum mismatch")
+    if total > MAX_BYTES:
+        raise ValueError("VCC package exceeds extraction limit")
+    return files, total
+
+
+def _walk(directory, prefix=""):
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            info = _regular(entry.path, entry.stat(follow_symlinks=False))
+            name = prefix + entry.name
+            _member(name)
+            if stat.S_ISDIR(info.st_mode):
+                yield from _walk(entry.path, name + "/")
+            else:
+                yield name, info.st_size
+
+
+def _zip_entries(archive):
+    seen = set()
+    for item in archive.infolist():
+        name = item.orig_filename
+        if (name != item.filename or name in seen or item.flag_bits & 1
+                or item.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFDIR, stat.S_IFREG)):
+            raise ValueError(f"invalid ZIP member: {name!r}")
+        seen.add(name)
+        if item.is_dir():
+            _member(name[:-1])
+            if not name.startswith("payload/") or item.file_size:
+                raise ValueError(f"unexpected ZIP directory: {name}")
+        elif name not in (MANIFEST, INDEX):
+            if not name.startswith("payload/"):
+                raise ValueError(f"unexpected ZIP member: {name}")
+            yield name[8:], item.file_size
+
+
+class _Package:
+    def __init__(self, root, archive, installed):
+        self.root = root
+        self.payload = root / ("p" if installed else "payload")
+        self.archive = archive
+        self.header = self.metadata(MANIFEST, 16 * 1024)
+        self.manifest = _manifest(self.header)
+
+    def metadata(self, name, limit):
+        if self.archive:
+            try:
+                stream = self.archive.open(name)
+            except KeyError as exc:
+                raise ValueError(f"missing {name}") from exc
+        else:
+            _plain(self.root / name)
+            stream = (self.root / name).open("rb")
+        with stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError(f"oversized {name}")
+        return raw
+
+    def inspect(self):
+        self.index = self.metadata(INDEX, 32 * 1024**2)
+        self.files, size = _index(self.index, self.manifest)
+        if self.archive:
+            entries = _zip_entries(self.archive)
+        else:
+            _plain(self.payload)
+            entries = _walk(self.payload)
+        unmatched = set(self.files)
+        for name, length in entries:
+            if name not in unmatched or self.files[name]["size"] != length:
+                raise ValueError(f"unexpected file or size: {name}")
+            unmatched.remove(name)
+        if unmatched:
+            raise ValueError(f"missing file: {min(unmatched)}")
+        digest = sha256(self.header).hexdigest()
+        if self.archive:
+            self.archive.fp.seek(0)
+            digest = file_digest(self.archive.fp, "sha256").hexdigest()
+        return dict(path=str(self.root), version=self.manifest["version"], size=size, sha256=digest)
+
+    def verify(self, destination=None):
+        """Hash as we copy. For rollback, verify the installed files in place."""
+        if not destination and not self.archive:
+            if self.files != _inventory(self.payload):
+                raise ValueError("installed file checksum mismatch")
+            return
+        for name, entry in self.files.items():
+            output = nullcontext()
+            if destination:
+                target = destination / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                output = target.open("xb")
+            digest = sha256()
+            remaining = entry["size"]
+            with output as writer, (self.archive.open("payload/" + name) if self.archive
+                                    else (self.payload / name).open("rb")) as reader:
+                while chunk := reader.read(1024 * 1024):
+                    remaining -= len(chunk)
+                    if remaining < 0:
+                        raise ValueError(f"file grew during import: {name}")
+                    digest.update(chunk)
+                    if writer:
+                        writer.write(chunk)
+            if remaining or digest.hexdigest() != entry["sha256"]:
+                raise ValueError(f"checksum mismatch: {name}")
+
+
+@contextmanager
+def _source(path, installed=False):
+    info = _plain(path)
+    if stat.S_ISDIR(info.st_mode):
+        yield _Package(path, None, installed)
+    elif not installed and path.suffix.lower() == ".zip":
+        try:
+            with zipfile.ZipFile(path) as archive:
+                yield _Package(path, archive, False)
+        except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+            raise ValueError(f"invalid ZIP package: {exc}") from exc
+    else:
+        raise ValueError("expected a VCC ZIP or package directory")
+    after = _plain(path)
+    if (info.st_size, info.st_mtime_ns, info.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+        raise ValueError("package changed during import")
+
+
+def _candidates(folders):
+    for folder in dict.fromkeys(folders):
+        if not _plain(folder, optional=True) or not folder.is_dir():
+            continue
+        for path in sorted(folder.iterdir()):
+            # The distribution directory also contains the launcher itself.
+            if path.name.casefold() == "voice-changer-launcher-windows-x64.zip":
+                continue
+            if path.name.startswith((".", "~")) or path.suffix.lower() in {".partial", ".tmp", ".part"}:
+                continue
+            if path.suffix.lower() == ".zip" or (path / MANIFEST).is_file():
+                yield path
+
+
+def _catalog(paths):
+    catalog = {}
+    for path in dict.fromkeys(paths):
+        try:
+            with _source(path) as package:
+                catalog[path] = package.manifest
+        except (OSError, RuntimeError, ValueError) as exc:
+            catalog[path] = {"error": str(exc)}
+    return catalog
+
+
+def _matching(data, manifest, catalog):
+    """Resolve by the complete requirement, never by the ZIP name or engine version."""
+    spec = manifest["runtime"]
+    state = _state(data)
+    for item in (state["current"], state["previous"]):
+        binding = (item or {}).get("runtime")
+        if binding and binding["spec"] == spec:
+            try:
+                _environment(data, binding)
+            except FileNotFoundError:
+                continue
+            return "reused", binding
+    matches = {m["files_sha256"]: path for path, m in catalog.items()
+               if m.get("kind") == "runtime" and m["runtime"] == spec}
+    if len(matches) == 1:
+        return "available", next(iter(matches.values()))
+    if not matches and manifest["wheels"]:
+        return "wheels", None
+    return ("conflict" if matches else "missing"), None
+
+
+def _tools():
+    if __package__:
+        from . import offline_tools
+    else:
+        import offline_tools
+    return offline_tools
+
+
+def scan(launcher_dir: Path, data=None, package=None, *, tools_root=None) -> list[dict]:
+    root = launcher_dir.absolute()
+    folders = [root, root / "packages"]
+    catalog = _catalog(_candidates(folders))
+    manual = {}
+    if package:
+        package = package.absolute()
+        if package not in catalog:
+            manual = _catalog(_candidates([package.parent, package.parent / "packages"]))
+            catalog.update(_catalog([package]))
+    result = []
+    for path, manifest in catalog.items():
+        kind = manifest.get("kind", "legacy")
+        row = dict(path=str(path), version=manifest.get("version", ""),
+                   kind=kind, error=manifest.get("error", ""), runtime_state="")
+        if kind == "engine":
+            mode, selected = _matching(data or root, manifest, catalog | manual if path == package else catalog)
+            row["runtime_state"] = mode
+            row["runtime"] = manifest["runtime"]
+            if mode == "available":
+                row["runtime_path"] = str(selected)
+            if mode == "wheels":
+                row["missing_tools"] = [tool for tool, paths in _tools().managed_paths(tools_root or root).items()
+                                        if not any(p.is_file() for p in paths)]
+        elif kind == "legacy" and not row["error"]:
+            row["runtime_state"] = "bundled"
+        result.append(row)
+    return result
+
+
+def _runtime_info(source, spec):
+    if source.manifest.get("kind") != "runtime" or source.manifest["runtime"] != spec:
+        raise ValueError("VCC runtime does not match the engine's Python, revision or dependency lock")
+    return source.inspect()
+
+
+def plan(data: Path, package: Path, *, root=ROOT, runtime=None) -> dict:
+    """Pin the exact engine and, when needed, a separate runtime object."""
+    path = package.absolute()
+    with _source(path) as source:
+        manifest = source.manifest
+        if manifest.get("kind") == "runtime":
+            raise ValueError("Select the VCC engine package, not a runtime")
+        result = source.inspect()
+    if manifest["format"] == 1:
+        if runtime:
+            raise ValueError("Legacy packages already contain the runtime")
+        return result
+    if runtime:
+        mode, selected = "available", runtime.absolute()
+    else:
+        folders = [root, root / "packages"]
+        if path.parent not in folders:
+            folders.extend((path.parent, path.parent / "packages"))
+        mode, selected = _matching(data, manifest, _catalog(_candidates(folders)))
+    if mode == "conflict":
+        raise ValueError("Multiple compatible VCC runtimes. Choose one with --runtime.")
+    if mode == "missing":
+        raise ValueError("Missing matching offline VCC runtime. Place it beside the engine or in packages/.")
+    if mode == "available":
+        with _source(selected) as runtime_source:
+            selected = _runtime_info(runtime_source, manifest["runtime"])
+    return dict(result, runtime_state=mode, runtime=selected,
+                requirements=manifest["runtime"], resources=manifest["resources"])
+
+
+def _write(path, content):
+    """Publish a complete file on the same volume, including after process exit."""
+    temporary = path.with_name(secrets.token_hex(12) + ".tmp")
+    stream = temporary.open("xb")
+    try:
+        with stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _save(path, record):
+    _write(path, json.dumps(record, indent=2).encode())
+
+
+def _read(path):
+    return path.read_bytes() if _plain(path, optional=True) else None
+
+
+def _state(data):
+    _plain(data / "state", optional=True)
+    raw = _read(data / "state/active.json")
+    if raw is None:
+        return {"current": None, "previous": None}
+    record = _json(raw)
+    if record.keys() != {"current", "previous", "settings"} or not record["current"]:
+        raise ValueError("invalid activation record")
+    for item in (record["current"], record["previous"]):
+        if item is not None and (
+            not isinstance(item, dict) or not _matches(r"[a-f0-9]{12}", item.get("id"))
+            or not _matches(HASH, item.get("sha256")) or not _matches(HASH, item.get("manifest"))
+            or not _matches(VERSION, item.get("version"))
+        ):
+            raise ValueError("invalid installation reference")
+    return record
+
+
+def _location(data, item):
+    root = data.absolute() / "plugins"
+    _plain(root)
+    folder = root / item["id"]
+    _plain(folder)
+    _plain(folder / "p")
+    if _json(_read(folder / "receipt.json") or b"") != item:
+        raise ValueError("installation receipt mismatch")
+    return folder
+
+
+def _environment(data, binding, *, verify=False):
+    if (not isinstance(binding, dict) or not _matches(r"[a-f0-9]{12}", binding.get("id"))
+            or binding.get("mode") not in ("prebuilt", "wheels")
+            or not _matches(HASH, binding.get("digest"))):
+        raise ValueError("invalid runtime reference")
+    root = data.absolute() / "envs"
+    folder = root / binding["id"]
+    payload = folder / "p"
+    for path in (root, folder, payload):
+        _plain(path)
+    if _json(_read(folder / "receipt.json") or b"") != binding:
+        raise ValueError("runtime receipt mismatch")
+    if binding["mode"] == "prebuilt":
+        exe = payload / "runtime/python.exe"
+        _plain(exe.parent)
+        if verify:
+            with _source(folder, installed=True) as source:
+                details = _runtime_info(source, binding["spec"])
+                if details["sha256"] != binding["digest"]:
+                    raise ValueError("installed runtime manifest checksum mismatch")
+                source.verify()
+    else:
+        exe = payload / "venv/Scripts/python.exe"
+        _plain(payload / "venv")
+        _plain(exe.parent)
+        if verify:
+            index = _read(folder / INDEX)
+            if not index or sha256(index).hexdigest() != binding["digest"] or _inventory(payload) != _json(index):
+                raise ValueError("installed wheel environment checksum mismatch")
+    _plain(exe)
+    return exe
+
+
+def _inventory(payload):
+    def digest(item):
+        name, size = item
+        with (payload / name).open("rb") as stream:
+            return name, dict(size=size, sha256=file_digest(stream, "sha256").hexdigest())
+
+    # Bound outstanding work and memory while hashing the installed CUDA libraries.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(pair for batch in batched(_walk(payload), 128) for pair in pool.map(digest, batch))
+
+
+def worker_python(plugin):
+    """Use the candidate's receipt even when probing in an empty data directory."""
+    item = _json(_read(plugin.parent / "receipt.json") or b"")
+    if item.get("runtime"):
+        return _environment(plugin.parents[2], item["runtime"])
+    _plain(plugin / "runtime")
+    exe = plugin / "runtime/python.exe"
+    _plain(exe)
+    return exe
+
+
+def active(data: Path, *, verify=False) -> Path | None:
+    item = _state(data)["current"]
+    if not item:
+        return None
+    plugin = (_verified(data, item) if verify else _location(data, item)) / "p"
+    for path in ("server", "server/worker.json", "server/vcc_worker.py"):
+        _plain(plugin / path)
+    worker_python(plugin)
+    return plugin
+
+
+def status(data: Path) -> dict:
+    record = _state(data)
+    item = record["current"] or {}
+    binding = item.get("runtime", {})
+    return dict(version=item.get("version", ""), sha256=item.get("sha256", ""),
+                can_rollback=record["previous"] is not None, runtime_id=binding.get("id", ""),
+                python_source=binding.get("python_source", ""), uv_source=binding.get("uv_source", ""),
+                runtime_mode=binding.get("mode", "bundled" if item else ""),
+                requirements=binding.get("spec"),
+                resources=item.get("resources", list(V1_RESOURCES) if item else []))
+
+
+def _settings(data):
+    _plain(data / "server", optional=True)
+    return data / "server/stored_setting.json"
+
+
+def _snapshot(data):
+    content = _read(_settings(data))
+    if content is None:
+        return None
+    digest = sha256(content).hexdigest()
+    _write(data / "state" / f"config-{digest}.bak", content)
+    return digest
+
+
+def _restore(data, digest):
+    path = _settings(data)
+    current = _read(path)
+    if digest is None:
+        if current is not None:
+            path.unlink()
+        return
+    if not _matches(HASH, digest):
+        raise ValueError("invalid settings reference")
+    content = _read(data / "state" / f"config-{digest}.bak")
+    if content is None or sha256(content).hexdigest() != digest:
+        raise ValueError("settings backup checksum mismatch")
+    if current != content:
+        path.parent.mkdir(exist_ok=True)
+        _write(path, content)
+
+
+def _recover(data):
+    # A crash may have occurred between restoring settings and publishing
+    # active.json. Only undo the settings if the old pointer still owns them.
+    journal = data / "state/pending.json"
+    raw = _read(journal)
+    if raw is None:
+        return
+    pending = _json(raw)
+    if pending.keys() != {"current", "settings", "target"}:
+        raise ValueError("invalid pending transaction")
+    if pending["current"] == _state(data)["current"]:
+        content = _read(_settings(data))
+        digest = None if content is None else sha256(content).hexdigest()
+        # A manual edit made after the interrupted rollback takes precedence.
+        if digest == pending["target"]:
+            _restore(data, pending["settings"])
+    journal.unlink()
+
+
+@contextmanager
+def lock(data: Path):
+    """Nonblocking, process-owned lock. Closing the handle releases it on crash."""
+    state = data / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    _plain(state)
+    path = state / "component.lock"
+    _plain(path, optional=True)
+    with path.open("a+b") as stream:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("component busy: stop the Host or wait for installation") from exc
+        _recover(data)
+        yield
+
+
+def _activate(data, item, probe, *, rollback=False, repair=False):
+    old = _state(data)
+    settings = _snapshot(data)
+    try:
+        probe(_location(data, item) / "p")
+    except BaseException:
+        _restore(data, settings)
+        raise
+    previous = old["current"]
+    if repair:
+        previous, settings = old["previous"], old["settings"]
+        if previous and previous.get("runtime") and previous["runtime"] == old["current"].get("runtime"):
+            # The previous engine uses the same unavailable environment.
+            previous, settings = None, None
+    try:
+        if rollback:
+            _save(data / "state/pending.json",
+                  dict(current=old["current"], settings=settings, target=old["settings"]))
+            _restore(data, old["settings"])
+        _save(data / "state/active.json",
+              dict(current=item, previous=previous, settings=settings))
+    finally:
+        _recover(data)
+    return status(data)
+
+
+def _discard_failed(data, folder, original):
+    # A late error can happen after active.json was successfully replaced.
+    # Only remove new candidates still owned exclusively by this transaction.
+    state = _state(data)
+    for item in (state["current"], state["previous"]):
+        if item and folder.name in (item["id"], item.get("runtime", {}).get("id")):
+            return
+    _plain(folder.parent)
+    if (folder.resolve().parent in (data.resolve() / "plugins", data.resolve() / "envs")
+            and original.st_ino and os.path.samestat(original, _plain(folder))):
+        shutil.rmtree(folder)
+
+
+def _candidate(data, name, staging):
+    root = data.absolute() / name
+    root.mkdir(exist_ok=True)
+    _plain(root)
+    folder = root / secrets.token_hex(6)
+    folder.mkdir()
+    staging.callback(_discard_failed, data, folder, _plain(folder))
+    return folder
+
+
+def _extract(source, folder, size):
+    required = size + len(source.files) * 4096 + 32 * 1024**2
+    if shutil.disk_usage(folder).free < required:
+        raise RuntimeError("insufficient disk space for VCC installation")
+    source.verify(folder / "p")
+    (folder / MANIFEST).write_bytes(source.header)
+    (folder / INDEX).write_bytes(source.index)
+
+
+def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, uv):
+    spec = manifest["runtime"]
+    selected = plan_dict.get("runtime")
+    mode = plan_dict.get("runtime_state")
+    if mode == "reused":
+        # A plan cannot introduce a new trusted path or an orphaned candidate.
+        state = _state(data)
+        if not any(item and item.get("runtime") == selected for item in (state["current"], state["previous"])):
+            raise ValueError("runtime selection changed, create a new installation plan")
+        if not selected or selected["spec"] != spec:
+            raise ValueError("incompatible installed runtime")
+        _environment(data, selected, verify=True)
+        return selected
+
+    folder = _candidate(data, "envs", staging)
+    binding = dict(id=folder.name, spec=spec)
+    if mode == "available" and isinstance(selected, dict) and isinstance(selected.get("path"), str):
+        with _source(Path(selected["path"])) as source:
+            if _runtime_info(source, spec) != selected:
+                raise ValueError("runtime package changed since planning")
+            _extract(source, folder, selected["size"])
+            binding.update(mode="prebuilt", digest=sha256(source.header).hexdigest(),
+                           version=source.manifest["version"])
+    elif mode == "wheels" and manifest["wheels"] and selected is None:
+        # Tool paths are explicit operator inputs, never supplied by a plugin or a plan.
+        offline_tools = _tools()
+        tools = offline_tools.resolve(ROOT, python, uv)
+        payload = folder / "p"
+        payload.mkdir()
+        offline_tools.assemble(tools, plugin / "wheels", plugin / LOCK_FILE, payload / "venv")
+        index = json.dumps(_inventory(payload), sort_keys=True).encode()
+        (folder / INDEX).write_bytes(index)
+        binding.update(mode="wheels", digest=sha256(index).hexdigest(),
+                       python_source=tools["python_source"], uv_source=tools["uv_source"])
+    else:
+        raise ValueError("invalid VCC runtime selection")
+    _save(folder / "receipt.json", binding)
+    _environment(data, binding)
+    return binding
+
+
+def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None) -> dict:
+    if not isinstance(plan_dict, dict) or not isinstance(plan_dict.get("path"), str):
+        raise ValueError("invalid installation plan")
+    with lock(data), ExitStack() as staging:
+        with _source(Path(plan_dict["path"]).absolute()) as source:
+            checked = source.inspect()
+            manifest = source.manifest
+            if manifest.get("kind") == "runtime":
+                raise ValueError("cannot activate a runtime as an engine")
+            if manifest["format"] == 2:
+                checked.update(requirements=manifest["runtime"], resources=manifest["resources"],
+                               runtime_state=plan_dict.get("runtime_state"), runtime=plan_dict.get("runtime"))
+            if checked != plan_dict:
+                raise ValueError("installation plan does not match package")
+            current = _state(data)["current"]
+            same = current and current["sha256"] == checked["sha256"]
+            repair = False
+            try:
+                active(data)
+            except FileNotFoundError:
+                # A missing runtime must not become the new rollback target.
+                repair = True
+            if same and not repair and checked.get("runtime_state") == "available":
+                # An explicitly supplied replacement can repair damaged runtime files.
+                try:
+                    _verified(data, current)
+                except (FileNotFoundError, ValueError):
+                    repair = True
+            if same and not repair:
+                raise RuntimeError("this VCC package is already installed")
+            folder = _candidate(data, "plugins", staging)
+            item = dict(id=folder.name, version=checked["version"],
+                        sha256=checked["sha256"], manifest=sha256(source.header).hexdigest())
+            _extract(source, folder, checked["size"])
+        if manifest["format"] == 2:
+            item["runtime"] = _prepare_environment(data, staging, manifest, folder / "p", checked,
+                                                   python=python, uv=uv)
+            item["resources"] = manifest["resources"]
+        _save(folder / "receipt.json", item)
+        result = _activate(data, item, probe, repair=repair)
+        staging.pop_all()
+        return result
+
+
+def _verified(data, item):
+    folder = _location(data, item)
+    with _source(folder, installed=True) as source:
+        if source.inspect()["sha256"] != item["manifest"]:
+            raise ValueError("installed manifest checksum mismatch")
+        source.verify()
+        if source.manifest["format"] == 2:
+            if item.get("runtime", {}).get("spec") != source.manifest["runtime"]:
+                raise ValueError("installed runtime does not match engine")
+            _environment(data, item["runtime"], verify=True)
+    return folder
+
+
+def rollback(data: Path, probe) -> dict:
+    with lock(data):
+        item = _state(data)["previous"]
+        if item is None:
+            raise RuntimeError("no previous VCC installation")
+        _verified(data, item)
+        return _activate(data, item, probe, rollback=True)

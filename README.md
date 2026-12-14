@@ -6,6 +6,8 @@ Windows 向けのリアルタイム変声アプリです。RVC の変換をロ�
 
 ## はじめに
 
+軽量版は起動用 ZIP を展開し、初回だけ VCC エンジンと実行環境の ZIP を `packages` に置きます。`StartServerGUI.bat` の「オフライン管理」でエンジンを選んでください。必要な環境が同じなら、次回からはエンジンだけで更新できます。[軽量版の使い方と更新](docs/windows-setup.md#offline-launcher)
+
 モデルと共通ウェイトは別途用意してください。[Windows の準備とモデルの配置](docs/windows-setup.md) にインストール手順があります。ソースから使う場合は、リポジトリのルートで次のコマンドを実行してクライアントも取得します。
 
 ```bat
@@ -20,6 +22,7 @@ git submodule update --init client/frontend
 | C++ 版をビルド・更新 | `client\frontend\native\Build.bat` |
 | 別の PC から C++ 版で接続 | サーバー側で [StartServerLAN.bat](StartServerLAN.bat) を実行し、[LAN 接続手順](docs/windows-setup.md#native-lan)に従う |
 | C++ 版のポータブル ZIP を作成 | `Build.bat -NativeOnly` |
+| 起動用・VCC エンジン・実行環境の 3 つの ZIP を作成 | `Build.bat -Offline` |
 | C++ 版 ZIP、サーバー ZIP、Tauri 版 EXE・インストーラーを作成 | [Build.bat](Build.bat) |
 
 **サーバー管理画面**　ローカルモードでは、起動後に C++ 版やブラウザー版を自動で開くように設定できます。推論が止まったときは、[管理画面の使い方](docs/windows-setup.md#voice-changer-server-gui)に沿ってログと環境を確認し、必要に応じて Worker だけを再起動できます。
