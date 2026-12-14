@@ -221,6 +221,16 @@ class DesktopEntryTest(unittest.TestCase):
         self.assertFalse((self.root / "dist").exists())
         self.assertFalse((self.root / ".runtime").exists())
 
+    def test_desktop_pair_does_not_require_tauri(self):
+        self.make_native()
+        result = self.run_bat("Build.bat", "-Desktop", "-DryRun")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("voice-changer-desktop-windows-x64.zip", result.stdout)
+        self.assertIn("desktop.json", result.stdout)
+        self.assertNotIn("NSIS", result.stdout)
+        self.assertNotEqual(self.run_bat("Build.bat", "-Desktop", "-NativeOnly", "-DryRun").returncode, 0)
+        self.assertFalse((self.root / "dist").exists())
+
     def test_independent_build_modes_do_not_require_other_clients(self):
         result = self.run_bat("Build.bat", "-ServerOnly", "-DryRun")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -236,6 +246,8 @@ class DesktopEntryTest(unittest.TestCase):
         self.assertFalse((self.root / "dist").exists())
 
     def make_native(self, mode="Release"):
+        (self.root / "scripts/build-center.ps1").write_text(
+            "param($OutputDirectory, $Options)\nWrite-Host 'Packaging desktop components'\nexit 0\n")
         frontend = self.root / "client/frontend"
         native = frontend / "native"
         native.mkdir(parents=True)

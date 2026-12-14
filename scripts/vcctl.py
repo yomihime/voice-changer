@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import http.client
 import json
@@ -657,7 +657,15 @@ def _execute(args):
 def main(argv=None):
     args = _parser().parse_args(argv)
     try:
-        result = _execute(args)
+        # Take the application lease even with --data-dir outside the install.
+        # Windows denies the updater's exclusive handle while any CLI task runs.
+        lease = ROOT / ".desktop/app.lock"
+        with ExitStack() as stack:
+            if os.name == "nt" and lease.exists():
+                stack.enter_context(lease.open("rb"))
+                if (lease.parent / "rollback.json").exists():
+                    raise RuntimeError("Incomplete update. Open the Server launcher to recover.")
+            result = _execute(args)
     except Exception as exc:
         result = _result(False, "COMMAND_FAILED", message=str(exc))
     print(json.dumps(result, ensure_ascii=args.json, indent=None if args.json else 2))

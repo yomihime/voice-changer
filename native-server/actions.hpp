@@ -44,6 +44,19 @@ inline void App::action(int id) {
         return;
     }
     switch (id) {
+    case OpenClient:
+    case ManageApps:
+    case CheckUpdates:
+    case GetEngine: {
+        const auto task=id==GetEngine?L"engines":id==CheckUpdates?L"check":id==ManageApps?L"manage":
+            client==desktop::Peer::Ready?L"open":L"download";
+        if(!desktopApp.launch(task,language,port,cli.data))
+            note(tr(L"无法打开 VoiceChangerCenter.exe，请重新解压完整的服务端包。",
+                    L"VoiceChangerCenter.exe を開けません。サーバー一式を再展開してください。",
+                    L"Cannot open VoiceChangerCenter.exe. Extract the complete server ZIP again."),true);
+        nextProbe=0;
+        break;
+    }
     case Refresh: check(); break;
     case Toggle:
         if (host.alive()) {
@@ -192,6 +205,11 @@ inline void App::action(int id) {
 }
 inline void App::tick() {
     if (closing && !host.alive()) { DestroyWindow(win); return; }
+    if (!test && IsWindowVisible(win) && GetTickCount64()>=nextProbe) {
+        nextProbe=GetTickCount64()+1500;
+        const auto stateNow=desktopApp.peer();
+        if(client!=stateNow) {client=stateNow;InvalidateRect(win,nullptr,FALSE);}
+    }
     if (host.process.h && !host.alive()) {
         DWORD code = 0;
         GetExitCodeProcess(host.process.h,&code);

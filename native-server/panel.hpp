@@ -1,5 +1,6 @@
 #pragma once
 #include "view.hpp"
+#include "desktop.hpp"
 #include <commctrl.h>
 
 namespace vc {
@@ -9,7 +10,8 @@ enum Action {
     PythonFile, PythonDownload, PythonLocal, Install, Rollback, SelectEngine,
     RemoveEngine, Import, Export, Fetch, Uv, Weight, Network, Save, Language,
     Theme, CloseMode, Mode, PythonSource, UvSource, IndexSource, ShowHostLog,
-    ShowActions, ProjectLicense, Notices, Cancel, Repair, Hide, Quit, Restore
+    ShowActions, ProjectLicense, Notices, Cancel, Repair, Hide, Quit, Restore,
+    OpenClient, ManageApps, CheckUpdates, GetEngine
 };
 const wchar_t zipFilter[] = L"ZIP\0*.zip\0\0";
 const wchar_t title[] = L"Voice Changer Server";
@@ -43,6 +45,9 @@ inline Text tail(const fs::path& path) {
 }
 struct App {
     Launcher cli;
+    desktop::App desktopApp{false};
+    desktop::Peer client=desktop::Peer::Missing;
+    ULONGLONG nextProbe=0;
     fs::path bin, prefs, work;
     HWND win{}, portBox{}, proxyBox{}, memo{};
     HBRUSH brush{};
@@ -83,8 +88,15 @@ struct App {
         case Logs: return tr(L"日志",L"ログ",L"Logs");
         case Settings: return tr(L"设置",L"設定",L"Settings");
         case About: return tr(L"关于",L"情報",L"About");
+        case OpenClient:
+            if(client==desktop::Peer::Ready) return tr(L"打开客户端",L"クライアントを開く",L"Open client");
+            if(client==desktop::Peer::Incomplete) return tr(L"修复客户端",L"クライアントを修復",L"Repair client");
+            return tr(L"下载客户端",L"クライアントを取得",L"Get client");
+        case ManageApps: return tr(L"应用管理",L"アプリ管理",L"Manage apps");
+        case CheckUpdates: return tr(L"检查更新",L"更新を確認",L"Check for updates");
+        case GetEngine: return tr(L"在线获取引擎",L"エンジンを取得",L"Get engine");
         case Save: return tr(L"保存设置",L"設定を保存",L"Save settings");
-        case Install: return tr(L"安装引擎",L"エンジンを導入",L"Install engine");
+        case Install: return tr(L"安装本地包",L"ローカルから導入",L"Install local ZIP");
         case Refresh: return tr(L"检查组件",L"構成を確認",L"Check setup");
         case Toggle: return host.alive() ? tr(L"停止服务",L"停止",L"Stop server") :
             tr(L"启动服务",L"起動",L"Start server");
@@ -221,7 +233,11 @@ struct App {
         change(proxyBox, field(net, "proxy"));
         refreshTheme();
         watch();
-        if (!test) { SetTimer(win, 1, 350, nullptr); check(); }
+        if (!test) {
+            client=desktopApp.peer();
+            SetTimer(win, 1, 350, nullptr);
+            check();
+        }
     }
     void run(const Text& label, std::function<Json()> action,
              std::function<void(Json)> callback = {}) {

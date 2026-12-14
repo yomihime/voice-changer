@@ -2,6 +2,10 @@
 
 ## Windows 版の構成
 
+配布用のデスクトップ ZIP は `Client/` と `Server/` に独立した C++ アプリを置き、同梱の `Start.bat` で両方の画面を開きます。各アプリから起動する [VoiceChangerCenter.exe](desktop-updates.md) はローカルの検証と起動、手動ダウンロード、更新を担当します。Host と Worker の起動や音声セッションは管理しません。
+
+### ソース版の起動
+
 `Start.bat` が [起動制御](../scripts/launch.py) を呼び出します。新規起動では Host の応答と Worker の起動結果を確認してから、独立した Tauri 2 クライアントに接続先を渡します。モデルが未選択でも管理用の画面を開けます。既に識別済みの互換サービスがある場合は、それを再利用します。
 
 ```mermaid
@@ -50,8 +54,8 @@ Windows の [StartServerGUI.bat](../StartServerGUI.bat) は C++ 版を起動し�
 
 [voice-changer-client](https://github.com/yomihime/voice-changer-client) は `client/frontend/` に配置する独立した Git サブモジュールです。
 
-- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
-- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
+- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
+- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
 
 従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) はC++ 版のポータブル ZIP、サーバー ZIP、Tauri の EXE・インストーラーを別々に作成します。
 
@@ -102,7 +106,7 @@ RVC の音声処理では `VoiceChangerV2` が SOLA とクロスフェードを�
 
 ## ネイティブ版のモデル管理
 
-管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/native/README.md)も参照してください。
+管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/native/README.md)も参照してください。
 
 - Worker が `/info` の `clientCapabilities.modelFormats` で登録可能な形式を通知します。各スロットの `descriptor` にモデルの種類、形式、バージョン、精度、対応バックエンド、調整項目、変換可能な精度を返します。実行中のプロバイダーと入力の受け渡し方法は `pipelineInfo.inferencer` で確認できます。
 - C++ 版はモデルとバックエンドの組み合わせに応じて操作を制限します。Legacy は対応する RVC PTH と ONNX、Official は対応する RVC PTH を扱います。選択したモデルで無効な設定はプリセットからも復元しません。古いサーバーには従来の操作だけを表示します。
