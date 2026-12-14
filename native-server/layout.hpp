@@ -1,0 +1,213 @@
+#pragma once
+#include "panel.hpp"
+
+namespace vc {
+inline void App::draw(Surface s, int width, int height) {
+    auto p = s.p;
+    buttons.clear();
+    auto button = [&](int id, int x, int y, int w, Style style = Outline, bool enable = true,
+                      Text text = {}, int h = 40) {
+        buttons[id] = {id, text.empty() ? name(id) : text, x,y,w,h,style,enable};
+    };
+    int x = 211, w = width - x - 27;
+    s.box(0,0,width,height,p.bg);
+    s.box(0,0,184,height,p.nav);
+    s.box(19,24,38,38,0x1c515f,11);
+    s.glyph(28,33,5,0x7ceaf2);
+    s.label(68,19,105,28,L"Voice",0xffffff,19,650);
+    s.label(68,40,105,25,L"Changer",0xffffff,19,650);
+    s.label(22,79,145,22,L"S E R V E R",0x9bbaca,12,600);
+    for (int i = Panel; i <= About; ++i)
+        button(i,11,118+(i-1)*53,162,page == i ? Active : Nav,true,{},46);
+    bool live = online();
+    bool own = host.owns(state);
+    Text address = L"127.0.0.1:" + std::to_wstring(port);
+    Text status = live ? (own ? tr(L"服务运行中",L"稼働中",L"Running") :
+        tr(L"外部实例 · 只读",L"外部 · 読み取り専用",L"External · read only")) :
+        host.alive() ? (host.input.h ? tr(L"启动中",L"起動中",L"Starting") :
+        tr(L"停止中",L"停止中",L"Stopping")) : tr(L"未连接",L"未接続",L"Disconnected");
+    s.box(18,height-96,148,1,0x304a60);
+    s.box(22,height-70,10,10,live ? 0x67e6bc : 0x97acbc,5);
+    s.label(41,height-80,140,29,status,0xe5f5fc,14,600);
+    s.label(22,height-54,155,29,address,0xa6c5d7,14);
+    s.label(x,20,w-245,48,name(page),p.ink,27,650);
+    s.label(x+w-245,27,245,36,events ? L"API v1   /   WebSocket" :
+        tr(L"本机服务",L"ローカルサーバー",L"Local server"),p.muted,14,500,DT_RIGHT);
+    int bottom = height - 64;
+    auto card = [&](int y, int h) { s.box(x,y,w,h,p.paper,16,p.line); };
+    auto heading = [&](int y,const Text& value,int span = 0) {
+        s.label(x+22,y,span ? span : w-44,32,value,p.ink,19,600);
+    };
+    auto desc = [&](int y,const Text& value,int span = 0) {
+        s.label(x+22,y,span ? span : w-44,26,value,p.muted);
+    };
+    auto& comp = get(doctor,"component");
+    Text engine = field(comp,"version").empty() ? tr(L"尚未安装引擎",L"未インストール",L"No engine installed") :
+        field(comp,"engine_id") + L"   " + field(comp,"version");
+    bool available = ready && !locked();
+    bool missing = !ready || repairing;
+    if (page == Panel) {
+        card(84,147);
+        s.box(x+23,107,52,52,p.tint,14);
+        s.glyph(x+39,123,0,p.accent);
+        s.label(x+91,102,w-294,32,status,p.ink,22,600);
+        s.label(x+91,135,w-294,28,address + (live ? L"    /    PID " + field(state,"pid") : L""),p.muted,15);
+        button(Toggle,x+w-177,111,154,host.alive() ? Danger : Primary,
+               !busy() && (host.alive() ? !!host.input.h : hostReady && !live),{},46);
+        s.box(x+21,178,w-42,1,p.line);
+        desc(190,live && !own ? tr(L"此窗口无法控制外部实例。",L"外部のサーバーは操作できません。",L"This window can only observe an external server.") :
+             !ready ? tr(L"在组件页配置 Python 环境。",L"「構成」で Python を設定してください。",L"Set up Python in Components.") :
+             !hostReady ? tr(L"服务检查失败，请在组件页修复引擎。",L"「構成」でエンジンを修復してください。",L"Server check failed. Repair the engine in Components.") :
+             tr(L"在客户端选择模型、设备和音频路由。",L"モデルと音声デバイスはクライアントで選択します。",L"Choose models and audio devices in the client."));
+        card(247,161);
+        auto& worker = get(state,"worker");
+        auto& model = get(state,"model");
+        Text mode = field(worker,"state");
+        bool workerReady = mode == L"ready";
+        Text condition = !live ? L"—" : mode == L"absent" ? tr(L"未配置",L"未設定",L"Not configured") :
+            mode == L"failed" ? tr(L"故障",L"エラー",L"Failed") : mode == L"stopped" ?
+            tr(L"已停止",L"停止中",L"Stopped") : workerReady ? tr(L"已就绪",L"準備完了",L"Ready") : status;
+        heading(260,L"Worker",133);
+        s.label(x+135,260,w-470,32,condition,mode == L"failed" ? p.red : workerReady ? p.green : p.muted,15,600);
+        bool can = own && !busy() && !audio() && mode != L"absent" && mode != L"starting" && mode != L"stopping";
+        button(Retry,x+w-299,258,86,Outline,can && !workerReady);
+        button(WorkerStop,x+w-205,258,86,Outline,can && workerReady);
+        button(Restart,x+w-111,258,89,Soft,can);
+        int col = (w-44)/3;
+        Text modelName = !workerReady ? L"—" : get(model,"ready") == false ?
+            tr(L"无模型",L"未選択",L"No model") : get(model,"ready") == true ?
+            L"Slot  " + field(model,"slot",L"—") : tr(L"等待状态",L"待機中",L"Waiting");
+        auto cell = [&](int i, const Text& key, const Text& value) {
+            s.label(x+22+i*col,318,col-8,26,key,p.muted,14);
+            s.label(x+22+i*col,345,col-8,38,value,p.ink,18,600);
+        };
+        cell(0,tr(L"当前模型",L"モデル",L"Model"),modelName);
+        cell(1,tr(L"推理设备",L"デバイス",L"Device"),field(model,"device",L"—"));
+        cell(2,tr(L"音频会话",L"音声セッション",L"Audio session"),
+             live ? (audio() ? tr(L"占用中",L"使用中",L"Busy") : tr(L"空闲",L"待機中",L"Idle")) : L"—");
+        card(424,bottom-424);
+        heading(440,engine,w-210);
+        desc(477,!field(worker,"error").empty() ? field(worker,"error") :
+            ready ? L"Python " + runtime + L"    /    " + field(comp,"runtime_id",L"Host") :
+            tr(L"未完成本机检查",L"ローカル確認待ち",L"Local checks pending"),w-210);
+        button(GoComponents,x+w-174,451,151,Soft,true,name(Components));
+        if (bottom >= 555) desc(516,field(doctor,"data_dir",cli.root.native()));
+    }
+    if (page == Components) {
+        card(84,132);
+        heading(97,ready ? L"Python   " + runtime : L"Python   /   Windows x64",w-225);
+        button(Refresh,x+w-169,97,148,Outline,!busy());
+        if (missing) {
+            desc(126,L"Astral   ·   3.12.14   ·   21.98 MB",w-205);
+            button(PythonFile,x+20,160,151,Primary,!locked());
+            button(PythonLocal,x+181,160,147,Outline,!locked());
+            button(PythonDownload,x+338,160,151,Outline,!locked());
+            button(Network,x+w-139,160,118,Soft,!busy(),name(Settings));
+        } else {
+            desc(130,field(doctor,"runtime"),w-201);
+            button(Repair,x+20,164,144,Outline,!locked(),tr(L"修复 Python",L"Python を修復",L"Repair Python"));
+            button(Uv,x+173,164,133,Outline,available);
+            button(Folder,x+w-169,164,148,Outline,!busy());
+        }
+        card(230,180);
+        heading(243,engine,w-201);
+        button(Install,x+w-169,244,148,Primary,available);
+        desc(276,rows(engines).empty() ? tr(L"可先启动 Host，再安装本地引擎包。",L"エンジンなしで Host を起動できます。",L"Host can start without an engine.") : rows(engines),w-205);
+        int bw = (w-71)/4;
+        button(SelectEngine,x+20,312,bw,Outline,available && engines.size() > 1);
+        button(Rollback,x+30+bw,312,bw,Outline,available && get(comp,"can_rollback")==true);
+        button(RemoveEngine,x+40+bw*2,312,bw,Danger,available && !engines.empty());
+        button(Fetch,x+50+bw*3,312,bw,Soft,available);
+        desc(366,live || host.alive() ? tr(L"停止服务后可修改组件。",L"構成を変更するには停止してください。",L"Stop the server to make changes.") :
+             tr(L"本地组件包",L"ローカルパッケージ",L"Local packages") + L"   " + std::to_wstring(packages.size()) +
+             L"    /    " + tr(L"缺少的权重",L"不足している重み",L"Missing weights") + L"   " +
+             (get(doctor,"missing_resources").empty() ? L"—" : rows(get(doctor,"missing_resources"))));
+        card(424,bottom-424);
+        heading(436,tr(L"权重与离线迁移",L"重みとオフライン移行",L"Weights and offline transfer"));
+        button(Weight,x+20,475,149,Outline,available && !get(comp,"resources").empty());
+        button(Import,x+w-326,475,147,Outline,available);
+        button(Export,x+w-169,475,148,Outline,available && !engines.empty());
+        if (bottom >= 560) desc(524,tr(L"离线包不包含个人模型和设置。",L"個人のモデルと設定は含まれません。",L"Bundles exclude personal models and settings."));
+    }
+    if (page == Settings) {
+        card(84,145);
+        heading(95,tr(L"窗口与服务",L"アプリとサーバー",L"Window and server"));
+        button(Language,x+20,139,140,Outline,true,Args{L"简体中文",L"日本語",L"English"}[language]);
+        button(Theme,x+171,139,149,Outline,true,Args{tr(L"跟随系统",L"システム",L"System theme"),
+            tr(L"浅色",L"ライト",L"Light"),tr(L"深色",L"ダーク",L"Dark")}[theme]);
+        button(CloseMode,x+331,139,w-352,Outline,true,tray ?
+            tr(L"关闭时最小化到托盘",L"閉じたらトレイに格納",L"Close to tray") :
+            tr(L"关闭时退出",L"閉じたら終了",L"Quit on close"));
+        desc(188,tr(L"端口",L"ポート",L"Port"),87);
+        s.label(x+235,187,w-260,28,L"127.0.0.1   /   " + tr(L"仅本机",L"ローカルのみ",L"Loopback only"),p.muted,14);
+        card(244,bottom-244);
+        heading(258,tr(L"下载来源与代理",L"ダウンロード元とプロキシ",L"Sources and proxy"));
+        int bw = (w-64)/3;
+        for (int i=0; i<3; ++i) {
+            const char* key = i == 0 ? "python" : i == 1 ? "uv" : "pypi";
+            s.label(x+22+i*(bw+11),301,bw,25,i==0 ? L"Python" : i==1 ? L"uv" : L"PyPI",p.muted,14);
+            button(PythonSource+i,x+20+i*(bw+11),330,bw,Outline,!busy(),field(scratch,key));
+        }
+        Text mode = field(scratch,"mode");
+        button(Mode,x+20,386,163,Outline,!busy(),mode == L"proxy" ? tr(L"仅代理",L"プロキシのみ",L"Proxy only") :
+               mode == L"direct" ? tr(L"直连",L"直接接続",L"Direct") : tr(L"系统代理",L"システム",L"System proxy"));
+        desc(455,tr(L"仅在手动确认后下载。",L"確認後にのみ取得します。",L"Downloads require confirmation."),w-210);
+        button(Save,x+w-170,449,148,Primary,!busy());
+        if (bottom >= 545) desc(501,field(doctor,"data_dir",cli.root.native()));
+    }
+    if (page == Logs || page == About) {
+        card(84,bottom-84);
+        if (page == Logs) {
+            button(ShowActions,x+20,101,142,readHostLog ? Outline : Soft);
+            button(ShowHostLog,x+172,101,142,readHostLog ? Soft : Outline);
+            button(Folder,x+w-174,101,152);
+        } else {
+            heading(98,title);
+            desc(133,L"Windows x64   /   Win32   /   WinHTTP   /   nlohmann/json 3.12.0");
+            button(ProjectLicense,x+20,171,161,showThird ? Outline : Soft,true,L"Voice Changer");
+            button(Notices,x+191,171,161,showThird ? Soft : Outline,true,L"nlohmann/json");
+        }
+    }
+    s.label(x,height-54,w-(cancelable ? 111 : 0),42,(busy() ? L"…  " : L"") + message + progress,
+            failed ? p.red : p.muted,14,500);
+    if (cancelable) button(Cancel,x+w-100,height-54,100,Danger);
+}
+inline void App::layout(Surface s,int width,int height,bool capture) {
+    draw(s,width,height);
+    if (capture) {
+        for (auto& item : buttons) s.button(item.second,false,false,false);
+        if (page == Settings) {
+            s.label(330,188,105,26,content(portBox),s.p.ink);
+            s.label(415,388,width-461,33,content(proxyBox),s.p.ink);
+        }
+        return;
+    }
+    auto place = [&](HWND child,int x,int y,int w,int h,bool show) {
+        if (!show) { ShowWindow(child,SW_HIDE); return; }
+        auto r = s.bounds(x,y,w,h);
+        RECT old{};
+        GetWindowRect(child,&old);
+        MapWindowPoints(nullptr,win,reinterpret_cast<POINT*>(&old),2);
+        if (EqualRect(&r,&old) && (GetWindowLongW(child,GWL_STYLE)&WS_VISIBLE)) return;
+        SetWindowPos(child,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS);
+    };
+    for (auto& [id,hwnd] : controls)
+        if (!buttons.count(id)) ShowWindow(hwnd,SW_HIDE);
+    for (auto& [id,b] : buttons) {
+        auto& child = controls[id];
+        if (!child) child = CreateWindowExW(0,L"BUTTON",L"",WS_CHILD | WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY,
+            0,0,0,0,win,HMENU(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+        change(child,b.label);
+        EnableWindow(child,b.enabled);
+        place(child,b.x,b.y,b.w,b.h,true);
+        InvalidateRect(child,nullptr,FALSE);
+    }
+    place(portBox,320,185,108,33,page==Settings);
+    place(proxyBox,408,390,width-457,33,page==Settings);
+    EnableWindow(portBox,!host.alive() && !busy());
+    EnableWindow(proxyBox,!busy() && get(scratch,"mode")=="proxy");
+    int y = page==Logs ? 158 : 228;
+    place(memo,233,y,width-282,height-y-84,page==Logs || page==About);
+}
+} // namespace vc

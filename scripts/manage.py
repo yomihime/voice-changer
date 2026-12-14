@@ -26,6 +26,7 @@ PACKAGE_SUPPORT_FILES = (
     "Start.bat",
     "StartServer.bat",
     "StartServerGUI.bat",
+    "StartServerPython.bat",
     "StartServerLAN.bat",
     "LICENSE",
     "LICENSE-CLA",
@@ -179,11 +180,16 @@ def check(python=sys.executable, root=ROOT):
 
 
 def ensure_installed():
+    if sys.platform != "win32":
+        # Source users supply their own interpreter and packages outside Windows.
+        if not (RUNTIME / "frontend/index.html").is_file() and (ROOT / "client/demo/dist/index.html").is_file():
+            build_frontend()
+        return
     if (RUNTIME / "portable/python.exe").is_file():
         return
     stamp = RUNTIME / "installed.sha256"
     if not stamp.is_file() or stamp.read_text(encoding="ascii") != file_hash(LOCK):
-        install()
+        raise RuntimeError("Server environment missing or outdated. Run scripts/windows/install-windows.bat first.")
     else:
         frontend_stamp = RUNTIME / "frontend.sha256"
         if (not (RUNTIME / "frontend/index.html").is_file() or not frontend_stamp.is_file()
@@ -196,6 +202,8 @@ def launch_env():
     env["VC_FRONTEND_DIR"] = str(RUNTIME / "frontend")
     env["PYTHONUTF8"] = "1"
     env["NUMBA_CACHE_DIR"] = str(RUNTIME / "numba-cache")
+    if sys.platform != "win32":
+        return env
     import imageio_ffmpeg
     ffmpeg = RUNTIME / "bin/ffmpeg.exe"
     if not ffmpeg.is_file():
@@ -208,7 +216,7 @@ def launch_env():
 def start(extra):
     ensure_installed()
     # Backend settings/model slots continue to be owned by the application.
-    run([sys.executable, "MMVCServerSIO.py", "--no-native-client", "--no-reload", *extra],
+    run([sys.executable, "MMVCServerSIO.py", "--no-native-client", "--no-reload", "--skip-downloads", *extra],
         cwd=ROOT / "server", env=launch_env())
 
 
@@ -285,7 +293,8 @@ def manifest_bytes(manifest):
 
 def build(output):
     ensure_installed()
-    install_gui()
+    if not gui_dependencies_ready():
+        raise RuntimeError("Missing GUI dependencies. Run scripts/windows/install-windows.bat first.")
     check()
     if Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
         raise RuntimeError("Build requires the verified source virtual environment")
@@ -352,6 +361,7 @@ def main():
     sub.add_parser("install")
     sub.add_parser("repair")
     sub.add_parser("gui-install")
+    sub.add_parser("gui-check")
     sub.add_parser("check")
     sub.add_parser("start").add_argument("server_args", nargs=argparse.REMAINDER)
     sub.add_parser("build").add_argument("--output", type=Path, default=ROOT / "dist/vcclient-windows-cuda.zip")
@@ -362,6 +372,9 @@ def main():
         install(repair=True)
     elif args.action == "gui-install":
         install_gui()
+    elif args.action == "gui-check":
+        if not gui_dependencies_ready():
+            sys.exit(3)
     elif args.action == "check":
         check()
     elif args.action == "build":

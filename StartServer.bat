@@ -11,5 +11,8 @@ if not "%~2"=="" (
     echo Usage: StartServer.bat -Gui
     exit /b 2
 )
-start "Voice Changer Server" powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "%~dp0scripts\server-gui.ps1"
-exit /b %errorlevel%
+if exist "%~dp0.runtime\portable\python.exe" goto portable
+"%~dp0StartServerNative.bat"
+
+:portable
+"%~dp0StartServerPython.bat"

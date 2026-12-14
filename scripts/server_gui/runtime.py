@@ -30,7 +30,7 @@ def is_launcher(root: Path) -> bool:
 class Settings:
     port: int = 18888
     bind_lan: bool = False
-    skip_downloads: bool = False
+    skip_downloads: bool = True
     open_client: bool = False
     theme: int = 0
     open_native: bool = False
@@ -52,7 +52,7 @@ def read_settings(root: Path) -> Settings:
         if type(port) is not int or not 1 <= port <= 65535:
             port = defaults.port
         values = {}
-        for field, key in (("bind_lan", "bindLan"), ("skip_downloads", "skipDownloads"), ("open_client", "openClient")):
+        for field, key in (("bind_lan", "bindLan"), ("open_client", "openClient")):
             value = saved.get(key, getattr(defaults, field))
             values[field] = value if type(value) is bool else getattr(defaults, field)
         values["open_native"] = saved.get("openNative") is True and not values["bind_lan"]
@@ -69,12 +69,19 @@ def read_settings(root: Path) -> Settings:
 def save_settings(root: Path, settings: Settings) -> None:
     path = Path(root) / ".runtime/server-gui/settings.json"
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        previous = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        previous = {}
+    native = {}
+    if isinstance(previous, dict) and type(previous.get("nativeTray")) is bool:
+        native["nativeTray"] = previous["nativeTray"]
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as stream:
             temporary = Path(stream.name)
-            json.dump({"port": settings.port, "bindLan": settings.bind_lan,
-                       "skipDownloads": settings.skip_downloads,
+            json.dump({**native, "port": settings.port, "bindLan": settings.bind_lan,
+                       "skipDownloads": True,
                        "openClient": settings.open_client, "openNative": settings.open_native,
                        "theme": settings.theme, "language": settings.language}, stream, indent=2)
             stream.write("\n")
@@ -385,8 +392,7 @@ class ServerController:
                 powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
                 command = [str(powershell), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
                            "-Action", "start", "--", "-p", str(settings.port), "--host", "0.0.0.0"]
-                if settings.skip_downloads:
-                    command.append("--skip-downloads")
+                command.append("--skip-downloads")
             else:
                 if launcher:
                     command = [str(self.root / "_runtime/python.exe"), "-E", "-s", "-B",
@@ -432,7 +438,6 @@ class ServerController:
                 try:
                     process.wait(timeout=35)
                 except subprocess.TimeoutExpired as exc:
-                    # An in-progress first installation must be allowed to finish.
                     raise RuntimeError("已请求停止，正在等待安装或服务退出，请稍后查看日志。") from exc
             if process.poll() is None:
                 _stop_tree(owner, _process_library())

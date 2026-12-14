@@ -95,7 +95,8 @@ class LauncherTest(unittest.TestCase):
             messages = str(log.call_args_list)
             self.assertIn("content_vec_500.onnx", messages)
             self.assertIn("Official", messages)
-            self.assertIn("start-windows.bat", messages)
+            self.assertNotIn("start-windows.bat", messages)
+            self.assertIn("will not download", messages)
             self.assertFalse(list(Path(directory).iterdir()))
 
 
@@ -121,6 +122,20 @@ class DesktopEntryTest(unittest.TestCase):
         result = self.run_bat("StartServerGUI.bat")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(), "-Gui")
+
+    def test_gui_opens_native_even_without_a_python_environment(self):
+        (self.root / "StartServerNative.bat").write_text("@echo off\necho Native Server\nexit /b 0\n")
+        (self.root / "StartServerPython.bat").write_text("@echo off\necho Python Server\nexit /b 0\n")
+        for args in [("StartServerGUI.bat",), ("StartServer.bat", "-Gui")]:
+            result = self.run_bat(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "Native Server")
+        self.assertEqual(self.run_bat("StartServerPython.bat").stdout.strip(), "Python Server")
+        # The older all-in-one Python archive has no native executable.
+        portable = self.root / ".runtime/portable/python.exe"
+        portable.parent.mkdir(parents=True)
+        portable.touch()
+        self.assertEqual(self.run_bat("StartServerGUI.bat").stdout.strip(), "Python Server")
 
     def test_missing_checkout_and_toolchain_explain_recovery(self):
         for action in ("Start.bat", "Build.bat"):
@@ -155,6 +170,12 @@ class DesktopEntryTest(unittest.TestCase):
         native = self.root / "client/frontend/native"
         native.mkdir(parents=True)
         (native / "Start.bat").write_text('@echo off\necho [%~1][%~2][%~3]\nexit /b 7\n')
+        missing = self.run_bat("StartClient.bat", "--port", "23456")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("Build.bat", missing.stdout)
+        binary = native.parent / "build/native-x64/VoiceChangerNative.exe"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
         result = self.run_bat("StartClient.bat", "--port", "23456", "sample file.wav")
         self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(), "[--port][23456][sample file.wav]")
@@ -194,7 +215,7 @@ class DesktopEntryTest(unittest.TestCase):
         self.make_native()
         result = self.run_bat("Build.bat", "-DryRun")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("vcclient-windows-cuda.zip", result.stdout)
+        self.assertIn("voice-changer-server-native-windows-x64.zip", result.stdout)
         self.assertIn(NATIVE_ZIP, result.stdout)
         self.assertIn("NSIS", result.stdout)
         self.assertFalse((self.root / "dist").exists())
@@ -271,27 +292,20 @@ class DesktopEntryTest(unittest.TestCase):
         (tools / "cargo.exe").touch()
         return tools
 
-    def test_changed_asset_builds_only_exe_then_reuses_even_with_older_exe_timestamp(self):
+    def test_start_does_not_build_or_fetch_changed_or_missing_client(self):
         exe = self.make_client()
-        tools = self.make_tools()
-        (tools / "npm.cmd").write_text("@exit /b 1\n")
         frontend = self.root / "client/frontend"
         main = frontend / "src/ui.js"
         main.write_text("changed")
         future = exe.stat().st_mtime + 100
         os.utime(main, (future, future))
-        cli = frontend / "node_modules/.bin/tauri.cmd"
-        cli.parent.mkdir(parents=True)
-        cli.write_text('@echo off\nif not "%*"=="build --no-bundle --ci" exit /b 1\n'
-                       'echo build>>count.txt\necho exe>"src-tauri/target/release/voice-changer-client.exe"\n')
-        for _ in range(2):
-            result = self.run_bat("Start.bat", "-Port", "18889")
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((frontend / "count.txt").read_text().splitlines(), ["build"])
-        main.write_text("changed again")
         result = self.run_bat("Start.bat", "-Port", "18889")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((frontend / "count.txt").read_text().splitlines(), ["build", "build"])
+        self.assertIn("Using existing Client", result.stdout)
+        exe.unlink()
+        result = self.run_bat("Start.bat", "-Port", "18889")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Build.bat -ClientOnly", result.stdout)
 
     def test_combined_build_copies_only_expected_artifacts_and_preserves_previous_binaries(self):
         exe = self.make_client()
@@ -303,9 +317,12 @@ class DesktopEntryTest(unittest.TestCase):
         installer = exe.parent / "bundle/nsis" / nsis
         installer.parent.mkdir(parents=True)
         installer.write_bytes(b"old installer")
-        (self.root / "scripts/windows.ps1").write_text(
-            "if ($args[1] -ne 'build' -or $args[2] -ne '--output') { exit 1 }\n"
-            "Set-Content -LiteralPath $args[3] -Value 'server'\nexit 0\n")
+        (self.root / "scripts/build-server.ps1").write_text(
+            "param($Target, $OutputDirectory)\n"
+            "if ($Target -ne 'lightweight') { exit 1 }\n"
+            "New-Item -Type Directory $OutputDirectory | Out-Null\n"
+            "Set-Content -LiteralPath \"$OutputDirectory/voice-changer-server-native-windows-x64.zip\" -Value 'server'\n"
+            "Set-Content -LiteralPath \"$OutputDirectory/SHA256SUMS\" -Value 'old'\nexit 0\n")
         tools = self.make_tools()
         (tools / "npm.cmd").write_text(
             '@echo off\nif "%1"=="ci" exit /b 0\n'
@@ -315,7 +332,7 @@ class DesktopEntryTest(unittest.TestCase):
         result = self.run_bat("Build.bat")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         output, = (self.root / "dist").iterdir()
-        expected = {exe.name, nsis, NATIVE_ZIP, "vcclient-windows-cuda.zip"}
+        expected = {exe.name, nsis, NATIVE_ZIP, "voice-changer-server-native-windows-x64.zip"}
         self.assertEqual({path.name for path in output.iterdir()}, expected | {"SHA256SUMS"})
         self.assertEqual(set((output / "SHA256SUMS").read_text().splitlines()),
                          {hashlib.sha256((output / name).read_bytes()).hexdigest() + "  " + name for name in expected})

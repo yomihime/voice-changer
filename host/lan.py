@@ -247,7 +247,7 @@ def make_server(gateway, args):
         if gateway.worker.state == "starting":
             return
         config.callback_notify = None
-        print("VCC Worker:", gateway.worker.state)
+        print("Worker:", gateway.worker.state)
         print("Remote Server Device control:", "ENABLED" if args.lan_server_device else "disabled")
         print("Copy to trusted clients only. Ctrl+C stops both listeners and expires the token.")
         if sys.stdout.isatty():

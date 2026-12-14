@@ -97,6 +97,187 @@ class ServerUiTests(unittest.TestCase):
         service.components.assert_called_with(root)
         return window, service
 
+    def test_download_preferences_and_proxy_only(self):
+        from scripts import download_sources, downloads
+        window, _ = self.launcher_window()
+        for key, choices in window._network_ids.items():
+            self.assertEqual(window.source_combos[key].count(), len(choices))
+            self.assertEqual(window.source_combos[key].currentIndex(), 0)
+        window.source_combos["pypi"].setCurrentIndex(1)
+        window.source_combos["mode"].setCurrentIndex(2)
+        self.assertFalse(window.uv_button.isEnabled())
+        window.proxy_url.setText("http://name:secret@proxy:1234")
+        self.assertNotIn("secret", download_sources.settings_path(window.data_root).read_text())
+        self.assertFalse(window.uv_button.isEnabled())
+        window.proxy_url.setText("http://127.0.0.1:7890")
+        saved = download_sources.load(window.data_root)
+        self.assertEqual((saved.pypi, saved.mode, saved.proxy), ("tuna", "proxy", "http://127.0.0.1:7890"))
+        for index in (1, 2, 0):
+            window.language_combo.setCurrentIndex(index)
+            self.assertEqual(download_sources.load(window.data_root), saved)
+        self.assertTrue(window.uv_button.isEnabled())
+        with patch.object(downloads, "install_uv") as install:
+            window.uv_button.click()
+            self.wait_for(lambda: not window._workers)
+            install.assert_called_once_with(window.root, window.data_root, online=True, network=saved,
+                                            transfer=install.call_args.kwargs["transfer"])
+
+    def test_missing_weight_needs_its_own_click(self):
+        from scripts import downloads
+        with patch.object(downloads, "install_resource") as install:
+            window, _ = self.launcher_window(version="1.0.0")
+            install.assert_not_called()
+            button = window.weight_buttons["rmvpe.pt"]
+            self.assertFalse(button.isHidden())
+            self.assertIn("182 MB", button.text())
+            button.click()
+            self.wait_for(lambda: not window._workers)
+            install.assert_called_once()
+            self.assertEqual(install.call_args.args, (window.data_root, "rmvpe.pt"))
+            self.assertTrue(install.call_args.kwargs["online"])
+
+    def test_official_resources_and_installed_engine_selection(self):
+        from scripts import downloads, engines
+        window, service = self.launcher_window("1")
+        names = [name for name in window._pins["vcc_resources"] if "/" in name]
+        self.assertEqual(len(names), 3)
+        state = service.components.return_value
+        state.update(engine_id="rvc-official", missing_resources=names,
+                     engines=[dict(engine_id=key, version="1") for key in ("vcc", "rvc-official")])
+        with patch.object(downloads, "install_resource") as install, patch.object(engines, "select_engine") as select:
+            window.links[2].click()
+            self.wait_for(lambda: not window._workers)
+            self.assertEqual(window.active_engine.text(), "RVC Official")
+            self.assertFalse(window.select_engine_button.isEnabled())
+            install.assert_not_called()
+            for language, name in enumerate(names):
+                window.language_combo.setCurrentIndex(language)
+                window.links[3].click()
+                self.qt.processEvents()
+                self.assertEqual(window.settings_page.horizontalScrollBar().maximum(), 0)
+                button = window.weight_buttons[name]
+                self.assertTrue(button.isVisible())
+                button.click()
+                self.wait_for(lambda: not window._workers)
+                self.assertEqual(install.call_args.args, (window.data_root, name))
+            self.assertEqual(install.call_count, 3)
+            window.links[2].click()
+            self.wait_for(lambda: not window._workers)
+            with patch.object(gui, "MessageBox") as dialog:
+                dialog.return_value.exec.return_value = False
+                window.rollback_button.click()
+                self.assertIn("RVC Official", dialog.call_args.args[0])
+            window.engine_combo.setCurrentIndex(0)
+            select.assert_not_called()
+            window.select_engine_button.click()
+            self.wait_for(lambda: not window._workers)
+            select.assert_called_once_with(window.data_root, "vcc", window._probe_engine)
+
+    def test_recipe_requires_review_and_does_not_install_output(self):
+        from scripts import recipes
+        package = dict(path="engine.zip", kind="engine", engine_id="rvc-official", version="1",
+                       error="", runtime_state="missing")
+        preview = dict(count=119, cached=3, download_bytes=10500001, ready=True)
+        with patch.object(recipes, "plan", return_value=preview) as plan, \
+                patch.object(recipes, "fetch", return_value=dict(output="assembled.zip")) as fetch, \
+                patch.object(gui, "MessageBox") as dialog:
+            window, service = self.launcher_window(packages=[package])
+            window.source_combos["pypi"].setCurrentIndex(1)
+            window.scan_button.click()
+            self.wait_for(lambda: not window._workers)
+            plan.assert_not_called()
+            dialog.return_value.exec.return_value = False
+            window.recipe_button.click()
+            self.wait_for(lambda: not window._workers)
+            self.assertIn("119", dialog.call_args.args[1])
+            self.assertIn("11 MB", dialog.call_args.args[1])
+            self.assertIn("tuna", dialog.call_args.args[1])
+            fetch.assert_not_called()
+            dialog.return_value.exec.return_value = True
+            service.components.return_value["packages"].append(dict(package, path="assembled.zip", runtime_state="wheels"))
+            window.recipe_button.click()
+            self.wait_for(lambda: not window._workers)
+            fetch.assert_called_once()
+            self.assertIs(fetch.call_args.kwargs["plan"], preview)
+            self.assertTrue(fetch.call_args.kwargs["online"])
+            self.assertEqual(fetch.call_args.kwargs["network"], window._network)
+            service.install.assert_not_called()
+            self.assertEqual(window.package_path.text(), "assembled.zip")
+            self.assertTrue(window.install_button.isEnabled())
+            self.assertTrue(window.recipe_button.isHidden())
+
+    def test_recipe_cancellation_and_plan_failure(self):
+        from scripts import recipes
+        package = dict(path="engine.zip", kind="engine", version="1", error="", runtime_state="missing")
+        window, service = self.launcher_window(packages=[package])
+
+        def wait_for_cancel(*args, transfer, **kwargs):
+            transfer.progress = (12000000, 24000000)
+            transfer.cancelled.wait(3)
+            transfer.check()
+
+        with patch.object(recipes, "plan", side_effect=[ValueError("lock mismatch"),
+                          dict(count=119, cached=0, download_bytes=24000000, ready=True)]), \
+                patch.object(recipes, "fetch", side_effect=wait_for_cancel) as fetch, \
+                patch.object(gui, "MessageBox") as dialog:
+            window.recipe_button.click()
+            self.wait_for(lambda: not window._workers)
+            self.assertIn("lock mismatch", window.outcome.text())
+            dialog.assert_not_called()
+            dialog.return_value.exec.return_value = True
+            window.recipe_button.click()
+            self.wait_for(lambda: "50%" in window.outcome.text())
+            self.assertFalse(window.source_combos["mode"].isEnabled())
+            window.cancel_recipe.click()
+            self.wait_for(lambda: not window._workers)
+            self.assertIn("已取消", window.outcome.text())
+            self.assertTrue(window.cancel_recipe.isHidden())
+            self.assertTrue(window.recipe_button.isEnabled())
+            fetch.assert_called_once()
+            service.install.assert_not_called()
+
+    def test_bundle_import_requires_trust(self):
+        from scripts import bundle
+        window, _ = self.launcher_window("1")
+        with patch.object(gui.QFileDialog, "getSaveFileName", return_value=("out.zip", "")), \
+                patch.object(gui.QFileDialog, "getOpenFileName", return_value=("in.zip", "")), \
+                patch.object(gui, "MessageBox") as dialog, \
+                patch.object(bundle, "export") as export, patch.object(bundle, "restore") as restore:
+            window.export_button.click()
+            self.wait_for(lambda: not window._workers)
+            export.assert_called_once_with(window.data_root, Path("out.zip"))
+            dialog.return_value.exec.return_value = False
+            window.import_button.click()
+            restore.assert_not_called()
+            dialog.return_value.exec.return_value = True
+            window.import_button.click()
+            self.wait_for(lambda: not window._workers)
+            restore.assert_called_once_with(window.data_root, Path("in.zip"), window._probe_engine, root=window.root)
+
+    def test_python_download_requires_click_and_cancellation_stays_offline(self):
+        from scripts import downloads
+
+        def wait_for_cancel(*args, **kwargs):
+            self.assertTrue(kwargs["transfer"].cancelled.wait(5))
+            kwargs["transfer"].check()
+
+        with patch.object(downloads, "acquire", side_effect=wait_for_cancel) as fetch:
+            window, _ = self.launcher_window()
+            window.source_combos["python"].setCurrentIndex(1)
+            window._request_refresh()
+            self.wait_for(lambda: not window._workers)
+            fetch.assert_not_called()
+            window.python_button.click()
+            self.wait_for(lambda: fetch.called)
+            self.assertFalse(window.uv_button.isEnabled())
+            window.cancel_download.click()
+            self.wait_for(lambda: not window._workers)
+            self.assertIsNone(window._transfer)
+            self.assertTrue(window.cancel_download.isHidden())
+            self.assertIn("已取消", window.uv_note.text())
+            self.assertTrue(fetch.call_args.kwargs["online"])
+            fetch.assert_called_once()
+
     def test_launcher_empty_state_and_host_only(self):
         window, service = self.launcher_window()
         self.assertIs(window.stackedWidget.currentWidget(), window.env_page)

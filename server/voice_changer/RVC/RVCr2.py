@@ -26,6 +26,9 @@ class RVCr2(VoiceChangerModel):
         self.params = params
         self.slotInfo = slotInfo
         self.settings = RVCSettings()
+        if getattr(params, "official_only", False):
+            self.settings.rvcBackend = "official"
+            self._map_f0_for_backend(self.settings, "official")
         self.settings.tran = slotInfo.defaultTune
         self.settings.indexRatio = slotInfo.defaultIndexRatio
         self.settings.protect = slotInfo.defaultProtect
@@ -167,6 +170,8 @@ class RVCr2(VoiceChangerModel):
                 return True
             if key == "rvcBackend":
                 kind = str(val).lower()
+                if getattr(self.params, "official_only", False) and kind != "official":
+                    return False
                 if kind not in {"legacy", "official"}:
                     return False
                 return self._switch_backend(kind)

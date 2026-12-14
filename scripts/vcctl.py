@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 from contextlib import contextmanager
 import hashlib
 import http.client
@@ -30,7 +31,7 @@ SERVICE = "voice-changer-host"
 def data_root(root: Path) -> Path:
     """Use a portable layout unless the application directory is read-only."""
     root = root.resolve()
-    if root == ROOT and not (root / "_runtime/python.exe").is_file():
+    if root == ROOT and not any((root / path).is_file() for path in ("_runtime/python.exe", "_runtime/Scripts/python.exe")):
         return root / ".runtime/offline"
     try:
         with tempfile.TemporaryFile(dir=root):
@@ -42,16 +43,35 @@ def data_root(root: Path) -> Path:
         return Path(os.environ["LOCALAPPDATA"]) / "VoiceChanger" / name
 
 
-def _resources(data, names):
-    return [name for name in names
-            if not (data / "resources/pretrain" / name).is_file()]
+def _resource_options(data, names):
+    missing = [name for name in names if not (data / "resources/pretrain" / name).is_file()]
+    optional = []
+    if {"rmvpe.pt", "rmvpe.onnx"}.issubset(names):
+        # VCC's default is ONNX. An alternative detector must not require both models.
+        try:
+            saved = json.loads(offline._read(offline._settings(data)) or b"{}")
+        except (ValueError, OSError):
+            saved = {}
+        if not isinstance(saved, dict):
+            saved = {}
+        detector = saved.get("f0Detector", "rmvpe_onnx")
+        if saved.get("rvcBackend") == "official" and detector == "rmvpe_onnx":
+            detector = "rmvpe"
+        selected = "rmvpe.onnx" if detector == "rmvpe_onnx" else "rmvpe.pt" if detector == "rmvpe" else None
+        optional = [n for n in missing if n in ("rmvpe.pt", "rmvpe.onnx") and n != selected]
+    return {"missing_resources": [n for n in missing if n not in optional], "optional_resources": optional}
 
 
 def components(root: Path, package=None) -> dict:
     data = data_root(root)
     state = offline.status(data)
+    if __package__:
+        from . import engines
+    else:
+        import engines
     return dict(state, packages=offline.scan(root, data, package), data_dir=str(data),
-                missing_resources=_resources(data, state["resources"]))
+                engines=engines.list_engines(data),
+                **_resource_options(data, state["resources"]))
 
 
 def _write(path, obj, *, replace=True):
@@ -177,8 +197,8 @@ def _probe(root, data, plugin):
         with _host(root, Path(scratch), plugin, port, instance, log, checking=True) as proc:
             state = _wait(port, instance, proc, require_worker=True)
             if (state["worker"].get("ipc_version") != 1 or "client_device" not in state["capabilities"]
-                    or not any(e.get("engine_id") == "vcc" and e.get("ready") for e in state["engines"])):
-                raise RuntimeError(f"Incompatible VCC Worker. See {log}")
+                    or not any(e.get("engine_id") == offline.engine_id(plugin) and e.get("ready") for e in state["engines"])):
+                raise RuntimeError(f"Incompatible Worker. See {log}")
 
 
 def _activate(root, data, plan=None, **tools):
@@ -299,7 +319,7 @@ def _run(data, args):
         try:
             with _host(ROOT, data, plugin, args.port, instance, log) as proc:
                 if args.background_id:
-                    _write(owner, {"instance": instance})
+                    _write(owner, {"instance": instance, "launcher_pid": os.getpid()})
                 while proc.poll() is None:
                     if stop.wait(.25) or (args.background_id and signal.exists()):
                         return
@@ -339,8 +359,19 @@ def _stop(data, port):
     instance = owner["instance"]
     if _status(port).get("instance_id") != instance:
         raise RuntimeError("The running Host is not owned by this launcher")
+    # The background launcher still holds the log and data lock when it removes
+    # the owner file. Older launchers only provided the instance identifier.
+    launcher = None
+    if os.name == "nt" and "launcher_pid" in owner:
+        import psutil
+        launcher = psutil.Process(owner["launcher_pid"])
     _signal(data, instance).touch()
     deadline = time.monotonic() + 35
+    if launcher is not None:
+        try:
+            launcher.wait(timeout=35)
+        except psutil.TimeoutExpired as exc:
+            raise TimeoutError("Launcher shutdown pending") from exc
     while path.exists():
         if time.monotonic() > deadline:
             raise TimeoutError("Host shutdown pending")
@@ -362,7 +393,52 @@ def _parser():
         return [commands.add_parser(key, parents=[common]) for key in action.split()]
 
     command("version")
-    command("doctor")
+    _, settings = command("settings", "get set")
+    for option in ("mode", "proxy", "python", "uv", "pypi"):
+        settings.add_argument("--" + option)
+    _, select, uninstall = command("engines", "list select uninstall")
+    for sub in (select, uninstall):
+        sub.add_argument("engine", choices=("vcc", "rvc-official"))
+    export, restore = command("bundle", "export import")
+    export.add_argument("--out", type=Path, required=True)
+    restore.add_argument("--package", type=Path, required=True)
+    restore.add_argument("--sha256")
+    recipe_plan, recipe_fetch = command("recipes", "plan fetch")
+    for sub in (recipe_plan, recipe_fetch):
+        sub.add_argument("--package", type=Path, required=True)
+        sub.add_argument("--wheel-dir", type=Path)
+        sub.add_argument("--wheel-lock", type=Path)
+        sub.add_argument("--online", action="store_true")
+        sub.add_argument("--out", type=Path)
+    recipe_fetch.add_argument("--plan", type=Path, required=True)
+    tool_plan, tool_install, tool_fetch = command("tools", "plan install fetch")
+    tool_plan.add_argument("tool", choices=("uv", "python"))
+    tool_install.add_argument("tool", choices=("uv",))
+    tool_fetch.add_argument("tool", choices=("python",))
+    resource_plan, resource_install = command("resources", "plan install")
+    for sub in (resource_plan, resource_install):
+        sub.add_argument("name")
+    resource_source = resource_install.add_mutually_exclusive_group()
+    resource_source.add_argument("--online", action="store_true")
+    resource_source.add_argument("--archive", type=Path)
+    wheel, = command("packages", "fetch")
+    wheel.add_argument("--lock", type=Path, required=True)
+    wheel.add_argument("--filename", required=True)
+    wheel.add_argument("--size", type=int, required=True)
+    wheel.add_argument("--sha256", required=True)
+    wheel.add_argument("--online", action="store_true")
+    tool_fetch.add_argument("--online", action="store_true")
+    for sub in (wheel, tool_plan, tool_install, tool_fetch):
+        sub.add_argument("--source", help="Override the saved source for this resource")
+    for sub in (wheel, tool_plan, tool_install, tool_fetch, resource_install, recipe_plan, recipe_fetch):
+        sub.add_argument("--progress-file", type=Path)
+        sub.add_argument("--cancel-file", type=Path)
+        sub.add_argument("--proxy", help="HTTP or HTTPS proxy URL (forces proxy-only mode)")
+        sub.add_argument("--proxy-only", action="store_true", help="Require the configured proxy")
+    source = tool_install.add_mutually_exclusive_group()
+    source.add_argument("--online", action="store_true", help="Allow fetching missing tools")
+    source.add_argument("--archive", type=Path, help="Use an existing pinned tool ZIP")
+    command("doctor").add_argument("--quick", action="store_true", help="Read local state without rehashing the runtime")
     scan, = command("components", "scan")
     scan.add_argument("--path", type=Path, default=ROOT)
     plan, apply = command("install", "plan apply")
@@ -392,18 +468,143 @@ def _parser():
     return parser
 
 
+def _transfer_options(downloads, args):
+    progress = getattr(args, "progress_file", None)
+    cancel = getattr(args, "cancel_file", None)
+    if not (progress or cancel):
+        return {}
+    if progress:
+        _write(progress, {"current": 0, "total": 0}, replace=False)
+
+    class FileTransfer(downloads.Transfer):
+        updated = 0
+
+        def check(self):
+            if cancel and cancel.exists():
+                self.cancelled.set()
+            super().check()
+            if progress and time.monotonic() - self.updated >= .15:
+                done, total = self.progress
+                try:
+                    _write(progress, {"current": done, "total": total})
+                except PermissionError:
+                    return  # Windows reader still owns this snapshot.
+                self.updated = time.monotonic()
+
+    return {"transfer": FileTransfer()}
+
+
 def _execute(args):
     if args.group == "version":
         return _result(True, "OK", launcher_api=1, worker_ipc=1, runtime=sys.version.split()[0])
     data = args.data_dir.resolve() if args.data_dir else data_root(ROOT)
+    if args.group == "engines":
+        if __package__:
+            from . import engines
+        else:
+            import engines
+        if args.action == "list":
+            return _result(True, "OK", engines=engines.list_engines(data))
+        if args.action == "uninstall":
+            return _result(True, "OK", component=engines.uninstall_engine(data, args.engine))
+        return _operation(data, lambda: engines.select_engine(data, args.engine, lambda path: _probe(ROOT, data, path)))
+    if args.group == "bundle":
+        if __package__:
+            from . import bundle
+        else:
+            import bundle
+        if args.action == "export":
+            return _result(True, "OK", bundle=bundle.export(data, args.out))
+        return _operation(data, lambda: bundle.restore(data, args.package, lambda path: _probe(ROOT, data, path),
+                                                       root=ROOT, digest=args.sha256))
+    if args.group == "settings":
+        if __package__:
+            from . import download_sources as sources
+        else:
+            import download_sources as sources
+        if args.action == "get":
+            net = sources.load(data)
+        else:
+            changes = {key: getattr(args, key) for key in ("mode", "proxy", "uv", "python", "pypi")
+                       if getattr(args, key) is not None}
+            try:
+                base = asdict(sources.load(data))
+            except ValueError:
+                if "mode" not in changes:
+                    raise
+                base = {}
+            net = sources.Network(**{**base, **changes})
+            net.client_options()
+            sources.save(data, net)
+        return _result(True, "OK", settings=asdict(net))
+    if args.group in ("tools", "packages", "resources", "recipes"):
+        if __package__:
+            from . import downloads, download_sources
+        else:
+            import downloads
+            import download_sources
+        if args.group == "resources" and args.action == "plan":
+            return _result(True, "OK", plan=downloads.resource_plan(data, args.name))
+        family = args.tool if args.group == "tools" else "pypi"
+        network = download_sources.load(data).override(family, getattr(args, "source", None), args.proxy, args.proxy_only)
+        if args.offline and getattr(args, "online", False):
+            raise ValueError("--offline and --online cannot be combined")
+        try:
+            extra = _transfer_options(downloads, args)
+            if extra:
+                extra["transfer"].check()
+            if args.group == "recipes":
+                if __package__:
+                    from . import recipes
+                else:
+                    import recipes
+                options = dict(wheel_dir=args.wheel_dir, wheel_lock=args.wheel_lock,
+                               network=network, online=args.online, **extra)
+                package = args.package.absolute()
+                if args.action == "plan":
+                    plan = recipes.plan(data, package, **options)
+                    if args.out:
+                        _write(args.out, dict(data_dir=str(data), plan=plan), replace=False)
+                    return _result(True, "OK", plan=plan)
+                raw = args.plan.read_bytes()
+                if len(raw) > 4 * 1024**2:
+                    raise ValueError("Recipe plan is too large")
+                saved = offline._json(raw)
+                if saved.get("data_dir") != str(data) or not isinstance(saved.get("plan"), dict):
+                    raise ValueError("Invalid recipe plan")
+                result = recipes.fetch(data, package, plan=saved["plan"], output=args.out, **options)
+                return _result(True, "OK", recipe=result, package=str(result["output"]))
+            if args.group == "resources":
+                item = downloads.install_resource(data, args.name, online=args.online,
+                                                  network=network, archive=args.archive, **extra)
+                return _result(True, "OK", resource=item)
+            if family == "uv":
+                if args.action == "plan":
+                    return _result(True, "OK", plan=downloads.uv_plan(ROOT, data, network))
+                tool = downloads.install_uv(ROOT, data, online=args.online, archive=args.archive,
+                                            network=network, **extra)
+                return _result(True, "OK", tool=tool)
+            if family == "python":
+                asset = downloads.python_archive(network)
+            else:
+                asset = downloads.locked_wheel(network, args.lock, args.filename, args.size, args.sha256)
+            if args.action == "plan":
+                return _result(True, "OK", plan=dict(url=asset.sources[0], sha256=asset.digest,
+                                                     size=asset.size, mode=network.mode))
+            with offline.lock(data):
+                path, source = downloads.acquire(data, asset, network=network, online=args.online, **extra)
+            return _result(True, "OK", path=str(path), sha256=asset.digest, source=source,
+                           url=asset.sources[0], mode=network.mode)
+        except (KeyboardInterrupt, downloads.Cancelled):
+            return _result(False, "CANCELLED", phase="cancelled", retryable=True)
     if args.group == "components":
         return _result(True, "OK", packages=offline.scan(args.path.resolve(), data, tools_root=ROOT))
     if args.group == "doctor":
         component = offline.status(data)
         if component["version"]:
-            offline.active(data, verify=True)
-        return _result(True, "OK", data_dir=str(data), component=component,
-                       runtime=sys.executable, missing_resources=_resources(data, component["resources"]),
+            offline.active(data, verify=not args.quick)
+        return _result(True, "OK", verified=bool(component["version"] and not args.quick), data_dir=str(data), component=component,
+                       runtime=sys.executable, **_resource_options(data, component["resources"]),
                        free_bytes=shutil.disk_usage(next(p for p in (data, *data.parents) if p.exists())).free)
     if args.group == "operations":
         return _wait_operation(data, args.id, args.timeout)
@@ -420,7 +621,7 @@ def _execute(args):
             if args.out:
                 _write(args.out, {"data_dir": str(data), "plan": plan}, replace=False)
             return _result(True, "OK", plan=plan,
-                           missing_resources=_resources(data, plan.get("resources", offline.V1_RESOURCES)))
+                           **_resource_options(data, plan.get("resources", offline.V1_RESOURCES)))
         saved = _read(args.plan)
         if (not isinstance(saved.get("data_dir"), str) or Path(saved["data_dir"]).resolve() != data
                 or not isinstance(saved.get("plan"), dict)):

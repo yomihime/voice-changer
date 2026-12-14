@@ -6,7 +6,7 @@ Windows 向けのリアルタイム変声アプリです。RVC の変換をロ�
 
 ## はじめに
 
-軽量版は起動用 ZIP を展開し、初回だけ VCC エンジンと実行環境の ZIP を `packages` に置きます。`StartServerGUI.bat` の「オフライン管理」でエンジンを選んでください。必要な環境が同じなら、次回からはエンジンだけで更新できます。[軽量版の使い方と更新](docs/windows-setup.md#offline-launcher)
+Windows の標準サーバー管理画面は C++ 版です。ZIP を展開し、`VoiceChangerServer.exe` または `StartServerGUI.bat` を開きます。初めて使う場合は VCC のエンジン ZIP を選んでください。RVC の初期設定は Legacy です。必要に応じて Official も選べます。ダウンロードは項目ごとに自分で開始します。[初回の準備・更新・オフライン移行](docs/windows-setup.md#offline-launcher)
 
 モデルと共通ウェイトは別途用意してください。[Windows の準備とモデルの配置](docs/windows-setup.md) にインストール手順があります。ソースから使う場合は、リポジトリのルートで次のコマンドを実行してクライアントも取得します。
 
@@ -16,14 +16,20 @@ git submodule update --init client/frontend
 
 | 目的 | ルートで実行するファイル |
 | --- | --- |
-| 画面からサーバーと C++ 版を起動 | [StartServerGUI.bat](StartServerGUI.bat) を開き、「启动服务」→「打开 C++ 客户端」。初回は先に C++ 版をビルドします |
+| サーバーの管理画面とクライアントを起動 | [StartServerGUI.bat](StartServerGUI.bat) でサービスを起動し、[StartClient.bat](StartClient.bat) で接続 |
 | サーバーと C++ 版を個別に起動 | [StartServer.bat](StartServer.bat) → [StartClient.bat](StartClient.bat) |
 | Tauri 版とサーバーを同時に起動 | [Start.bat](Start.bat) |
 | C++ 版をビルド・更新 | `client\frontend\native\Build.bat` |
 | 別の PC から C++ 版で接続 | サーバー側で [StartServerLAN.bat](StartServerLAN.bat) を実行し、[LAN 接続手順](docs/windows-setup.md#native-lan)に従う |
 | C++ 版のポータブル ZIP を作成 | `Build.bat -NativeOnly` |
-| 起動用・VCC エンジン・実行環境の 3 つの ZIP を作成 | `Build.bat -Offline` |
+| Windows ネイティブ版のサーバー管理画面をビルド・起動 | `Build.bat -NativeServer` → [StartServerNative.bat](StartServerNative.bat) |
+| Windows 版サーバーと VCC、Official RVC のエンジン ZIP を作成 | `Build.bat -Lightweight` |
+| Python / Qt 版を手動で利用 | [StartServerPython.bat](StartServerPython.bat) または `Build.bat -PythonLauncher` |
+| 実行環境を含むオフライン導入用 ZIP 一式を作成 | `Build.bat -Offline` |
+| 使用中のエンジンと実行環境を移行用 ZIP に書き出す | `Build.bat -Bundle -DataDir C:\VC` |
 | C++ 版 ZIP、サーバー ZIP、Tauri 版 EXE・インストーラーを作成 | [Build.bat](Build.bat) |
+
+起動時、接続確認時、モデルの読み込み時に依存パッケージやウェイトを自動取得しません。ソース版のネイティブ管理画面は `.runtime/offline/` のプラグインを使用します。従来のソース版で推論を使う前に `scripts/windows/install-windows.bat` を実行してください。Linux で環境を自分で用意する場合は [Python 版の起動方法](docs/server-gui.md#linux-源码入口)を参照してください。
 
 **サーバー管理画面**　ローカルモードでは、起動後に C++ 版やブラウザー版を自動で開くように設定できます。推論が止まったときは、[管理画面の使い方](docs/windows-setup.md#voice-changer-server-gui)に沿ってログと環境を確認し、必要に応じて Worker だけを再起動できます。
 

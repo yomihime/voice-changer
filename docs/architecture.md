@@ -8,9 +8,13 @@
 flowchart TD
     Start[Start.bat] --> Launcher[scripts/launch.py]
     Server[StartServer.bat] --> Launcher
-    GUI[StartServerGUI.bat] -->|ローカルモード| Launcher
-    GUI -->|準備完了後にポートを渡す| Native
-    GUI -->|LAN モード| LAN[互換サーバー]
+    GUI[StartServerGUI.bat] --> Panel[VoiceChangerServer.exe]
+    Panel --> Control[vcctl]
+    Control -->|起動と終了管理| Host
+    Panel -->|状態と Worker 操作| Host
+    Qt[StartServerPython.bat] -->|ローカルモード| Launcher
+    Qt -->|準備完了後にポートを渡す| Native
+    Qt -->|LAN モード| LAN[互換サーバー]
     Native[C++ / WASAPI] -->|WinHTTP / セッション| Host
     Launcher -->|新規起動と終了管理| Host
     Launcher -->|接続先を指定| Client[Tauri 2 / WebView2]
@@ -38,7 +42,7 @@ flowchart TD
 
 ### サーバー管理画面
 
-[StartServerGUI.bat](../StartServerGUI.bat) は PyQt6 の管理画面を開きます。ローカルモードでは、この画面が起動した Host のインスタンスを確認してから Worker の再起動を要求します。既存サービスに接続した場合も状態を確認できますが、停止や再起動はできません。GUI の LAN モードは従来の互換サーバーを直接起動します。C++ 版の LAN 接続には [StartServerLAN.bat](../StartServerLAN.bat) を使います。
+Windows の [StartServerGUI.bat](../StartServerGUI.bat) は C++ 版を起動します。ソース版では `.runtime/offline/` にエンジンとデータを保存します。従来の PyQt6 版は [StartServerPython.bat](../StartServerPython.bat) から手動で起動できます。ローカルモードでは、この画面が起動した Host のインスタンスを確認してから Worker の再起動を要求します。既存サービスに接続した場合も状態を確認できますが、停止や再起動はできません。PyQt6 版の LAN モードは従来の互換サーバーを直接起動します。C++ 版の LAN 接続には [StartServerLAN.bat](../StartServerLAN.bat) を使います。
 
 [システム資源の計測](../scripts/server_gui/diagnostics.py)と Worker の推論統計は別の情報です。前者は PC 全体の負荷と NVIDIA の GPU 0 を対象とします。後者は Worker が報告した推論時間や確保済み VRAM を示します。音声が遅れる場合は C++ 版のバッファー推移と RTF も確認してください。
 
@@ -52,6 +56,10 @@ flowchart TD
 従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) はC++ 版のポータブル ZIP、サーバー ZIP、Tauri の EXE・インストーラーを別々に作成します。
 
 [軽量版](windows-setup.md#offline-launcher)では Host と管理画面を専用の Python で起動します。VCC エンジンは実行環境の要件と使用するウェイトを宣言します。管理画面と `vcctl` は同じ導入処理を使い、エンジンを `plugins/`、Worker の依存環境を `envs/`、共通ウェイトを `resources/pretrain/` に分けて保存します。Worker の起動と通信を確認した後に、エンジンと環境の組み合わせを一括で切り替えます。
+
+[Windows ネイティブ版](../native-server/)は C++ で描画し、Python の準備後は `vcctl` と Host の制御 API を使用します。管理画面を起動するだけでネットワークから依存関係を取得することはありません。Qt 版の起動経路も維持しています。
+
+軽量版では `vcc` と `rvc-official` を別々に登録できます。選択されるエンジンは一つで、環境の要件が一致する場合に限り同じ実行環境を共有します。切り替えは停止中に行い、更新前の設定と版をエンジンごとに保持します。VCC 内の `rvcBackend` 設定と独立版 Worker の選択は別の操作です。
 
 ### Host と VCC Worker
 
@@ -142,6 +150,18 @@ Hybrid は現在、将来の実装場所を示す予約です。選択可能な�
 独自バックエンドでは音質・遅延・安定性を検証しながら、必要な音声処理と実行環境を開発する方針です。Intel NPU はこの新バックエンドのみで検討し、Legacy / Official には追加しません。狙いは独立 GPU の負荷軽減と消費電力の削減です。ハードウェア対応・性能は未検証です。
 
 新バックエンドの独立リポジトリ化は検討中です。分離する場合は、モデル・リソースの明示的なパスと音声データを受け取るエンジンとし、VCClient の UI・モデルスロット・ダウンローダーには依存させません。現在の共有 RVC ディレクトリをそのまま移動する計画ではありません。
+
+### Hybrid の設計メモ — 入力の強弱と出力ゲイン
+
+同じモデルでも出力ゲインの決め方によって、強く発声した部分と語尾の音量差が変わります。[Legacy](../server/voice_changer/RVC/backend/legacy.py) は入力の実効値をもとに `sqrt(vol)` を出力に掛けます。[Official のアダプター](../server/voice_changer/RVC/backend/upstream.py) にはこの段階の補正がありません。全体のラウドネスをそろえても、短い区間の強弱には差が残ります。
+
+Hybrid では推論と音量補正を分け、次の点を検討します。
+
+- 入力の強弱をどの程度残すかを調整できるようにする。入力に追従する設定では、話し始め、語尾、息継ぎの変化を保つ。音量を均一にする設定では、無音付近のノイズを増幅しないようにする。
+- 入力レベルは変換後の音声に対応する区間から求める。ブロック境界ではゲインを滑らかに変え、既存の補正と二重に適用しない。
+- 音色の比較ではモデル、入力、音高抽出、時間位置、ゲイン処理をそろえる。強弱の比較では各方式の補正を有効にし、全体のラウドネスだけをそろえる。短時間の実効値、音高、帯域別エネルギー、クリッピングを個別に確認する。
+
+この検討に伴う Legacy の既定値や Official の上流処理の変更はありません。
 
 ## 詳細
 

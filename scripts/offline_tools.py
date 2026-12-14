@@ -2,6 +2,7 @@
 
 from hashlib import file_digest
 import os
+import json
 from pathlib import Path
 import re
 import stat
@@ -45,19 +46,37 @@ def _run(args, cwd, timeout=20):
     return result.stdout.strip()
 
 
-def managed_paths(root: Path):
+def uv_pin():
+    pin = json.loads(Path(__file__).with_name("runtime-versions.json").read_bytes())["uv"]
+    if pin["version"] != UV or not re.fullmatch("[0-9a-f]{64}", pin["exe_sha256"]):
+        raise ValueError("Invalid managed uv version or checksum")
+    return pin
+
+
+def managed_uv(data):
+    return data / "tools" / f"uv-{UV}" / "uv.exe"
+
+
+def managed_paths(root: Path, data=None):
+    uv = (root / "_runtime/uv.exe", root / ".runtime/uv/uv.exe")
+    if data is not None:
+        uv += (managed_uv(data),)
     return {
-        "python": (root / "_runtime/python.exe",
+        "python": (root / "_runtime/python.exe", root / "_runtime/Scripts/python.exe",
                    root / f".runtime/python/cpython-{PYTHON}-windows-x86_64-none/python.exe"),
-        "uv": (root / "_runtime/uv.exe", root / ".runtime/uv/uv.exe"),
+        "uv": uv,
     }
 
 
-def resolve(root: Path, python: Path | None = None, uv: Path | None = None) -> dict:
+def resolve(root: Path, python: Path | None = None, uv: Path | None = None, *, data=None) -> dict:
     """Resolve each tool independently. A broken managed tool is an error."""
-    paths = managed_paths(root)
+    paths = managed_paths(root, data)
     python, python_source = _select("python", paths["python"], python)
     uv, uv_source = _select("uv", paths["uv"], uv)
+    uv_hash = _sha256(uv)
+    if (data is not None and uv_source == "managed" and uv == managed_uv(data).resolve()
+            and uv_hash != uv_pin()["exe_sha256"]):
+        raise ValueError("Managed uv checksum mismatch. Run tools install uv to repair.")
     with tempfile.TemporaryDirectory() as temp:
         if _run([python, "-I", "-S", "-B", "-c", PYTHON_PROBE], temp) != f"cpython {PYTHON} win32 win-amd64":
             raise ValueError(f"Expected CPython {PYTHON} Windows x64: {python}")
@@ -65,7 +84,7 @@ def resolve(root: Path, python: Path | None = None, uv: Path | None = None) -> d
             raise ValueError(f"Expected uv {UV}: {uv}")
     return dict(python=str(python), python_source=python_source, python_version=PYTHON,
                 python_sha256=_sha256(python), uv=str(uv), uv_source=uv_source,
-                uv_version=UV, uv_sha256=_sha256(uv))
+                uv_version=UV, uv_sha256=uv_hash)
 
 
 def locked_hashes(lock: Path) -> dict[tuple[str, str], set[str]]:
@@ -98,6 +117,15 @@ def locked_hashes(lock: Path) -> dict[tuple[str, str], set[str]]:
 def assemble(tools: dict, wheel_dir: Path, lock: Path, destination: Path) -> None:
     """The installer owns the unique staging directory and its cleanup on failure."""
     requirements = locked_hashes(lock)
+    # Only the launcher's own recipe may turn the ANTLR source pin into a wheel.
+    if ("antlr4-python3-runtime", "4.9.3") in requirements:
+        if __package__:
+            from . import recipes
+        else:
+            import recipes
+        if lock.read_bytes().replace(b"\r\n", b"\n") == recipes.LOCK.read_bytes().replace(b"\r\n", b"\n"):
+            catalog = recipes._catalog(requirements)
+            requirements[recipes.ANTLR].add(catalog[recipes.ANTLR]["sha256"])
     if wheel_dir.is_symlink() or wheel_dir.is_junction():
         raise ValueError(f"Linked wheel directory: {wheel_dir}")
     for path in wheel_dir.iterdir():

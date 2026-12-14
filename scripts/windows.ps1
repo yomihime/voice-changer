@@ -41,6 +41,15 @@ try {
         & '.runtime/portable/python.exe' @entry @ExtraArgs
         exit $LASTEXITCODE
     }
+    if ($Action -notin @('install', 'gui-install')) {
+        if (!(Test-Path -LiteralPath '.venv/Scripts/python.exe' -PathType Leaf)) {
+            throw 'Python is missing. Run scripts\windows\install-windows.bat to download and install the source environment.'
+        }
+        $env:UV_OFFLINE = '1'
+        $env:UV_PYTHON_DOWNLOADS = 'never'
+        & '.venv/Scripts/python.exe' @entry @ExtraArgs
+        exit $LASTEXITCODE
+    }
     $env:UV_CACHE_DIR = Join-Path $repoRoot '.runtime/cache'
     $env:UV_PYTHON_INSTALL_DIR = Join-Path $repoRoot '.runtime/python'
     $env:UV_PYTHON_BIN_DIR = Join-Path $repoRoot '.runtime/bin'

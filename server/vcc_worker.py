@@ -34,7 +34,7 @@ def join_job(name):
         kernel.CloseHandle(job)
 
 
-def status(manager):
+def status(manager, engine_id="vcc"):
     # No slot reload, device enumeration, filenames, paths or exception text.
     voice = manager.voiceChanger
     info = voice.get_info() if voice is not None else {}
@@ -46,6 +46,7 @@ def status(manager):
         "processCudaAllocatedMiB", "processCudaReservedMiB",
     )
     return {
+        "engine_id": engine_id,
         "ipc_version": 1,
         "capabilities": ["legacy_http", "socket_io", "client_device", "server_device", "pcm_v1"],
         "pid": os.getpid(),
@@ -71,7 +72,7 @@ def status(manager):
     }
 
 
-def load_vcc(config):
+def load_vcc(config, engine_id="vcc"):
     # Bound CPU work for short streaming blocks and offline ONNX export.
     # Keep a user-provided OpenMP or MKL policy and the parent process intact.
     if "MKL_NUM_THREADS" not in os.environ:
@@ -94,6 +95,8 @@ def load_vcc(config):
     # The public port is the origin seen by legacy HTTP and Socket.IO clients.
     sys.argv = [__file__, "--no-native-client", "--no-reload", "--skip-downloads",
                 "-p", str(config["public_port"])]
+    if engine_id == "rvc-official":
+        sys.argv.append("--official-only")
     for flag, filename in weights.items():
         sys.argv.extend(["--" + flag, str(base / filename)])
 
@@ -104,7 +107,11 @@ def load_vcc(config):
     # a request thread after Beatrice inference can stall the Windows loader.
     # Import on the Worker main thread before serving a mixed library. This
     # neither selects a slot nor loads any additional model weights.
-    if os.environ.get("VC_CHECK_RVC_IMPORTS") == "1":
+    if engine_id == "rvc-official":
+        if os.environ.get("VC_CHECK_RVC_IMPORTS") == "1":
+            from voice_changer.RVC.backend.upstream import load_upstream_module
+            load_upstream_module("infer.rtrvc")
+    elif os.environ.get("VC_CHECK_RVC_IMPORTS") == "1":
         # An empty library otherwise skips native dependencies used on first load.
         importlib.import_module("voice_changer.RVC.backend.legacy")
     elif sys.platform == "win32" and any(
@@ -118,13 +125,13 @@ def load_vcc(config):
     return MMVCServerSIO.app_socketio, manager, MMVCServerSIO.app_fastapi.state.audio
 
 
-def main():
+def main(engine_id="vcc"):
     # The startup reply has its own pipe. Redirect stdout before any library
     # imports, including native code which writes directly to file descriptor 1.
     reply = os.fdopen(os.dup(1), "w", encoding="ascii")
     os.dup2(2, 1)
     config = json.loads(sys.stdin.buffer.readline(16384))
-    if config["ipc_version"] != 1:
+    if config["ipc_version"] != 1 or config.get("engine_id", "vcc") != engine_id:
         raise SystemExit("Unsupported Host IPC")
     if sys.platform == "win32":
         join_job(config["job"])
@@ -133,7 +140,7 @@ def main():
     from starlette.datastructures import Headers
     from starlette.responses import JSONResponse, Response
 
-    vcc, manager, audio = load_vcc(config)
+    vcc, manager, audio = load_vcc(config, engine_id)
     from restapi.pcm import serve_audio
     from voice_changer.model_library import ModelLibrary
 
@@ -165,7 +172,7 @@ def main():
                 if sampling.locked():
                     return await Response(status_code=503)(scope, receive, send)
                 async with sampling:
-                    snapshot = await asyncio.to_thread(status, manager)
+                    snapshot = await asyncio.to_thread(status, manager, engine_id)
                 return await JSONResponse(snapshot)(scope, receive, send)
             scope["headers"] = [(k, v) for k, v in scope["headers"] if k != b"x-vcc-token"]
         await vcc(scope, receive, send)
@@ -184,7 +191,7 @@ def main():
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         with reply:
-            print(json.dumps({"ipc_version": 1, "pid": os.getpid(),
+            print(json.dumps({"ipc_version": 1, "engine_id": engine_id, "pid": os.getpid(),
                               "port": listener.getsockname()[1]}), file=reply)
         server.run(sockets=[listener])
 

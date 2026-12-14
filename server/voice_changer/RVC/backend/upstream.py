@@ -9,10 +9,7 @@ import resampy
 import torch
 
 from mods.log_control import VoiceChangaerLogger
-from downloader.WeightDownloader import (
-    ensureRvcUpstreamAssets,
-    rvcUpstreamAssetsPresent,
-)
+from downloader.WeightDownloader import rvcUpstreamAssetsPresent
 from voice_changer.RVC.backend.base import RvcBackendConfig, RvcInferenceRequest
 from voice_changer.RVC.backend.device import resolve_torch_device
 from voice_changer.RVC.backend.config_mapping import (
@@ -94,18 +91,10 @@ class UpstreamRvcBackend:
             raise RvcModelLoadError(f"RVC model not found: {model_path}")
         hubert_path = self._hubert_path()
         if not rvcUpstreamAssetsPresent(self.config.params):
-            if not getattr(self.config.params, "allow_downloads", True):
-                raise RvcModelLoadError(
-                    "Official Transformers HuBERT assets are missing and downloads "
-                    f"are disabled: {hubert_path}"
-                )
-            try:
-                ensureRvcUpstreamAssets(self.config.params)
-            except Exception as exc:
-                raise RvcModelLoadError(
-                    "Unable to prepare Official Transformers HuBERT assets: "
-                    f"{exc}"
-                ) from exc
+            raise RvcModelLoadError(
+                f"Official Transformers HuBERT files missing or invalid: {hubert_path}. "
+                "Prepare them before loading this model."
+            )
 
         self.device = resolve_torch_device(self.settings.gpu)
         gpu_name = (

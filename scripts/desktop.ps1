@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Build')][string]$Action,
     [switch]$ServerOnly, [switch]$ClientOnly, [switch]$NativeOnly, [switch]$DryRun,
-    [switch]$Offline, [switch]$LauncherOnly, [switch]$PluginOnly, [switch]$RuntimeOnly,
+    [switch]$NativeServer, [switch]$PythonLauncher, [switch]$OfficialOnly, [switch]$Bundle,
+    [switch]$Lightweight, [switch]$Offline, [switch]$LauncherOnly, [switch]$PluginOnly, [switch]$RuntimeOnly,
     [string]$WheelDir, [string]$WheelLock,
     [ValidateRange(1, 65535)][int]$Port = 18888,
     [string]$DataDir, [string]$ProfileDir,
@@ -182,26 +183,56 @@ try {
         throw '-Browser is a separate launch mode.'
     }
     if ($portable -and $Action -eq 'Build') { throw 'Build requires a source checkout.' }
-    if ($Action -eq 'Build' -and ($Browser -or $ProfileDir -or $DataDir -or $Hidden -or $DenyMedia -or $PSBoundParameters.ContainsKey('Port'))) {
+    if ($Action -eq 'Build' -and ($Browser -or $ProfileDir -or ($DataDir -and !$Bundle) -or $Hidden -or $DenyMedia -or $PSBoundParameters.ContainsKey('Port'))) {
         throw 'Use Start.bat for launch options.'
     }
-    if ($PSBoundParameters.ContainsKey('WheelDir') -and (!$WheelDir -or !($Offline -or $PluginOnly))) {
+    if ($PythonLauncher) {
+        if ($Bundle -or $NativeServer -or $LauncherOnly) { throw 'Use -PythonLauncher alone.' }
+        $LauncherOnly = $true
+    }
+    if ($NativeServer) {
+        if ($LauncherOnly -or $Bundle) { throw 'Use -NativeServer alone.' }
+        $LauncherOnly = $true
+    }
+    if ($Bundle) {
+        if ($Action -ne 'Build' -or ($Bundle -and $NativeServer) -or $ServerOnly -or $ClientOnly -or
+            $NativeOnly -or $OfficialOnly -or $Lightweight -or $Offline -or $LauncherOnly -or $PluginOnly -or
+            $RuntimeOnly -or $WheelDir -or $WheelLock) { throw 'Use one dedicated build target at a time.' }
+        $stampName = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+        if (!$DataDir) { throw 'Use Build.bat -Bundle -DataDir <installed launcher data folder>.' }
+        $output = Join-Path $root "dist/bundle-$stampName/voice-changer-offline.zip"
+        Write-Host "Local migration bundle: $output"
+        if ($DryRun) { exit 0 }
+        & '.venv/Scripts/python.exe' -E -s -B scripts/vcctl.py bundle export --data-dir $DataDir --out $output --offline --no-input --json
+        exit $LASTEXITCODE
+    }
+    if ($PSBoundParameters.ContainsKey('WheelDir') -and (!$WheelDir -or !($Offline -or $PluginOnly -or $OfficialOnly))) {
         throw 'Use -WheelDir with Build.bat -Offline or -PluginOnly.'
     }
     if ($PSBoundParameters.ContainsKey('WheelLock') -and (!$WheelLock -or !$WheelDir)) {
         throw 'Use -WheelLock only with -WheelDir.'
     }
-    $offlineTargets = @($Offline, $LauncherOnly, $PluginOnly, $RuntimeOnly | Where-Object { $_ })
+    $offlineTargets = @($Lightweight, $Offline, $LauncherOnly, $PluginOnly, $OfficialOnly, $RuntimeOnly | Where-Object { $_ })
     if ($offlineTargets.Count) {
         if ($Action -ne 'Build' -or $ServerOnly -or $ClientOnly -or $NativeOnly -or
             $offlineTargets.Count -ne 1) {
-            throw 'Choose one Build.bat target: -Offline, -LauncherOnly, -PluginOnly or -RuntimeOnly.'
+            throw 'Choose one Build.bat target: -Lightweight, -Offline, -LauncherOnly, -PluginOnly, -OfficialOnly or -RuntimeOnly.'
         }
-        $target = if ($LauncherOnly) { 'launcher' } elseif ($PluginOnly) { 'plugin' } elseif ($RuntimeOnly) { 'runtime' } else { 'all' }
-        $output = Join-Path $root ("dist/offline-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-        Write-Host "Offline build ($target): $output"
+        $target = if ($OfficialOnly) { 'official' } elseif ($Lightweight) { 'lightweight' } elseif ($LauncherOnly) { 'launcher' } elseif ($PluginOnly) { 'plugin' } elseif ($RuntimeOnly) { 'runtime' } else { 'all' }
+        $prefix = if ($PythonLauncher) { 'python-launcher' } elseif ($LauncherOnly) { 'native-server' } elseif ($Lightweight) { 'lightweight' } else { 'offline' }
+        $output = Join-Path $root ("dist/$prefix-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        if ($Lightweight) { Write-Host "Lightweight build ($target): $output" }
+        else { Write-Host "Offline build ($target): $output" }
+        $nativeGui = !$PythonLauncher -and ($Lightweight -or $LauncherOnly -or $Offline)
+        if ($nativeGui) { Write-Host 'Windows GUI: VoiceChangerServer.exe' }
+        if ($PythonLauncher) { Write-Host 'Optional Python GUI: scripts/server_gui.py' }
         if ($DryRun) { exit 0 }
+        if ($nativeGui) {
+            & "$PSScriptRoot/build-server.ps1" -Target $target -OutputDirectory $output -WheelDir $WheelDir -WheelLock $WheelLock
+            exit $LASTEXITCODE
+        }
         $options = @()
+        if ($PythonLauncher) { $options += '--python-gui' }
         if ($WheelDir) { $options += @('--wheel-dir', $WheelDir) }
         if ($WheelLock) { $options += @('--wheel-lock', $WheelLock) }
         & '.venv/Scripts/python.exe' -E -s -B 'scripts/build_offline.py' $target $output @options
@@ -224,10 +255,15 @@ try {
         }
         $output = Join-Path $root ("dist/windows-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         Write-Host "Output: $output"
-        if ($withServer) { Write-Host 'Server: vcclient-windows-cuda.zip (Host + Worker)' }
+        if ($withServer) { Write-Host 'Server: voice-changer-server-native-windows-x64.zip + VCC + Official RVC' }
         if ($withNative) { Write-Host "Native: $nativeZip (C++ Release + licenses)" }
         if ($withClient) { Write-Host 'Client: voice-changer-client.exe + NSIS installer' }
-        if (!$DryRun) { New-Item -ItemType Directory -Path $output | Out-Null }
+        if (!$DryRun) {
+            if ($withServer) {
+                & "$PSScriptRoot/build-server.ps1" -Target lightweight -OutputDirectory $output
+                if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            } else { New-Item -ItemType Directory -Path $output | Out-Null }
+        }
     } else {
         if (!$ClientOnly) { Write-Host "Host + Worker: $url" }
         if ($Browser) { Write-Host "Browser: $url" }
@@ -238,22 +274,21 @@ try {
     if ($DryRun) {
         if ($Action -eq 'Start' -and $withClient) {
             if ($portable -and $missing) { throw "Missing Client: $exe" }
-            if ($missing -or $stale) { Write-Host 'Client action: build EXE only' }
+            if ($missing) { Write-Host 'Client action: run Build.bat -ClientOnly first' }
             else { Write-Host 'Client action: reuse existing EXE' }
         }
         exit 0
     }
-    if ($withClient -and ($Action -eq 'Build' -or $missing -or $stale)) {
-        if ($portable) { throw "Missing Client: $exe" }
+    if ($Action -eq 'Start' -and $withClient) {
+        if ($missing) { throw "Missing Client: $exe. Run Build.bat -ClientOnly separately." }
+        if ($stale) { Write-Host 'Using existing Client. To update it, run Build.bat -ClientOnly.' }
+    }
+    if ($withClient -and $Action -eq 'Build') {
         Build-DesktopClient
     }
     if ($Action -eq 'Build') {
         if ($withNative) { Build-NativeClient }
-        if ($withServer) {
-            & $bootstrap -Action build --output (Join-Path $output 'vcclient-windows-cuda.zip')
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        }
-        $hashes = Get-ChildItem -LiteralPath $output -File | ForEach-Object {
+        $hashes = Get-ChildItem -LiteralPath $output -File | Where-Object Name -ne 'SHA256SUMS' | ForEach-Object {
             (Get-VCFileSha256 $_.FullName) + '  ' + $_.Name
         }
         Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS') -Value $hashes -Encoding ASCII

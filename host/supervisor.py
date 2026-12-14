@@ -16,7 +16,8 @@ import httpx
 
 # Only explicitly registered entry points are executable. A manifest can
 # narrow the protocol features of an adapter, never specify an arbitrary command.
-ADAPTERS = {"vcc": ("vcc_worker.py", {"client_device", "server_device", "legacy_http", "socket_io", "pcm_v1"})}
+FEATURES = frozenset({"client_device", "server_device", "legacy_http", "socket_io", "pcm_v1"})
+ADAPTERS = {"vcc": ("vcc_worker.py", FEATURES), "rvc-official": ("official_worker.py", FEATURES)}
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,7 @@ class Supervisor:
             token = secrets.token_hex(32)
             stage = "worker_startup"
             process.stdin.write(json.dumps({
+                "engine_id": self.manifest["engine_id"],
                 "ipc_version": 1, "job": job.name if job else None, "token": token,
                 "public_port": cfg.port, "pretrain_dir": str(cfg.pretrain_dir),
             }).encode("ascii") + b"\n")
@@ -172,7 +174,8 @@ class Supervisor:
             async with asyncio.timeout(120):
                 reply = json.loads(await process.stdout.readline())
                 stage = "worker_protocol"
-                if (reply["ipc_version"] != 1 or type(reply["port"]) is not int
+                if (reply.get("engine_id", "vcc") != self.manifest["engine_id"]
+                        or reply["ipc_version"] != 1 or type(reply["port"]) is not int
                         or not 0 < reply["port"] <= 65535
                         or type(reply["pid"]) is not int or reply["pid"] < 1):
                     raise ValueError("Invalid startup reply")
@@ -233,7 +236,8 @@ class Supervisor:
         response.raise_for_status()
         snapshot = response.json()
         features = snapshot.get("capabilities", [])
-        if (not isinstance(features, list) or not all(isinstance(c, str) for c in features)
+        if (snapshot.get("engine_id", "vcc") != self.manifest["engine_id"]
+                or not isinstance(features, list) or not all(isinstance(c, str) for c in features)
                 or snapshot["ipc_version"] != 1 or snapshot["pid"] != self.pid
                 or "ready" not in snapshot["model"]):
             raise ValueError("Mismatched worker")

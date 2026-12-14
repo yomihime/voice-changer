@@ -85,6 +85,18 @@ class SettingsTests(unittest.TestCase):
                 path.write_text(json.dumps(data), encoding="utf-8-sig")
                 self.assertEqual(runtime.read_settings(root), runtime.Settings(port=19001, theme=2))
 
+    def test_qt_preserves_native_server_close_preference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / ".runtime/server-gui/settings.json"
+            path.parent.mkdir(parents=True)
+            path.write_text('{"nativeTray":false,"skipDownloads":false}', encoding="utf-8-sig")
+            runtime.save_settings(root, runtime.Settings(language=2))
+            saved = json.loads(path.read_bytes())
+            self.assertIs(saved["nativeTray"], False)
+            self.assertIs(saved["skipDownloads"], True)
+            self.assertEqual(saved["language"], 2)
+
     def test_settings_roundtrip_and_old_bom(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -93,6 +105,8 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(runtime.read_settings(root), settings)
             path = root / ".runtime/server-gui/settings.json"
             contents = path.read_text()
+            path.write_text(contents.replace('"skipDownloads": true', '"skipDownloads": false'))
+            self.assertTrue(runtime.read_settings(root).skip_downloads)
             self.assertIn('"bindLan": true', contents)
             path.write_text(contents, encoding="utf-8-sig")
             self.assertEqual(runtime.read_settings(root), settings)
@@ -263,7 +277,7 @@ class ControllerTests(unittest.TestCase):
         with patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 18888)), \
                 patch.object(runtime, "_process_library", return_value=library), \
                 patch.object(runtime.subprocess, "Popen", return_value=process) as launch:
-            state = self.controller.start(runtime.Settings(18888, True, True, False))
+            state = self.controller.start(runtime.Settings(18888, True, False, False))
         self.assertEqual(state.kind, "Starting")
         self.assertTrue(self.controller.running)
         arguments, options = launch.call_args
