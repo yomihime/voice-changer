@@ -24,6 +24,7 @@ LRESULT App::receive(UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     switch (msg) {
+    case desktop::activate: action(Restore); return 0;
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(l);
         RECT rect{0,0,MulDiv(900,dpi,96),MulDiv(600,dpi,96)};
@@ -170,6 +171,9 @@ int exercise(App& app, const fs::path& output) {
             }
         }
         if (page==Panel && app.buttons.at(Toggle).enabled) return 15;
+        if (!app.buttons.at(OpenClient).enabled ||
+            (page==Components && (!app.buttons.at(GetEngine).enabled || app.buttons.at(Install).enabled)) ||
+            (page==About && (!app.buttons.at(ManageApps).enabled || !app.buttons.at(CheckUpdates).enabled))) return 23;
         SelectObject(dc,old);
         if (!output.empty()) {
             auto path=output / (std::to_wstring(page) + L"-" + std::to_wstring(lang) +
@@ -213,10 +217,9 @@ int exercise(App& app, const fs::path& output) {
     return 0;
 }
 int mainWindow(HINSTANCE instance, int show) {
+    desktop::Instance guard;
     App app;
-    wchar_t exe[32768]{};
-    GetModuleFileNameW(nullptr,exe,DWORD(std::size(exe)));
-    app.bin=app.cli.root=fs::path(exe).parent_path();
+    app.bin=app.cli.root=app.desktopApp.root;
     int count=0, port=0;
     auto args=CommandLineToArgvW(GetCommandLineW(),&count);
     fs::path render;
@@ -231,6 +234,10 @@ int mainWindow(HINSTANCE instance, int show) {
         else return 2;
     }
     LocalFree(args);
+    if (!app.test) {
+        auto state=guard.enter(app.desktopApp);
+        if(state!=desktop::Start::Run) return desktop::redirect(app.desktopApp,state);
+    }
     WNDCLASSW cls{};
     cls.hInstance=instance;
     cls.lpszClassName=L"VCNativeServer";
@@ -249,6 +256,7 @@ int mainWindow(HINSTANCE instance, int show) {
         DestroyWindow(app.win);
         return code;
     }
+    guard.attach(app.win);
     ShowWindow(app.win,show);
     MSG message{};
     while (GetMessageW(&message,nullptr,0,0)>0) {

@@ -11,10 +11,12 @@
 
 > **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
 
-C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/native/README.md#リアルタイムモード)もご覧ください。
+C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/native/README.md#リアルタイムモード)もご覧ください。
 
 ソース版では `git submodule update --init client/frontend` で独立したクライアントを取得します。
-ルートの **Start.bat** をダブルクリックすると、ローカル Host と VCC Worker を起動し、Tauri Client を開きます。
+**配布用のデスクトップ ZIP** では、展開先の `Start.bat` で C++ クライアントとサーバー管理画面を開きます。準備が済んだら管理画面からサービスを起動します。[アプリの追加と更新](desktop-updates.md)も参照してください。
+
+以下は **ソース版** の操作です。リポジトリ直下の **Start.bat** をダブルクリックすると、ローカル Host と VCC Worker を起動し、Tauri Client を開きます。
 変換開始は Client 側で行います。Client を閉じてもサーバーは動作を続けます。
 起動したコンソールで **Enter** を押すと、そのコンソールが起動した Host と Worker が終了します。
 
@@ -30,7 +32,8 @@ C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動で�
 | `Start.bat -Browser` | Host と上流互換 UI をブラウザーで開く |
 | `Start.bat -DryRun` | 起動先を表示。ダウンロードや起動は行わない |
 | `Build.bat` | サーバー ZIP、C++ 版 ZIP、Tauri 版の EXE とインストーラーをまとめて作成 |
-| `Build.bat -NativeOnly` | C++ 版のポータブル ZIP と SHA-256 一覧のみを作成 |
+| `Build.bat -Desktop` | C++ 版のデスクトップ ZIP、単体 ZIP、エンジン、署名付き一覧、SHA-256 を作成 |
+| `Build.bat -NativeOnly` | C++ クライアントの ZIP、署名付き一覧と SHA-256 を作成 |
 
 ポートに既存の Host または互換 VCC が応答する場合、識別後にそのまま利用します。既存サービスの停止操作は行いません。
 別のサービスが使用中の場合は終了コード 2 で停止します。Host は IPv4 ループバック専用です。
@@ -106,7 +109,7 @@ npm run dev
 ```
 
 接続設定と必要な Node 環境は新リポジトリの README を参照してください。
-ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/TAURI.md) を参照してください。
+ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/TAURI.md) を参照してください。
 
 ## Voice Changer Server GUI
 
@@ -312,6 +315,8 @@ CLI では `resources plan` で配布元、サイズ、SHA-256、キャッシュ
 
 | ファイル | 内容 |
 | --- | --- |
+| `voice-changer-desktop-windows-x64.zip` | C++ クライアントとサーバー管理画面、共通の起動用 BAT |
+| `desktop.json` | 単体 ZIP とエンジンを取得・検証するための署名付き一覧 |
 | `voice-changer-server-native-windows-x64.zip` | C++ 版の管理画面、Host、管理ツール |
 | `vcc-engine-…zip`、`rvc-official-engine-…zip` | 各エンジンのコードと依存関係の定義 |
 | `voice-changer-native-windows-x64.zip` | C++ 版の `VoiceChangerNative.exe` と `licenses/VoiceChangerNative/` 内のライセンス・第三者表記 |
@@ -328,6 +333,7 @@ CLI では `resources plan` で配布元、サイズ、SHA-256、キャッシュ
 対象を絞る場合は、サーバーだけなら `-ServerOnly`、C++ 版だけなら `-NativeOnly`、Tauri 版だけなら `-ClientOnly` を指定します。`-DryRun` は出力予定を表示するだけです。
 
 ```bat
+Build.bat -Desktop
 Build.bat -ServerOnly
 Build.bat -NativeOnly
 Build.bat -ClientOnly

@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Build')][string]$Action,
     [switch]$ServerOnly, [switch]$ClientOnly, [switch]$NativeOnly, [switch]$DryRun,
-    [switch]$NativeServer, [switch]$PythonLauncher, [switch]$OfficialOnly, [switch]$Bundle,
+    [switch]$NativeServer, [switch]$PythonLauncher, [switch]$OfficialOnly, [switch]$Bundle, [switch]$Desktop,
     [switch]$Lightweight, [switch]$Offline, [switch]$LauncherOnly, [switch]$PluginOnly, [switch]$RuntimeOnly,
     [string]$WheelDir, [string]$WheelLock,
     [ValidateRange(1, 65535)][int]$Port = 18888,
@@ -111,6 +111,14 @@ function Build-NativeClient {
     [IO.File]::Move("$target.partial", $target)
 }
 
+function Complete-DesktopPackages {
+    $options = @()
+    if ($Desktop -or ($withNative -and $withServer)) { $options += '--combined' }
+    if ($Offline) { $options += '--offline' }
+    & "$PSScriptRoot/build-center.ps1" -OutputDirectory $output -Options $options
+    if ($LASTEXITCODE) { throw 'Desktop packaging failed.' }
+}
+
 function Build-DesktopClient {
     $versions = Get-Content -Raw -LiteralPath 'scripts/runtime-versions.json' | ConvertFrom-Json
     $node = Join-Path $root ".runtime/node-$($versions.node.version)-win-x64"
@@ -174,6 +182,11 @@ function Build-DesktopClient {
 }
 
 try {
+    $withNative = $false
+    $withServer = $false
+    if ($Desktop -and ($Action -ne 'Build' -or $ClientOnly -or $ServerOnly -or $NativeOnly -or
+        $NativeServer -or $PythonLauncher -or $OfficialOnly -or $Bundle -or $Lightweight -or $Offline -or
+        $LauncherOnly -or $PluginOnly -or $RuntimeOnly)) { throw 'Use Build.bat -Desktop alone.' }
     if ($NativeOnly -and $Action -ne 'Build') { throw 'Use Build.bat -NativeOnly or StartClient.bat.' }
     if (($ServerOnly -and $ClientOnly) -or ($NativeOnly -and ($ClientOnly -or $ServerOnly))) {
         throw 'Choose only one of -ServerOnly, -ClientOnly or -NativeOnly.'
@@ -229,6 +242,8 @@ try {
         if ($DryRun) { exit 0 }
         if ($nativeGui) {
             & "$PSScriptRoot/build-server.ps1" -Target $target -OutputDirectory $output -WheelDir $WheelDir -WheelLock $WheelLock
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Complete-DesktopPackages
             exit $LASTEXITCODE
         }
         $options = @()
@@ -241,7 +256,7 @@ try {
     if ($ClientOnly -and $DataDir) { throw '-DataDir is a server option.' }
     if ($ServerOnly -and ($ProfileDir -or $Hidden -or $DenyMedia)) { throw 'Client options require a Client.' }
     if ($portable -and !$ClientOnly -and !(Test-Path -LiteralPath $exe)) { $ServerOnly = $true }
-    $withClient = !$ServerOnly -and !$NativeOnly -and !$Browser
+    $withClient = !$Desktop -and !$ServerOnly -and !$NativeOnly -and !$Browser
     $withNative = $Action -eq 'Build' -and !$ServerOnly -and !$ClientOnly
     $withServer = !$ClientOnly -and !$NativeOnly
     if ($Action -eq 'Start' -and $Port -eq 80) { throw 'Choose a port other than HTTP default port 80.' }
@@ -257,6 +272,7 @@ try {
         Write-Host "Output: $output"
         if ($withServer) { Write-Host 'Server: voice-changer-server-native-windows-x64.zip + VCC + Official RVC' }
         if ($withNative) { Write-Host "Native: $nativeZip (C++ Release + licenses)" }
+        if ($withServer -and $withNative) { Write-Host "Desktop: voice-changer-desktop-windows-x64.zip + desktop.json" }
         if ($withClient) { Write-Host 'Client: voice-changer-client.exe + NSIS installer' }
         if (!$DryRun) {
             if ($withServer) {
@@ -288,6 +304,7 @@ try {
     }
     if ($Action -eq 'Build') {
         if ($withNative) { Build-NativeClient }
+        if ($withNative -or $withServer) { Complete-DesktopPackages }
         $hashes = Get-ChildItem -LiteralPath $output -File | Where-Object Name -ne 'SHA256SUMS' | ForEach-Object {
             (Get-VCFileSha256 $_.FullName) + '  ' + $_.Name
         }

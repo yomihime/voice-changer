@@ -30,9 +30,10 @@ inline void App::draw(Surface s, int width, int height) {
     s.box(22,height-70,10,10,live ? 0x67e6bc : 0x97acbc,5);
     s.label(41,height-80,140,29,status,0xe5f5fc,14,600);
     s.label(22,height-54,155,29,address,0xa6c5d7,14);
-    s.label(x,20,w-245,48,name(page),p.ink,27,650);
-    s.label(x+w-245,27,245,36,events ? L"API v1   /   WebSocket" :
+    s.label(x,20,w-401,48,name(page),p.ink,27,650);
+    s.label(x+w-401,27,210,36,events ? L"API v1   /   WebSocket" :
         tr(L"本机服务",L"ローカルサーバー",L"Local server"),p.muted,14,500,DT_RIGHT);
+    button(OpenClient,x+w-174,24,174,Soft);
     int bottom = height - 64;
     auto card = [&](int y, int h) { s.box(x,y,w,h,p.paper,16,p.line); };
     auto heading = [&](int y,const Text& value,int span = 0) {
@@ -110,8 +111,9 @@ inline void App::draw(Surface s, int width, int height) {
             button(Folder,x+w-169,164,148,Outline,!busy());
         }
         card(230,180);
-        heading(243,engine,w-201);
-        button(Install,x+w-169,244,148,Primary,available);
+        heading(243,engine,w-365);
+        button(Install,x+w-327,244,148,Outline,available);
+        button(GetEngine,x+w-169,244,148,Primary);
         desc(276,rows(engines).empty() ? tr(L"可先启动 Host，再安装本地引擎包。",L"エンジンなしで Host を起動できます。",L"Host can start without an engine.") : rows(engines),w-205);
         int bw = (w-71)/4;
         button(SelectEngine,x+20,312,bw,Outline,available && engines.size() > 1);
@@ -164,8 +166,10 @@ inline void App::draw(Surface s, int width, int height) {
         } else {
             heading(98,title);
             desc(133,L"Windows x64   /   Win32   /   WinHTTP   /   nlohmann/json 3.12.0");
-            button(ProjectLicense,x+20,171,161,showThird ? Outline : Soft,true,L"Voice Changer");
-            button(Notices,x+191,171,161,showThird ? Soft : Outline,true,L"nlohmann/json");
+            button(ProjectLicense,x+20,171,145,showThird ? Outline : Soft,true,L"Voice Changer");
+            button(Notices,x+174,171,145,showThird ? Soft : Outline,true,L"nlohmann/json");
+            button(ManageApps,x+w-326,171,132);
+            button(CheckUpdates,x+w-185,171,165,Soft);
         }
     }
     s.label(x,height-54,w-(cancelable ? 111 : 0),42,(busy() ? L"…  " : L"") + message + progress,
