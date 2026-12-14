@@ -14,7 +14,7 @@ from qfluentwidgets import FluentIcon, InfoBar, InfoBarPosition, MessageBox, The
 
 from .diagnostics import repair_available, run_diagnostic, sample_system, scan_environment
 from .i18n import Message
-from .runtime import EndpointState, Settings, ServerController, probe_endpoint, read_settings, save_settings
+from .runtime import AudioSnapshot, EndpointState, Settings, ServerController, probe_endpoint, read_settings, save_settings
 from .view import ServerWindowView
 
 
@@ -94,7 +94,12 @@ class ServerWindow(ServerWindowView):
             self.owner_value.setText("由控制台管理")
             self._service_labels(EndpointState("VCClientReady", 18888, True, worker="ready",
                                                host_pid=4260, worker_pid=6184, mean_ms=31.8,
-                                               p95_ms=46.2, failures=0, allocated_mib=1824), True)
+                                               p95_ms=46.2, failures=0, allocated_mib=1824,
+                                               audio=AudioSnapshot(busy=True, transport="pcm-v1", blocks=214,
+                                                                   input_dropped=0, server_processing_ms=40.1,
+                                                                   audio_roundtrip_ms=46.2, server_rtf=.20,
+                                                                   link_rtf=.23, host_queue_ms=0.1, worker_queue_ms=0.3,
+                                                                   playback_queue_ms=60.0)), True)
             self.model_value.setText(Message("槽位 {0} · 已加载", 10))
             self.device_value.setText("CUDA:0")
             self.start_button.hide()
@@ -271,6 +276,7 @@ class ServerWindow(ServerWindowView):
             theme=self.theme_combo.currentIndex(),
         )
         self._endpoint = None
+        self._audio_labels(AudioSnapshot())
         self.mode_value.setText("局域网兼容" if lan else "仅本机")
         self.address_value.setText(f"127.0.0.1:{self.settings.port}")
         self._save()
@@ -310,6 +316,8 @@ class ServerWindow(ServerWindowView):
                     self._update_controls()
 
         def failed(message):
+            if probe:
+                self._audio_labels(AudioSnapshot())
             if background:
                 if background == "scanning":
                     self.check_note.setText(Message("扫描失败  ·  {0}", message))
@@ -439,6 +447,20 @@ class ServerWindow(ServerWindowView):
             label.setText("—" if value is None else fmt.format(value))
         self.host_value.setText(host)
         self.worker_value.setText(worker)
+        self._audio_labels(state.audio)
+
+    def _audio_labels(self, audio):
+        if audio.busy:
+            transport = {"pcm-v1": "PCM / WebSocket", "http": "HTTP"}.get(audio.transport, "—")
+            summary = Message("会话占用中  ·  {0}  ·  已处理 {1} 块  ·  输入丢块 {2}", transport,
+                              audio.blocks if audio.blocks is not None else "—",
+                              audio.input_dropped if audio.input_dropped is not None else "—")
+        else:
+            summary = "音频会话空闲" if audio.busy is False else "音频统计暂不可用"
+        self.audio_summary.setText(summary)
+        for key, label in self.audio_values.items():
+            value = getattr(audio, key)
+            label.setText("—" if value is None else f"{value:.1f} ms" if key.endswith("_ms") else f"{value:.3f}")
 
     def _owns_endpoint(self):
         state = self._endpoint
@@ -592,6 +614,7 @@ class ServerWindow(ServerWindowView):
         self._ready = False
         self._endpoint = None
         self._last_state = None
+        self._audio_labels(AudioSnapshot())
         self.status_title.setText("正在停止服务")
         self.status_detail.setText("正在等待服务退出并释放资源。")
         self.status_badge.setText("●  停止中")

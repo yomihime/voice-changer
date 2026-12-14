@@ -103,8 +103,9 @@ class MMVC_Rest:
             restHello = MMVC_Rest_Hello()
             app_fastapi.include_router(restHello.router)
             restVoiceChanger = MMVC_Rest_VoiceChanger(voiceChangerManager)
+            app_fastapi.state.audio = restVoiceChanger
             app_fastapi.include_router(restVoiceChanger.router)
-            fileUploader = MMVC_Rest_Fileuploader(voiceChangerManager)
+            fileUploader = MMVC_Rest_Fileuploader(voiceChangerManager, restVoiceChanger)
             app_fastapi.include_router(fileUploader.router)
 
             cls._instance = app_fastapi

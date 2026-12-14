@@ -128,6 +128,35 @@ class SettingsTests(unittest.TestCase):
 
 
 class EndpointTests(unittest.TestCase):
+    def test_audio_snapshots_ignore_invalid_and_stale_samples(self):
+        session = {"busy": True, "transport": "pcm-v1", "metrics": {
+            "server_processing_ms": 45.2, "audio_roundtrip_ms": 50.1, "server_rtf": .23, "link_rtf": .25,
+            "worker_queue_ms": 0, "host_queue_ms": -1, "playback_queue_ms": 60, "monitor_queue_ms": None,
+            "blocks": 32, "input_dropped": 0}}
+        payload = {"service_id": "voice-changer-host", "api_version": 1, "instance_id": "fixture",
+                   "worker": {"state": "ready"}, "model": {"ready": True}, "audio_session": session}
+
+        def probe():
+            with Endpoint(payload) as endpoint:
+                return runtime.probe_endpoint(endpoint.port, host_first=True).audio
+
+        self.assertEqual(probe(), runtime.AudioSnapshot(
+            busy=True, transport="pcm-v1", blocks=32, input_dropped=0, server_processing_ms=45.2,
+            audio_roundtrip_ms=50.1, server_rtf=.23, link_rtf=.25, worker_queue_ms=0, playback_queue_ms=60))
+        payload["worker"]["telemetry_fresh"] = False
+        self.assertEqual(probe(), runtime.AudioSnapshot())
+        payload["worker"] = {"state": "ready", "error": "telemetry_unavailable"}
+        self.assertEqual(probe(), runtime.AudioSnapshot())
+        payload["worker"] = {"state": "ready"}
+        session["busy"] = False
+        self.assertEqual(probe(), runtime.AudioSnapshot(busy=False))
+        session.update(busy=True, transport="unexpected", metrics={
+            "blocks": 1.25, "input_dropped": True, "link_rtf": "error", "server_rtf": float("nan"),
+            "audio_roundtrip_ms": float("inf")})
+        self.assertEqual(probe(), runtime.AudioSnapshot(busy=True))
+        payload["worker"] = {"state": "failed"}
+        self.assertEqual(probe(), runtime.AudioSnapshot())
+
     def test_host_snapshot_and_direct_server_fallback(self):
         payload = {"service_id": "voice-changer-host", "api_version": 1, "instance_id": "fixture",
                    "worker": {"state": "ready"}, "model": {"ready": True, "slot": 10, "device": "cuda:0"}}

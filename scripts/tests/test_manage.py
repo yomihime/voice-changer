@@ -115,6 +115,8 @@ class DistributionBoundaryTest(unittest.TestCase):
             keep = {
                 "server/MMVCServerSIO.py",
                 "host/__main__.py",
+                "host/pcm.py",
+                "server/restapi/pcm.py",
                 "server/vcc_worker.py",
                 "server/voice_changer/RVC/backend/hybrid.py",
                 "third_party/rvc/LICENSE",

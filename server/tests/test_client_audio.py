@@ -55,6 +55,47 @@ class AudioEpochTest(unittest.TestCase):
         self.assertTrue(self.api.tlock.acquire(blocking=False))
         self.api.tlock.release()
 
+    def test_socket_and_legacy_cannot_mix_histories(self):
+        samples = np.arange(128, dtype="<i2")
+        self.api.socket_audio("one", samples)
+        with self.assertRaises(AudioStreamBusyError):
+            self.api.socket_audio("two", samples)
+        self.assertEqual(self.api.test(self.frame()).status_code, 409)
+        self.assertEqual(self.api.reset_audio().status_code, 409)
+        self.api.legacy_until = 0
+        self.assertEqual(self.api.test(self.frame()).status_code, 200)
+        self.assertEqual(self.manager.reset_audio_stream.call_count, 2)
+        with self.assertRaises(AudioStreamBusyError):
+            self.api.socket_audio("one", samples)
+
+    def test_new_lease_requires_its_own_epoch(self):
+        one = SimpleNamespace(headers={"x-vcc-lease": "one"})
+        two = SimpleNamespace(headers={"x-vcc-lease": "two"})
+        epoch = self.api.reset_audio(one)["stream_epoch"]
+        self.assertEqual(self.api.test(self.frame(epoch, 1), two).status_code, 409)
+        self.assertEqual(self.api.test(self.frame(epoch, 1), one).status_code, 200)
+        self.assertEqual(self.api.test(self.frame(), two).status_code, 409)
+        self.assertEqual(self.api.test(self.frame()).status_code, 200)
+        self.assertEqual(self.manager.reset_audio_stream.call_count, 2)
+        self.assertEqual(self.api.test(self.frame(epoch, 2), one).status_code, 409)
+
+    def test_late_socket_cannot_steal_new_lease_or_clear_history(self):
+        owner = SimpleNamespace(headers={"x-vcc-lease": "current", "x-vcc-ipc": "1", "x-vcc-writer": "2"})
+        epoch = self.api.reset_audio(owner)["stream_epoch"]
+        with self.assertRaises(AudioStreamBusyError):
+            self.api.socket_audio("expired", np.zeros(128, dtype="<i2"), 1)
+        self.assertEqual(self.api.test(self.frame(epoch, 1), owner).status_code, 200)
+        self.manager.reset_audio_stream.assert_called_once()
+
+    def test_legacy_epoch_and_unversioned_writes_do_not_mix(self):
+        epoch = self.api.reset_audio()["stream_epoch"]
+        self.assertEqual(self.api.test(self.frame(epoch, 1)).status_code, 200)
+        self.assertEqual(self.api.test(self.frame()).status_code, 409)
+        self.assertEqual(self.api.test(self.frame(epoch, 2)).status_code, 200)
+        self.api.legacy_until = 0
+        self.assertEqual(self.api.test(self.frame()).status_code, 200)
+        self.assertEqual(self.api.test(self.frame(epoch, 3)).status_code, 409)
+
     def test_server_device_owns_its_stream_and_cannot_be_reset_by_client(self):
         self.manager.serverDevice.settings.serverAudioStated = 1
         self.assertEqual(self.api.reset_audio().status_code, 409)

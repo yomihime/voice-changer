@@ -6,8 +6,8 @@
 
 - [Windows のインストール・起動・パッケージ作成](windows-setup.md)
 - [VCClient の紹介と保守方針](../README.md)
-- [C++ 版のモデル管理・埋め込み設定・変声・録音](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md)
-- [Tauri 版の接続・音声設定](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/TAURI.md)
+- [C++ 版のモデル管理・埋め込み設定・変声・録音](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/native/README.md)
+- [Tauri 版の接続・音声設定](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/TAURI.md)
 - [サーバー管理画面の起動・表示言語・障害時の復旧](windows-setup.md#voice-changer-server-gui) / [ログ・環境チェックの詳細（中国語）](server-gui.md)
 
 ## 開発・保守する

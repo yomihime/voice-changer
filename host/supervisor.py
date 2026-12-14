@@ -14,6 +14,11 @@ from uuid import uuid4
 import httpx
 
 
+# Only explicitly registered entry points are executable. A manifest can
+# narrow the protocol features of an adapter, never specify an arbitrary command.
+ADAPTERS = {"vcc": ("vcc_worker.py", {"client_device", "server_device", "legacy_http", "socket_io", "pcm_v1"})}
+
+
 @dataclass(frozen=True)
 class Settings:
     instance_id: str
@@ -27,6 +32,8 @@ class Settings:
 
 def discover(directory):
     manifest = directory / "worker.json"
+    if manifest.is_symlink():
+        return None, "invalid_manifest"
     if not manifest.is_file():
         return None, None
     try:
@@ -35,14 +42,16 @@ def discover(directory):
             if len(raw) > 16384:
                 return None, "invalid_manifest"
             data = json.loads(raw)
-        # v1 only supports this entry. Never treat metadata as a command line.
+        if not isinstance(data, dict):
+            return None, "invalid_manifest"
+        adapter = ADAPTERS.get(data.get("engine_id"))
+        features = data.get("capabilities")
         if (
-            isinstance(data, dict) and data.get("engine_id") == "vcc"
-            and data.get("entry") == "vcc_worker.py"
+            adapter and data.get("entry") == adapter[0]
             and type(data.get("manifest_version")) is int and data["manifest_version"] == 1
             and type(data.get("ipc_version")) is int and data["ipc_version"] == 1
-            and isinstance(data.get("capabilities"), list)
-            and sorted(data["capabilities"]) == ["client_device", "legacy_http", "server_device", "socket_io"]
+            and isinstance(features, list) and features
+            and len(set(features)) == len(features) and set(features) <= adapter[1]
         ):
             entry = directory / data["entry"]
             if entry.is_file() and not entry.is_symlink():
@@ -73,6 +82,15 @@ class Supervisor:
         self.updated = None
         self.lock = asyncio.Lock()
 
+    @property
+    def capabilities(self):
+        if self.state != "ready":
+            return []
+        # IPC v1 workers predating capability negotiation only implement
+        # the original REST + Socket.IO transport.
+        runtime = self.telemetry.get("capabilities", ("legacy_http", "socket_io", "client_device", "server_device"))
+        return [c for c in self.manifest["capabilities"] if c in runtime]
+
     def snapshot(self):
         ready = self.state == "ready"
         available = self.manifest is not None
@@ -84,12 +102,12 @@ class Supervisor:
             "api_version": 1,
             "instance_id": self.config.instance_id,
             "pid": os.getpid(),
-            "capabilities": ["events", "worker_control"] + (
-                self.manifest["capabilities"] if ready else []
-            ),
+            "capabilities": ["events", "worker_control"] + self.capabilities,
             "engines": [{
-                "engine_id": "vcc", "installed": available, "ready": ready,
-                "capabilities": self.manifest["capabilities"] if available else [],
+                "engine_id": self.manifest["engine_id"] if available else "vcc",
+                "installed": available, "ready": ready,
+                "capabilities": self.capabilities,
+                "declared_capabilities": self.manifest["capabilities"] if available else [],
             }],
             "worker": {
                 "state": self.state, "generation": self.generation, "pid": self.pid,
@@ -212,7 +230,9 @@ class Supervisor:
         )
         response.raise_for_status()
         snapshot = response.json()
-        if (snapshot["ipc_version"] != 1 or snapshot["pid"] != self.pid
+        features = snapshot.get("capabilities", [])
+        if (not isinstance(features, list) or not all(isinstance(c, str) for c in features)
+                or snapshot["ipc_version"] != 1 or snapshot["pid"] != self.pid
                 or "ready" not in snapshot["model"]):
             raise ValueError("Mismatched worker")
         self.telemetry = snapshot

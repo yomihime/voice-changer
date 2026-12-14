@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ from uuid import uuid4
 import httpx
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
-from websockets.exceptions import InvalidStatus
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
 from host.gateway import AudioSession, Gateway
@@ -30,7 +31,41 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class SessionWriteTest(unittest.IsolatedAsyncioTestCase):
-    async def test_only_library_operations_require_serialization(self):
+    async def test_http_reset_fences_delayed_reply_without_blocking_new_stream(self):
+        from host.supervisor import Endpoint
+        endpoint = Endpoint(50001, "private")
+        worker = SimpleNamespace(endpoint=endpoint, config=SimpleNamespace(port=18888))
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        class DelayedFrame(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'{"ok":'
+                entered.set()
+                await finish.wait()
+                yield b'true}'
+
+        async def responder(request):
+            if request.url.query == b"delay":
+                return httpx.Response(200, stream=DelayedFrame())
+            return httpx.Response(200, stream=httpx.ByteStream(b'{"ok":true}'))
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(responder)) as upstream:
+            gateway = Gateway(worker, upstream)
+            gateway.session.acquire()
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=gateway), base_url="http://127.0.0.1:18888/api/v1/session/",
+                headers={"x-vcc-session": gateway.session.token},
+            ) as client:
+                pending = asyncio.create_task(client.post("test?delay"))
+                try:
+                    await asyncio.wait_for(entered.wait(), 1)
+                    self.assertEqual((await client.post("reset_audio")).status_code, 200)
+                    self.assertEqual((await client.post("test")).status_code, 200)
+                finally:
+                    finish.set()
+                self.assertEqual((await pending).status_code, 409)
+
+    async def test_changes_serialize_and_only_reset_or_settings_can_interrupt_audio(self):
         worker = SimpleNamespace(endpoint=object(), config=SimpleNamespace(port=18888))
         gateway = Gateway(worker, None)
         gateway.session.acquire()
@@ -53,9 +88,11 @@ class SessionWriteTest(unittest.IsolatedAsyncioTestCase):
                 in_flight = asyncio.create_task(client.post(pending + "?wait"))
                 try:
                     await asyncio.wait_for(entered.wait(), 1)
-                    for next_route in ("reset_audio", "test", "models", "update_settings"):
+                    # Check the second frame *before* invalidating the first
+                    # stream. A frame after reset belongs to a new stream.
+                    for next_route in ("test", "models", "reset_audio", "update_settings"):
                         reply = await client.post(next_route)
-                        expected = 409 if "models" in (pending, next_route) else 200
+                        expected = 200 if pending == "test" and next_route in ("reset_audio", "update_settings") else 409
                         self.assertEqual(reply.status_code, expected, (pending, next_route))
                 finally:
                     finish.set()
@@ -225,6 +262,9 @@ class HostTest(unittest.TestCase):
         self.assertFalse(busy())
         with connect(self.url.replace("http:", "ws:") + "/socket.io/?EIO=4&transport=websocket", proxy=None):
             self.assertTrue(busy())
+            self.assertEqual(self.http.post("/test").status_code, 409)
+            with self.assertRaises(InvalidStatus):
+                connect(self.url.replace("http:", "ws:") + "/socket.io/?EIO=4&transport=websocket", proxy=None)
             self.assertEqual(self.http.post("/api/v1/session/acquire", headers=expected).status_code, 409)
         self.assertTrue(busy())
 
@@ -266,6 +306,7 @@ class HostTest(unittest.TestCase):
         self.assertTrue((self.data / "stored_setting.json").is_file())
         self.assertTrue(self.http.get("/info").json()["clientCapabilities"]["audioEpoch"])
         self.check_model_session(state)
+        self.check_binary_session(state)
         self.assertIn("text/html", self.http.get("/").raise_for_status().headers["content-type"])
         self.assertEqual(self.http.get("/_vcc/status").status_code, 404)
         response = self.http.post("/upload_file", data={"filename": "fixture.txt"},
@@ -274,6 +315,11 @@ class HostTest(unittest.TestCase):
         self.assertEqual((self.data / "upload_dir/fixture.txt").read_bytes(), b"test")
         setting = self.http.post("/update_settings", data={"key": "passThrough", "val": "true"})
         self.assertTrue(setting.json()["passThrough"])
+        sio = "/socket.io/?EIO=4&transport="
+        self.assertTrue(self.http.get(sio + "polling").text.startswith("0{"))
+        with connect(self.url.replace("http:", "ws:") + sio + "websocket",
+                     proxy=None, origin=self.url) as ws:
+            self.assertTrue(ws.recv(timeout=5).startswith("0{"))
         epoch = self.http.post("/reset_audio").json()["stream_epoch"]
         # Reject a stale frame before the engine, with no audio inference.
         stale = self.http.post("/test", json={
@@ -284,14 +330,91 @@ class HostTest(unittest.TestCase):
         frame = {"timestamp": 2, "buffer": pcm, "stream_epoch": epoch, "sequence": 0}
         self.assertEqual(self.http.post("/test", json=frame).json()["changedVoiceBase64"], pcm)
         self.assertEqual(self.http.post("/test", json=frame).status_code, 409)
-        sio = "/socket.io/?EIO=4&transport="
-        self.assertTrue(self.http.get(sio + "polling").text.startswith("0{"))
-        with connect(self.url.replace("http:", "ws:") + sio + "websocket",
-                     proxy=None, origin=self.url) as ws:
-            self.assertTrue(ws.recv(timeout=5).startswith("0{"))
+        for route in ("reset_audio", "update_settings", "load_model", "update_model_info"):
+            self.assertEqual(self.http.post("/" + route).status_code, 409)
+        self.assertEqual(self.http.get(sio + "polling").status_code, 409)
+        self.assertEqual(self.http.post("/test", json=dict(frame, sequence=1)).status_code, 200)
         self.command("stop")
         self.wait("stopped")
         self.assertEqual(self.http.get("/info").status_code, 503)
+
+    def check_binary_session(self, state):
+        self.assertTrue(state["audio_session"]["binary_pcm"])
+        api = "/api/v1/session/"
+        identity = {"x-vcc-instance": self.instance, "x-vcc-generation": str(state["worker"]["generation"])}
+        token = self.http.post(api + "acquire", headers=identity).raise_for_status().json()["token"]
+        owner = {"x-vcc-session": token}
+        self.http.post(api + "update_settings", headers=owner,
+                       data={"key": "passThrough", "val": "true"}).raise_for_status()
+        url = self.url.replace("http:", "ws:") + "/api/v1/"
+
+        def reset():
+            response = self.http.post(api + "reset_audio", json={},
+                                      headers={**owner, "x-vcc-transport": "pcm-v1"})
+            return {"token": token, **response.raise_for_status().json()}
+
+        def frame(binding, seq):
+            return struct.pack("<4s32sIII4f", b"VCP1", binding["stream_epoch"].encode(),
+                               binding["config_revision"], seq, 9600, 80, 12, 13, 4) + bytes(range(256)) * 75
+
+        def denied(ws, message):
+            with self.assertRaises(ConnectionClosed):
+                ws.send(message)
+                ws.recv(timeout=3)
+
+        first = reset()
+        with connect(url + "audio", proxy=None) as wrong:
+            denied(wrong, json.dumps({**first, "token": "bad"}))
+        with connect(url + "audio", proxy=None) as invalid:
+            invalid.send(json.dumps(first))
+            self.assertTrue(json.loads(invalid.recv(timeout=3))["ready"])
+            denied(invalid, frame(first, 1)[:-1])
+        first = reset()
+        with connect(url + "audio", proxy=None) as ws, connect(url + "events", proxy=None) as observer:
+            ws.send(json.dumps(first))
+            self.assertTrue(json.loads(ws.recv(timeout=3))["ready"])
+            self.assertEqual(self.http.post(api + "test", headers=owner).status_code, 409)
+            self.assertEqual(self.http.post("/reset_audio").status_code, 409)
+            self.assertEqual(self.http.post(api + "acquire", headers=identity).status_code, 409)
+            for seq in range(1, 4):
+                packet = frame(first, seq)
+                ws.send(packet)
+                reply = ws.recv(timeout=3)
+                self.assertEqual(reply[:48], packet[:48])
+                self.assertEqual(reply[64:], packet[64:])
+            for _ in range(6):
+                event = observer.recv(timeout=3)
+                self.assertNotIn(token, event)
+                state = json.loads(event)["status"]["audio_session"]
+                if state["metrics"]:
+                    break
+            self.assertEqual(state["transport"], "pcm-v1")
+            self.assertEqual(state["metrics"]["blocks"], 3)
+            self.assertAlmostEqual(state["metrics"]["link_rtf"], .4)
+            self.assertEqual(state["metrics"]["monitor_queue_ms"], 13)
+            second = reset()
+            self.assertNotEqual(first["config_revision"], second["config_revision"])
+            denied(ws, frame(first, 4))
+
+        with connect(url + "audio", proxy=None) as stale:
+            denied(stale, json.dumps(first))
+        with connect(url + "audio", proxy=None) as ws:
+            ws.send(json.dumps(second))
+            self.assertTrue(json.loads(ws.recv(timeout=3))["ready"])
+            ws.send(frame(second, 1))
+            self.assertIsInstance(ws.recv(timeout=3), bytes)
+            denied(ws, frame(second, 1))
+        self.http.post(api + "release", headers=owner).raise_for_status()
+        self.assertFalse(self.http.get("/api/v1/status").json()["audio_session"]["busy"])
+    def test_pre_epoch_http(self):
+        self.launch("--frontend-dir", ROOT / "client/demo/dist",
+                    "--worker-python", os.getenv("VCC_TEST_PYTHON", sys.executable))
+        state = self.wait("ready")
+        self.check_binary_session(state)
+        # A pre-epoch VCC client doesn't call reset on first use.
+        pcm = base64.b64encode(bytes(range(256))).decode()
+        legacy = self.http.post("/test", json={"timestamp": 1, "buffer": pcm})
+        self.assertEqual(legacy.raise_for_status().json()["changedVoiceBase64"], pcm)
 
     def check_model_session(self, state):
         self.assertEqual(state["model_management"], {"version": 1})

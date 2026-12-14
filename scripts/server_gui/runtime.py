@@ -80,6 +80,50 @@ def save_settings(root: Path, settings: Settings) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _metric(metrics, key, *, count=False):
+    value = metrics.get(key) if isinstance(metrics, dict) else None
+    if type(value) not in (int, float) or not 0 <= value <= 1e12:
+        return None
+    if count:
+        return int(value) if int(value) == value else None
+    return value
+
+
+@dataclass(frozen=True)
+class AudioSnapshot:
+    busy: bool | None = None
+    transport: str = ""
+    blocks: int | None = None
+    input_dropped: int | None = None
+    server_processing_ms: float | None = None
+    audio_roundtrip_ms: float | None = None
+    server_rtf: float | None = None
+    link_rtf: float | None = None
+    host_queue_ms: float | None = None
+    worker_queue_ms: float | None = None
+    playback_queue_ms: float | None = None
+    monitor_queue_ms: float | None = None
+
+    @classmethod
+    def parse(cls, session):
+        if not isinstance(session, dict) or type(session.get("busy")) is not bool:
+            return cls()
+        if not session["busy"]:
+            return cls(busy=False)
+        transport = session.get("transport")
+        metrics = session.get("metrics")
+        return cls(
+            busy=True, transport=transport if transport in ("http", "pcm-v1") else "",
+            blocks=_metric(metrics, "blocks", count=True),
+            input_dropped=_metric(metrics, "input_dropped", count=True),
+            server_processing_ms=_metric(metrics, "server_processing_ms"),
+            audio_roundtrip_ms=_metric(metrics, "audio_roundtrip_ms"),
+            server_rtf=_metric(metrics, "server_rtf"), link_rtf=_metric(metrics, "link_rtf"),
+            host_queue_ms=_metric(metrics, "host_queue_ms"), worker_queue_ms=_metric(metrics, "worker_queue_ms"),
+            playback_queue_ms=_metric(metrics, "playback_queue_ms"), monitor_queue_ms=_metric(metrics, "monitor_queue_ms"),
+        )
+
+
 @dataclass(frozen=True)
 class EndpointState:
     kind: str
@@ -97,6 +141,7 @@ class EndpointState:
     p95_ms: float | None = None
     failures: int | None = None
     allocated_mib: float | None = None
+    audio: AudioSnapshot = AudioSnapshot()
 
     @property
     def ready(self) -> bool:
@@ -169,16 +214,14 @@ def _probe_host(port: int, timeout: float) -> EndpointState | None:
         ready = model.get("ready") if type(model.get("ready")) is bool else None
         slot = model.get("slot")
         device = model.get("device")
-        metrics = snapshot.get("metrics")
-
-        def metric(key, types=(int, float)):
-            value = metrics.get(key) if isinstance(metrics, dict) else None
-            return value if type(value) in types and 0 <= value <= 1e12 else None
+        stale = error == "telemetry_unavailable" or details.get("telemetry_fresh") is False
+        metrics = None if stale else snapshot.get("metrics")
 
         return EndpointState("VCClientReady" if ready else "VCClientNoModel", port, ready,
-                             mean_ms=metric("meanInferenceMs"), p95_ms=metric("p95InferenceMs"),
-                             failures=metric("inferenceFailureCount", (int,)),
-                             allocated_mib=metric("processCudaAllocatedMiB"),
+                             mean_ms=_metric(metrics, "meanInferenceMs"), p95_ms=_metric(metrics, "p95InferenceMs"),
+                             failures=_metric(metrics, "inferenceFailureCount", count=True),
+                             allocated_mib=_metric(metrics, "processCudaAllocatedMiB"),
+                             audio=AudioSnapshot.parse(None if stale else snapshot.get("audio_session")),
                              worker=worker, slot=slot if type(slot) is int and slot >= 0 else None,
                              device=device[:32] if isinstance(device, str) else "", **identity)
     except (ValueError, http.client.HTTPException):

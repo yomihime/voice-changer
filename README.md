@@ -24,11 +24,11 @@ git submodule update --init client/frontend
 
 **サーバー管理画面**　ローカルモードでは、起動後に C++ 版やブラウザー版を自動で開くように設定できます。推論が止まったときは、[管理画面の使い方](docs/windows-setup.md#voice-changer-server-gui)に沿ってログと環境を確認し、必要に応じて Worker だけを再起動できます。
 
-**C++ 版**　ポータブル ZIP は書き込み可能な場所に展開して `VoiceChangerNative.exe` を実行します。ソースからの初回ビルドには Visual Studio の C++ ビルド環境が必要です。F5 で接続を確認し、「模型设置」でモデルを選んで F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/native/README.md) ではバッファーの調整や RVC の埋め込み設定も説明しています。
+**C++ 版**　ポータブル ZIP は書き込み可能な場所に展開して `VoiceChangerNative.exe` を実行します。ソースからの初回ビルドには Visual Studio の C++ ビルド環境が必要です。F5 で接続を確認し、「模型设置」でモデルを選んで F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/native/README.md) ではバッファーの調整や RVC の埋め込み設定も説明しています。
 
 **サーバー側の音声デバイス**　C++ 版の歯車から「サーバー接続と音声デバイス」を開きます。サーバー側で開始した音声はクライアント終了後も続きます。終了するには同じ画面から明示的に停止してください。
 
-**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/1f72c5fa1a19177130fdfbb44187150d44343d7d/TAURI.md) も参照してください。
+**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/b2b72a10d67f0fa4258356228f4eb2b7262950ec/TAURI.md) も参照してください。
 
 同じサーバーで複数のクライアントから同時に変声しないでください。クライアントを終了してもサーバーは動作を続けます。サーバーを止めるには、管理画面で停止するか、起動したコンソールで Enter を押します。
 

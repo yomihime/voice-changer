@@ -28,10 +28,38 @@ class DeviceGuardTest(unittest.IsolatedAsyncioTestCase):
             update_settings=Mock(return_value={"status": "OK"}), reset_audio_stream=Mock(),
             changeVoice=Mock(side_effect=lambda samples: (samples, [])))
         app = FastAPI()
-        app.include_router(MMVC_Rest_Fileuploader(self.manager).router)
-        app.include_router(MMVC_Rest_VoiceChanger(self.manager).router)
+        self.audio = audio = MMVC_Rest_VoiceChanger(self.manager)
+        app.include_router(MMVC_Rest_Fileuploader(self.manager, audio).router)
+        app.include_router(audio.router)
         self.http = httpx.AsyncClient(base_url="http://worker", transport=httpx.ASGITransport(app=app))
         self.addAsyncCleanup(self.http.aclose)
+
+    async def test_legacy_writes_after_switch(self):
+        epoch = (await self.http.post("/reset_audio")).json()["stream_epoch"]
+        frame = {"timestamp": 1, "buffer": PCM, "stream_epoch": epoch, "sequence": 0}
+        self.assertEqual((await self.http.post("/test", json=frame)).status_code, 200)
+        change = {"key": "modelSlotIndex", "val": "2"}
+        self.assertEqual((await self.http.post("/update_settings", data=change)).status_code, 200)
+        frame["sequence"] += 1
+        self.assertEqual((await self.http.post("/test", json=frame)).status_code, 409)
+        current = {"x-vcc-ipc": "1", "x-vcc-writer": "2", "x-vcc-lease": "owner"}
+        old = {"x-vcc-ipc": "1", "x-vcc-writer": "1"}
+        frame["stream_epoch"] = (await self.http.post("/reset_audio", headers=current)).json()["stream_epoch"]
+        self.assertEqual((await self.http.post("/test", json=frame, headers=current)).status_code, 200)
+        late = await self.http.post("/test", json={"timestamp": 1, "buffer": PCM}, headers=old)
+        self.assertEqual(late.status_code, 409)
+        self.assertEqual((await self.http.post("/update_settings", data=change, headers=old)).status_code, 409)
+        self.manager.update_settings.assert_called_once()
+        frame["sequence"] += 1
+        self.assertEqual((await self.http.post("/test", json=frame, headers=current)).status_code, 200)
+
+    async def test_server_device_blocks_legacy_model_writes(self):
+        self.device._device_owns_audio = True
+        for path, form in (("/load_model", {"slot": "1", "isHalf": "0", "params": "{}"}),
+                           ("/update_model_info", {"newData": "{}"}),
+                           ("/upload_model_assets", {"params": "{}"}),
+                           ("/merge_model", {"request": "{}"}), ("/update_model_default", {})):
+            self.assertEqual((await self.http.post(path, data=form)).status_code, 409, path)
 
     async def test_recheck_after_admission(self):
         async def denied():
@@ -67,6 +95,10 @@ class DeviceGuardTest(unittest.IsolatedAsyncioTestCase):
             "timestamp": 1, "stream_epoch": epoch, "sequence": 0, "buffer": PCM})
         self.assertEqual(result.json()["changedVoiceBase64"], PCM)
         self.device.settings.serverAudioStated = 1
+        for headers in ({}, {"x-vcc-lease": "another"}):
+            for key in ("passThrough", "modelSlotIndex"):
+                reply = await self.http.post("/update_settings", data={"key": key, "val": "1"}, headers=headers)
+                self.assertEqual(reply.status_code, 409)
         stop = {"key": "serverAudioStated", "val": "0"}
         self.assertEqual((await self.http.post("/update_settings", headers=CLIENT, data=stop)).status_code, 409)
         self.assertEqual((await self.http.post("/update_settings", data=stop)).status_code, 200)
@@ -74,7 +106,8 @@ class DeviceGuardTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_queued_write_rechecks_after_start_request(self):
         starting, queued, finish = threading.Event(), threading.Event(), threading.Event()
-        lock = self.manager._model_registration_lock
+        # Audio/settings serialization now precedes the device ownership lock.
+        lock = self.audio.tlock
 
         class ObservedLock:
             def __enter__(self):
@@ -92,7 +125,7 @@ class DeviceGuardTest(unittest.IsolatedAsyncioTestCase):
             self.device.settings.serverAudioStated = int(value)
             return {"status": "OK"}
 
-        self.manager._model_registration_lock = ObservedLock()
+        self.audio.tlock = ObservedLock()
         self.manager.update_settings.side_effect = start_device
         async with asyncio.TaskGroup() as tasks:
             start = tasks.create_task(self.http.post("/update_settings", data={"key": "serverAudioStated", "val": "1"}))

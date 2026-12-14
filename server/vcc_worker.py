@@ -46,6 +46,7 @@ def status(manager):
     )
     return {
         "ipc_version": 1,
+        "capabilities": ["legacy_http", "socket_io", "client_device", "server_device", "pcm_v1"],
         "pid": os.getpid(),
         "model_management": {"version": 1},
         "model": {
@@ -111,7 +112,7 @@ def load_vcc(config):
         except (ImportError, OSError) as exc:
             print(f"Legacy RVC preload unavailable: {exc}", file=sys.stderr)
 
-    return MMVCServerSIO.app_socketio, manager
+    return MMVCServerSIO.app_socketio, manager, MMVCServerSIO.app_fastapi.state.audio
 
 
 def main():
@@ -129,7 +130,8 @@ def main():
     from starlette.datastructures import Headers
     from starlette.responses import JSONResponse, Response
 
-    vcc, manager = load_vcc(config)
+    vcc, manager, audio = load_vcc(config)
+    from restapi.pcm import serve_audio
     from voice_changer.model_library import ModelLibrary
 
     library = ModelLibrary(manager)
@@ -145,6 +147,10 @@ def main():
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1008})
                 return await Response(status_code=403)(scope, receive, send)
+            if scope["path"] == "/_vcc/audio" and scope["type"] == "websocket":
+                if headers.get("x-vcc-control") != "pcm-v1" or not headers.get("x-vcc-lease"):
+                    return await send({"type": "websocket.close", "code": 1008})
+                return await serve_audio(audio, scope, receive, send)
             if scope["path"] == "/_vcc/models":
                 if (scope.get("method") != "POST" or headers.get("x-vcc-control") != "models"
                         or not headers.get("x-vcc-lease")):
@@ -163,7 +169,7 @@ def main():
 
     server = uvicorn.Server(uvicorn.Config(
         app, proxy_headers=False, access_log=False, log_level="warning",
-        timeout_graceful_shutdown=2,
+        timeout_graceful_shutdown=2, ws_max_queue=2, ws_per_message_deflate=False,
     ))
 
     def watch_host():

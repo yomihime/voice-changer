@@ -197,6 +197,8 @@ class ServerUiTests(unittest.TestCase):
         self.windows.append(window)
         window.resize(window.minimumSize())
         window.show()
+        window.audio_button.click()
+        self.assertTrue(window.audio_panel.isVisible())
         for index in (1, 2, 0):
             window.language_combo.setCurrentIndex(index)
             for link, page in zip(window.links, window.pages):
@@ -414,6 +416,31 @@ class ServerUiTests(unittest.TestCase):
             self.assertFalse(window.retry_button.isEnabled())
             window.stop_server()
             window.controller.stop.assert_not_called()
+
+    def test_audio_details_are_read_only_and_clear_on_disconnect(self):
+        snapshot = gui.AudioSnapshot(busy=True, transport="http", blocks=42, input_dropped=0,
+                                     server_processing_ms=40, audio_roundtrip_ms=50, server_rtf=.2,
+                                     link_rtf=.25, playback_queue_ms=60, worker_queue_ms=0)
+        state = EndpointState("VCClientReady", 18888, True, worker="ready", audio=snapshot)
+        with patch.object(gui, "probe_endpoint", return_value=state) as probe, patch.object(gui, "save_settings"):
+            window = self.window()
+            window._show_state(state)
+            self.assertTrue(window.audio_panel.isHidden())
+            window.audio_button.click()
+            self.assertFalse(window.audio_panel.isHidden())
+            window.language_combo.setCurrentIndex(2)
+            self.assertIn("42 blocks processed", window.audio_summary.text())
+            self.assertIn("0 input drops", window.audio_summary.text())
+            self.assertEqual({k: v.text() for k, v in window.audio_values.items()}, {
+                "server_processing_ms": "40.0 ms", "audio_roundtrip_ms": "50.0 ms",
+                "server_rtf": "0.200", "link_rtf": "0.250", "host_queue_ms": "—",
+                "worker_queue_ms": "0.0 ms", "playback_queue_ms": "60.0 ms", "monitor_queue_ms": "—"})
+            window._show_state(EndpointState("HttpTimeout", 18888))
+            self.assertIn("unavailable", window.audio_summary.text())
+            self.assertTrue(all(value.text() == "—" for value in window.audio_values.values()))
+            window._show_state(state)
+            self.assertIn("HTTP", window.audio_summary.text())
+            probe.assert_not_called()
 
     def test_monitor_and_log_search_stay_on_their_own_pages(self):
         state = EndpointState("VCClientReady", 18888, True, worker="ready",
