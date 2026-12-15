@@ -49,6 +49,7 @@ class AudioSession:
     def __init__(self, endpoint):
         self.endpoint = endpoint
         self.token = None
+        self.remote = False
         self.deadline = 0
         self.active = 0
         self.library_active = False
@@ -82,9 +83,10 @@ class AudioSession:
         self.expire()
         return bool(self.active or self.deadline)
 
-    def acquire(self):
+    def acquire(self, *, remote=False):
         if self.busy:
             return error("session_busy", 409)
+        self.remote = remote
         self.token = secrets.token_hex(32)
         self.writer_generation += 1
         self.lease_id = secrets.token_hex(16)
@@ -143,7 +145,10 @@ class Gateway:
         self.worker = supervisor
         self.client = client
         self.session = AudioSession(supervisor.endpoint)
+        self.lan = self.lan_control = None
         self.authorities = {f"{name}:{supervisor.config.port}" for name in ("localhost", "127.0.0.1")}
+        if supervisor.config.port == 80:
+            self.authorities.update(("localhost", "127.0.0.1"))
         self.origins = {f"{scheme}://{host}" for scheme in ("http", "https") for host in self.authorities}
 
     def current_session(self):
@@ -164,6 +169,8 @@ class Gateway:
                 stream.metrics if stream and time.monotonic() - stream.updated < 4 else None
             ))
         snapshot["audio_session"] = state
+        if local and self.lan is not None:
+            snapshot["lan"] = self.lan.status()
         return snapshot
 
     async def __call__(self, scope, receive, send):
@@ -185,6 +192,8 @@ class Gateway:
             if path == "/api/v1/audio":
                 return await relay(ws, session, self.worker)
             if path.rstrip("/") == "/socket.io" and endpoint:
+                if "socket_io" not in self.worker.capabilities:
+                    return await ws.close(code=1008)
                 if session.token or session.legacy_socket or session.frame_active or session.legacy_http:
                     return await ws.close(code=1008)
                 session.legacy_socket = ws
@@ -257,6 +266,8 @@ class Gateway:
 
     async def api(self, request):
         path = request.scope["path"]
+        if request.method == "POST" and path == "/api/v1/lan/control" and self.lan_control and self.lan:
+            return await self.lan_control.handle(request, self.lan)
         if request.method == "GET" and path in (
             "/api/v1/hello", "/api/v1/status", "/api/v1/engines"
         ):
@@ -279,7 +290,7 @@ class Gateway:
             if (request.headers.getlist("x-vcc-instance") != [self.worker.config.instance_id]
                     or request.headers.getlist("x-vcc-generation") != [str(self.worker.generation)]):
                 return error("instance_mismatch", 409)
-            return self.session.acquire()
+            return self.session.acquire(remote="lan" in request.scope)
         if request.method == "POST" and path == "/api/v1/session/release":
             if not self.session.owns(request.headers):
                 return error("session_expired", 409)
@@ -341,6 +352,12 @@ class Gateway:
         socket_io = path == "/socket.io" or path.startswith("/socket.io/")
         if route is None and (request.method not in ("GET", "HEAD", "OPTIONS") or socket_io or path == "/onnx"):
             audio_write = path in ("/test", "/reset_audio")
+            # Unleased writes to session-only workers must not start a legacy
+            # audio lease, even for malformed or rejected requests.
+            if socket_io and "socket_io" not in self.worker.capabilities:
+                return await error("not_found", 404)(scope, request.receive, send)
+            if (audio_write or path == "/update_settings") and "legacy_http" not in self.worker.capabilities:
+                return await error("session_required", 409)(scope, request.receive, send)
             if (self.session.token or (self.session.legacy_http and path != "/test")
                     or (not socket_io and (self.session.active or self.session.legacy_socket))):
                 return await error("session_busy", 409)(scope, request.receive, send)

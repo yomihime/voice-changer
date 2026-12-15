@@ -6,19 +6,20 @@
 
 ### ソース版の起動
 
-`Start.bat` が [起動制御](../scripts/launch.py) を呼び出します。新規起動では Host の応答と Worker の起動結果を確認してから、独立した Tauri 2 クライアントに接続先を渡します。モデルが未選択でも管理用の画面を開けます。既に識別済みの互換サービスがある場合は、それを再利用します。
+ソース版も `Start.bat` から両方の C++ アプリを開きます。Host の起動は管理画面で行います。`Start.bat -Tauri` を選ぶと、[従来の起動制御](../scripts/launch.py) がローカル Host と Worker の状態を確認して Tauri 版に接続先を渡します。
 
 ```mermaid
 flowchart TD
-    Start[Start.bat] --> Launcher[scripts/launch.py]
-    Server[StartServer.bat] --> Launcher
-    GUI[StartServerGUI.bat] --> Panel[VoiceChangerServer.exe]
+    Start[Start.bat] --> Server[StartServer.bat]
+    Start --> Native
+    Server --> Panel[VoiceChangerServer.exe]
+    Tauri[Start.bat -Tauri] --> Launcher[scripts/launch.py]
     Panel --> Control[vcctl]
     Control -->|起動と終了管理| Host
     Panel -->|状態と Worker 操作| Host
-    Qt[StartServerPython.bat] -->|ローカルモード| Launcher
+    Qt[StartServer.bat -Python] --> Control
     Qt -->|準備完了後にポートを渡す| Native
-    Qt -->|LAN モード| LAN[互換サーバー]
+    Native -->|LAN HTTPS| LAN[LAN Gateway] --> Host
     Native[C++ / WASAPI] -->|WinHTTP / セッション| Host
     Launcher -->|新規起動と終了管理| Host
     Launcher -->|接続先を指定| Client[Tauri 2 / WebView2]
@@ -42,11 +43,15 @@ flowchart TD
     Host -->|ローカル転送| API
     Host -->|音声 WebSocket| PCM
     Supervisor -->|起動・状態取得・終了| WorkerProcess
+    Supervisor -->|選択時| OfficialWorker[Official RVC Worker]
+    Supervisor -->|選択時| HybridWorker[Hybrid Worker]
+    OfficialWorker --> Upstream
+    HybridWorker --> Pipeline[ContentVec / RMVPE / ONNX デコーダー]
 ```
 
 ### サーバー管理画面
 
-Windows の [StartServerGUI.bat](../StartServerGUI.bat) は C++ 版を起動します。ソース版では `.runtime/offline/` にエンジンとデータを保存します。従来の PyQt6 版は [StartServerPython.bat](../StartServerPython.bat) から手動で起動できます。ローカルモードでは、この画面が起動した Host のインスタンスを確認してから Worker の再起動を要求します。既存サービスに接続した場合も状態を確認できますが、停止や再起動はできません。PyQt6 版の LAN モードは従来の互換サーバーを直接起動します。C++ 版の LAN 接続には [StartServerLAN.bat](../StartServerLAN.bat) を使います。
+[StartServer.bat](../StartServer.bat) で C++ 版、`StartServer.bat -Python` で Qt 版を開きます。両方とも `vcctl` と同じネットワーク設定を使います。ソース版のデータは `.runtime/offline/` 以下に保存します。管理画面で停止や再起動、接続コードの発行ができるのは、その画面から起動した Host に限ります。LAN は初期状態で無効です。有効にすると、選択した IP で HTTPS を提供し、ローカル管理用 HTTP はループバックのまま維持します。[LAN 設定と権限](windows-setup.md#native-lan)を参照してください。
 
 [システム資源の計測](../scripts/server_gui/diagnostics.py)と Worker の推論統計は別の情報です。前者は PC 全体の負荷と NVIDIA の GPU 0 を対象とします。後者は Worker が報告した推論時間や確保済み VRAM を示します。音声が遅れる場合は C++ 版のバッファー推移と RTF も確認してください。
 
@@ -54,22 +59,22 @@ Windows の [StartServerGUI.bat](../StartServerGUI.bat) は C++ 版を起動し�
 
 [voice-changer-client](https://github.com/yomihime/voice-changer-client) は `client/frontend/` に配置する独立した Git サブモジュールです。
 
-- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
-- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
+- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
+- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
 
-従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) はC++ 版のポータブル ZIP、サーバー ZIP、Tauri の EXE・インストーラーを別々に作成します。
+従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) は C++ 版のデスクトップ ZIP と個別のアプリ・エンジン ZIP を作成します。Tauri 版もビルドする場合は `-WithTauri` を指定します。
 
-[軽量版](windows-setup.md#offline-launcher)では Host と管理画面を専用の Python で起動します。VCC エンジンは実行環境の要件と使用するウェイトを宣言します。管理画面と `vcctl` は同じ導入処理を使い、エンジンを `plugins/`、Worker の依存環境を `envs/`、共通ウェイトを `resources/pretrain/` に分けて保存します。Worker の起動と通信を確認した後に、エンジンと環境の組み合わせを一括で切り替えます。
+[軽量版](windows-setup.md#offline-launcher)では、C++ の管理画面から Host 用の Python を準備します。各エンジンは実行環境の要件と使用するウェイトを宣言します。管理画面と `vcctl` は同じ導入処理を使い、エンジンを `plugins/`、Worker の依存環境を `envs/`、共通ウェイトを `resources/pretrain/` に分けて保存します。Worker の起動と通信を確認した後に、エンジンと環境の組み合わせを一括で切り替えます。
 
 [Windows ネイティブ版](../native-server/)は C++ で描画し、Python の準備後は `vcctl` と Host の制御 API を使用します。管理画面を起動するだけでネットワークから依存関係を取得することはありません。Qt 版の起動経路も維持しています。
 
-軽量版では `vcc` と `rvc-official` を別々に登録できます。選択されるエンジンは一つで、環境の要件が一致する場合に限り同じ実行環境を共有します。切り替えは停止中に行い、更新前の設定と版をエンジンごとに保持します。VCC 内の `rvcBackend` 設定と独立版 Worker の選択は別の操作です。
+軽量版では `vcc`、`rvc-official`、`rvc-hybrid` を別々に登録できます。選択されるエンジンは一つで、環境の要件が一致する場合に限り同じ実行環境を共有します。切り替えは停止中に行い、更新前の設定と版をエンジンごとに保持します。
 
-### Host と VCC Worker
+### Host と推論 Worker
 
-[Host](../host/__main__.py) は既定で `127.0.0.1:18888` を使用します。推論ライブラリはインポートせず、[マニフェスト](../server/worker.json) を確認して [VCC Worker](../server/vcc_worker.py) を別プロセスで起動します。Worker はデータディレクトリを作業場所とし、モデル、設定、サーバー側の入出力を管理します。現在は VCC 用のエントリのみを認識します。
+[Host](../host/__main__.py) は既定で `127.0.0.1:18888` を使用します。[Supervisor](../host/supervisor.py) が選択中のマニフェストと起動先を確認し、[VCC](../server/vcc_worker.py)、[Official RVC](../server/official_worker.py)、[Hybrid](../hybrid/hybrid_worker.py) のうち一つを別プロセスで起動します。エンジン未導入でも Host の管理 API を利用できます。
 
-標準のローカル起動では同じ Python 環境の別プロセスを使います。軽量な実行環境を使う場合は [Host の直接依存](../host/requirements.txt) を用意し、`python -m host --worker-python <推論用のpython.exe>` で推論側の Python を指定できます。Host と Worker の通信には専用パイプで交換した接続情報とループバックを使います。管理情報を取得できない間は古い値を現在値として表示しません。
+管理画面から起動する場合、[Host の実行環境](../host/requirements.txt) と各エンジンの推論環境を分けます。直接起動する場合は `python -m host --worker-python <推論用のpython.exe>` で推論側の Python を指定できます。Host と Worker の通信には専用パイプで交換した接続情報とループバックを使います。管理情報を取得できない間は古い値を現在値として表示しません。
 
 | 接続先 | 役割 |
 | --- | --- |
@@ -88,7 +93,7 @@ Worker が停止していても管理 API は使用できます。変声処理�
 
 ### C++ 版の LAN 接続
 
-[LAN 入口](../host/lan.py)は明示的に指定したプライベート IPv4 で HTTPS を待ち受け、ローカルの Gateway とセッションを共有します。接続コードは起動ごとに生成し、Worker に転送しません。認証後も状態、`/info`、セッション取得・解放、音声、許可された設定変更だけに制限します。サーバーの実機制御は追加の起動オプションで許可します。[接続手順](windows-setup.md#native-lan)も参照してください。
+[LAN 入口](../host/lan.py)は明示的に指定したプライベート IPv4 で HTTPS を待ち受け、ローカルの Gateway とセッションを共有します。管理画面では接続コードをコピーする際に発行し、Worker に転送しません。認証後も状態、`/info`、セッション取得・解放、音声、許可された設定変更だけに制限します。サーバーの実機制御はネットワーク設定で明示的に許可します。[接続手順](windows-setup.md#native-lan)も参照してください。
 
 ### 音声の処理と終了
 
@@ -102,14 +107,14 @@ Worker が停止していても管理 API は使用できます。変声処理�
 
 処理 RTF はサーバーの音声処理時間、往復 RTF はクライアントから送信して応答を受け取るまでの時間を、それぞれ入力音声の長さで割った値です。1 を超える状態が続くと遅延が蓄積しやすくなります。再生待ちの時間は別に表示します。
 
-RVC の音声処理では `VoiceChangerV2` が SOLA とクロスフェードを担当します。Legacy / Official は推論実装の選択です。現在の Official は VCC Worker 内のアダプターで、独立した配布用プラグインの作成は今後の課題です。
+VCC の音声処理では `VoiceChangerV2` が SOLA とクロスフェードを担当します。VCC 内の Legacy / Official の選択と、管理画面でのエンジン選択は別の設定です。独立版 Official RVC は専用のエントリと保存設定を持ち、VCC と通信処理やモデル管理を共有します。[Hybrid](hybrid.md) は独自のストリーム処理を使います。
 
 ## ネイティブ版のモデル管理
 
-管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/native/README.md)も参照してください。
+管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md)も参照してください。
 
 - Worker が `/info` の `clientCapabilities.modelFormats` で登録可能な形式を通知します。各スロットの `descriptor` にモデルの種類、形式、バージョン、精度、対応バックエンド、調整項目、変換可能な精度を返します。実行中のプロバイダーと入力の受け渡し方法は `pipelineInfo.inferencer` で確認できます。
-- C++ 版はモデルとバックエンドの組み合わせに応じて操作を制限します。Legacy は対応する RVC PTH と ONNX、Official は対応する RVC PTH を扱います。選択したモデルで無効な設定はプリセットからも復元しません。古いサーバーには従来の操作だけを表示します。
+- C++ 版はモデルとバックエンドの組み合わせに応じて操作を制限します。Legacy は対応する RVC PTH と ONNX、Official は対応する RVC PTH、Hybrid は 48 kHz の RVC v2 F0 ONNX を扱います。選択したモデルで無効な設定はプリセットからも復元しません。古いサーバーには従来の操作だけを表示します。
 - モデル管理には Host の排他セッションと `POST /api/v1/session/models` を使用します。変換時には Worker が元スロットのリビジョンと出力先の空きを確認し、CPU で変換します。専用の作業ディレクトリでモデルと関連ファイルを検査した後、再度両スロットを確認して新しいスロットに登録します。元の登録と読み込み中のモデルを保持します。
 - [モデル種別の登録表](../server/voice_changer/model_families.py)には RVC と BeatriceV2 があります。追加時には種別ごとにメタデータ、ファイル検査、関連リソース、変換可否を定義します。推論側の読み込みとストリーム処理、クライアント側のモデル選択とパラメーター表示も個別に実装・検証してください。未対応のスロットは占有中として扱います。
 
@@ -147,25 +152,25 @@ Legacy では、入力音声から特徴を抽出するモデルをスロット�
 - Recorder は保守対象外です。学習・旧 Docker・他モデルの資材は現存しますが、Windows / RVC と同じ検証状況とはみなしません。
 - 操作説明と機能の実装状態を分け、未実装・未検証の内容を対応済みとして表示しません。
 
-## 今後の独自バックエンド
+## Hybrid Worker
 
-Hybrid は現在、将来の実装場所を示す予約です。選択可能なバックエンドではありません。
+[Hybrid](hybrid.md) は `rvc-hybrid` として Host に登録した独立 Worker です。VCC、Official と同じランチャーから一つの Worker を選択します。切り替え時は Host を停止し、候補の Worker と空のデータ領域で通信できることを確認してから選択を保存します。モデルの初回推論は通常起動時またはクライアントでの選択時に行います。
 
-独自バックエンドでは音質・遅延・安定性を検証しながら、必要な音声処理と実行環境を開発する方針です。Intel NPU はこの新バックエンドのみで検討し、Legacy / Official には追加しません。狙いは独立 GPU の負荷軽減と消費電力の削減です。ハードウェア対応・性能は未検証です。
+Hybrid は専用の依存関係を持ち、CPU 版と CUDA 版の実行環境やプロファイルを区別します。モデルは共有の `server/model_dir/` に保存します。`library.py` は共通のモデル管理処理を使用し、対応する ONNX のみ操作を許可します。移動や削除では各エンジンが最後に選んだスロットの参照も更新します。
 
-新バックエンドの独立リポジトリ化は検討中です。分離する場合は、モデル・リソースの明示的なパスと音声データを受け取るエンジンとし、VCClient の UI・モデルスロット・ダウンローダーには依存させません。現在の共有 RVC ディレクトリをそのまま移動する計画ではありません。
+`catalog.py` がモデルスロットを読み取り、`hybrid_worker.py` がモデルとパラメーターを管理します。`transport.py` の HTTP と PCM v1 は同じ排他セッションを使用します。モデルとブロック長は新しいセッションで 1 ブロックの推論を完了してから切り替えます。失敗時は旧モデルを維持します。処理中の異常では該当ブロックを無音にし、音声履歴を破棄して失敗数を増やします。
 
-### Hybrid の設計メモ — 入力の強弱と出力ゲイン
+`engine.py` は明示的なファイルパスと PCM を受け取り、UI やスロット管理には依存しません。`runtime.py` が ContentVec、RMVPE、RVC の各セッションを構築します。`stream.py` は単一ストリームの FIR、音高、励振源、SOLA の履歴を保持します。120 / 200 ms の入力では音高履歴をそれぞれ 35 / 43 フレーム保持し、デコーダーに渡す部分だけ 20 / 28 フレームに切り出します。SOLA は Worker で 1 回だけ適用します。
+
+CPU のモデル切り替えでは、ファイルと実行条件が一致する共通の特徴抽出・音高モデルを再利用します。OpenVINO の固定形状はブロック長ごとに区別し、推論リクエストはストリームごとに作り直します。`cpu-compact` は可変長の ORT 前処理を共有できるため、ブロック長の変更時もデコーダーだけを再準備します。直前の OpenVINO CPU デコーダーは 1 件だけ、次回の切り替えまたは 30 秒経過まで保持します。音声、音高、SOLA の履歴や検索インデックスは保存しません。
+
+### 入力の強弱と出力ゲイン
 
 同じモデルでも出力ゲインの決め方によって、強く発声した部分と語尾の音量差が変わります。[Legacy](../server/voice_changer/RVC/backend/legacy.py) は入力の実効値をもとに `sqrt(vol)` を出力に掛けます。[Official のアダプター](../server/voice_changer/RVC/backend/upstream.py) にはこの段階の補正がありません。全体のラウドネスをそろえても、短い区間の強弱には差が残ります。
 
-Hybrid では推論と音量補正を分け、次の点を検討します。
+Hybrid では推論後に 10 ms ごとの実効値を 50 ms 幅で平滑化し、対応する入力と変換音の比から補正量を計算します。ゲインをサンプル単位で補間し、増幅は最大 4 倍に制限します。変換音が無音に近い区間では増幅しません。
 
-- 入力の強弱をどの程度残すかを調整できるようにする。入力に追従する設定では、話し始め、語尾、息継ぎの変化を保つ。音量を均一にする設定では、無音付近のノイズを増幅しないようにする。
-- 入力レベルは変換後の音声に対応する区間から求める。ブロック境界ではゲインを滑らかに変え、既存の補正と二重に適用しない。
-- 音色の比較ではモデル、入力、音高抽出、時間位置、ゲイン処理をそろえる。強弱の比較では各方式の補正を有効にし、全体のラウドネスだけをそろえる。短時間の実効値、音高、帯域別エネルギー、クリッピングを個別に確認する。
-
-この検討に伴う Legacy の既定値や Official の上流処理の変更はありません。
+Intel NPU の実行経路は Hybrid に限定します。対象ハードウェアでの動作と省電力効果は未確認です。
 
 ## 詳細
 

@@ -1,15 +1,21 @@
 # Voice Changer Server
 
-Windows 默认使用 C++ 启动器。原生版解压后打开 `VoiceChangerServer.exe`，即使没有 Python 也能打开组件页。可选择本地 CPython 3.12.14 x64、导入指定归档，或手动点击下载。源码版先执行 `Build.bat -NativeServer`，再运行 `StartServerGUI.bat`。源码中的原生启动器默认管理 `.runtime/offline` 的独立插件环境。
+Windows 默认使用 C++ 启动器。原生版解压后打开 `VoiceChangerServer.exe`，即使没有 Python 也能打开组件页。可选择本地 CPython 3.12.14 x64、导入指定归档，或手动点击下载。源码版先执行 `Build.bat -NativeServer`，再运行 `StartServer.bat`。源码中的原生启动器默认管理 `.runtime/offline` 的独立插件环境。
 
-两种启动器应分目录解压。服务停止后再切换引擎、更新、回退或导入迁移包。同一时间只激活一款引擎。VCC 和独立 Official RVC 共用模型库，分别保存配置。迁移包只带当前引擎及重建推理环境所需的文件。模型、权重、录音和个人设置请单独保管。
+两种启动器应分目录解压。服务停止后再切换引擎、更新、回退或导入迁移包。VCC、独立 Official RVC 和 [Hybrid](hybrid.md) 共用模型库，分别保存配置，同一时间只激活一款引擎。迁移包只带当前引擎及重建推理环境所需的文件。模型、权重、录音和个人设置请单独保管。
+
+## 原生启动器
+
+- 顶栏的「中 / JA / EN」和「设置」都可以切换语言。语言、主题和关闭偏好会自动保存。下载源和代理需点击「保存下载设置」。
+- 启动后可从托盘打开主窗口。首次点「×」可选择最小化到托盘或退出。勾选「下次不再询问」后，可从设置或托盘右键菜单改回「每次询问」。退出只停止此窗口启动的服务。
+- 「局域网」默认仅本机。停止服务后选择私网地址、设置端口并保存，重新启动服务后再获取配对码。远程控制服务器音频设备需要单独授权。
 
 ## 手动使用 Python 启动器
 
-Python 版继续维护。Windows 用户可自行准备环境后运行 `StartServerPython.bat`，或用 `Build.bat -PythonLauncher` 单独构建。默认 Windows 包不包含 Qt，缺少原生程序时不会自动改用 Python 界面。以下界面说明针对 Python 版。
+Python 版继续维护。Windows 用户可自行准备环境后运行 `StartServer.bat -Python`，或用 `Build.bat -PythonLauncher` 单独构建。默认 Windows 包不包含 Qt，缺少原生程序时不会自动改用 Python 界面。以下界面说明针对 Python 版。
 
 Python 服务端控制台使用 **PyQt6 + PyQt6-Fluent-Widgets 社区版**（Python 模块名 `qfluentwidgets`）。
-它负责管理 Python 变声服务。本机模式通过 `scripts/launch.py` 启动 Host 和 VCC Worker，可供原生客户端、Tauri 和浏览器使用。
+Windows 托管模式与原生版共用 `vcctl` 和插件目录。独立运行 `scripts/launch.py` 时可使用原有的本地 VCC 环境。
 “网页版”会在默认浏览器中打开兼容页面。首次使用默认不自动打开浏览器，已有设置保持不变。
 
 在「启动设置」→「使用偏好」→「界面语言」中选择简体中文、日本語或 English。切换立即生效并自动保存，无需重启服务。首次使用默认显示简体中文。同一处的「界面主题」可以选择跟随系统、浅色或深色。客户端和启动器分别保存语言和主题，服务日志和许可证正文保留原文。
@@ -32,9 +38,9 @@ Python 服务端控制台使用 **PyQt6 + PyQt6-Fluent-Widgets 社区版**（Pyt
 
 **源码版和完整包**
 
-要手动启动 Python 版，双击根目录的 [StartServerPython.bat](../StartServerPython.bat)。`scripts/server-gui.ps1` 负责选择解释器、检查依赖和转发参数。根目录的 `StartServerGUI.bat`、`StartServer.bat -Gui` 和 `scripts/windows/server-gui-windows.bat` 均启动原生版。双击 `StartServer.bat` 可单独运行命令行服务。
+源码版运行 `StartServer.bat -Python` 打开 Qt，`StartServer.bat` 打开原生控制台。需要前台运行服务时使用 `StartServer.bat -Console`，自动化部署使用 `vcctl`。
 
-源码版缺少 Python 或界面依赖时，只有在提示框明确选择下载后才会准备 Python、uv 和界面依赖。取消后不会联网。要使用完整推理环境，请另行运行 `scripts/windows/install-windows.bat`。启动服务不会安装推理依赖。
+源码版缺少 Python 或界面依赖时，只有在提示框明确选择下载后才会准备 Python、uv、Host 和界面依赖。取消后不会联网。要使用完整推理环境，请另行运行 `scripts/windows/install-windows.bat`。启动服务不会安装推理依赖。
 完整安装同时同步 CUDA 与 GUI 两份锁文件；portable 分发包含 GUI 源码、Qt plugins、DLL 和依赖许可证。
 
 ```powershell
@@ -54,7 +60,7 @@ Python 服务端控制台使用 **PyQt6 + PyQt6-Fluent-Widgets 社区版**（Pyt
 
 1. 在“启动设置”里确认端口和连接方式。默认只允许本机访问。切换到“控制台”，再点“启动服务”。
 2. Host 和推理进程都就绪后，可打开 C++ 客户端或网页版。尚未加载模型时，可以先打开客户端选模型。“服务就绪后”可设置为不自动打开、网页版或 C++ 客户端。自动打开仅在本控制台启动服务后触发一次。
-3. C++ 客户端会收到当前端口。源码版先运行 `client\frontend\native\Build.bat`，启动器优先查找 `client/frontend/build/native-x64/VoiceChangerNative.exe`。使用服务端分发包时，可将单独构建的 `VoiceChangerNative.exe` 放在启动脚本旁。停止服务不会关闭客户端。开启局域网兼容模式后，自动打开 C++ 的选项会重置为不自动打开。
+3. C++ 客户端会收到当前端口。源码版先运行 `client\frontend\native\Build.bat`，启动器优先查找 `client/frontend/build/native-x64/VoiceChangerNative.exe`。使用服务端分发包时，可将单独构建的 `VoiceChangerNative.exe` 放在启动脚本旁。停止服务不会关闭客户端。使用托管服务时，局域网和本机的客户端共用同一端口。
 4. 如果只有推理进程不可用，请查看退出码和“Host / Worker”日志。处理依赖、权重或文件问题后，点“重启推理进程”可保留 Host 和端口。仅对本控制台创建的同一 Host 实例开放此操作。恢复后需要在客户端重新开始变声。
 
 ## 读懂控制台
@@ -76,11 +82,11 @@ Python 服务端控制台使用 **PyQt6 + PyQt6-Fluent-Widgets 社区版**（Pyt
 - 服务概览显示本机地址、进程归属、模型槽位和推理设备。点击地址旁的图标可复制链接。
 - 可切换全部日志、Host / Worker、启动输出和错误输出。点击“打开日志目录”可打开所选日志的目录。日志最多展示 240 行。“暂停更新”会暂停刷新日志，不影响推理。查找关键词时自动暂停，按回车跳到下一处，点击“继续更新”恢复。切至设置页、环境检查页或收起窗口时暂停读取日志，稳定运行时状态轮询间隔从前台的 3 秒延长至托盘的 15 秒。启动过程中仍快速检查服务状态。
 - 本机模式仅监听 `127.0.0.1`，始终使用本地权重。启动前请按 [Windows 指南](windows-setup.md) 准备模型资源。
-- 开启局域网连接会切换到旧版兼容服务，监听所有网卡，适合可信网络中的兼容客户端。此模式也只使用本地权重。C++ 客户端跨电脑连接请单独使用 [StartServerLAN.bat](../StartServerLAN.bat)，按[原生客户端局域网步骤](windows-setup.md#native-lan)核对证书并粘贴连接码。只有加上 `--lan-server-device` 才允许远程控制服务器音频设备。
+- 在服务停止时选择局域网、私有 IPv4 和端口。原生版在「局域网」页保存，Qt 版在「启动设置」里调整。启动服务后核对证书，点击复制配对码，按[局域网连接步骤](windows-setup.md#native-lan)连接。重新生成或断开会让旧码失效。只有需要远程控制服务端音频设备时才开启对应授权。
 - 网络和进程操作在后台执行。本机模式优先通过专属管道通知启动器关闭 Host。只有控制台自己创建并核验身份的进程树可以停止。
 - 连接外部服务时，可以查看状态与打开客户端，无法停止服务或重启其推理进程。
 - 托盘图标可用时，点「×」会隐藏窗口并保持服务运行。右键点击托盘图标，选择「退出控制台」。如果本控制台启动的服务仍在运行，退出前会询问是否停止该服务。
-- 端口、局域网设置、就绪后打开的客户端、语言和主题会保存到 `.runtime/server-gui/settings.json`，兼容旧配置。启动器日志位于同目录，Host 日志在 `.runtime/launcher/host-端口.log`。
+- 托管服务的端口、局域网地址和设备授权保存在数据目录的 `state/listener.json`，不会保存配对码。主题、语言和启动偏好在 `.runtime/server-gui/settings.json`，Host 日志在数据目录的 `.runtime/launcher/host-端口.log`。
 
 ## 开发边界与测试
 

@@ -1,4 +1,5 @@
 ﻿param(
+    [switch]$Launcher,
     [switch]$SelfTest,
     [string]$PreviewPath
 )
@@ -28,13 +29,14 @@ try {
         }
         Add-Type -AssemblyName PresentationFramework
         $answer = [System.Windows.MessageBox]::Show(
-            "Download and install missing Python, uv and GUI dependencies for this source checkout? No models or inference packages will be downloaded.",
+            "Download and install missing Python, uv, Host and GUI dependencies for this source checkout? No models or inference packages will be downloaded.",
             'Voice Changer Server', 'YesNo', 'Question', 'No')
         if ($answer -ne 'Yes') { exit 1 }
         & (Join-Path $PSScriptRoot 'windows.ps1') -Action gui-install *> (Join-Path $runtimeDirectory 'gui-install.log')
         if ($LASTEXITCODE -ne 0) { throw 'GUI installation failed. See .runtime/server-gui/gui-install.log.' }
     }
     $arguments = @((Join-Path $PSScriptRoot 'server_gui.py'))
+    if ($Launcher) { $arguments += '--launcher' }
     if ($SelfTest) { $arguments += '--self-test' }
     if ($PreviewPath) { $arguments += @('--preview', $PreviewPath) }
     # The batch entry runs hidden; diagnostic invocations retain exit codes.

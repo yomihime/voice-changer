@@ -62,8 +62,8 @@ class DistributionBoundaryTest(unittest.TestCase):
         self.assertNotIn("start-frontend-windows.bat", manage.PACKAGE_SUPPORT_FILES)
 
     def test_server_gui_is_packaged(self):
-        self.assertIn("StartServerGUI.bat", manage.PACKAGE_SUPPORT_FILES)
-        self.assertIn("StartServerLAN.bat", manage.PACKAGE_SUPPORT_FILES)
+        self.assertIn("StartServer.bat", manage.PACKAGE_SUPPORT_FILES)
+        self.assertIn("scripts/launchers/StartServerPython.bat", manage.PACKAGE_SUPPORT_FILES)
         self.assertIn(manage.ROOT / "host/lan.py", manage.application_files())
         self.assertIn("scripts/windows/server-gui-windows.bat", manage.PACKAGE_SUPPORT_FILES)
         self.assertIn("scripts/server-gui.ps1", manage.PACKAGE_SUPPORT_FILES)
@@ -79,7 +79,11 @@ class DistributionBoundaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             lock = Path(directory) / "gui.lock"
             lock.write_text("example-gui==1.2.3 \\\n    --hash=sha256:fixture\n", encoding="utf-8")
-            with patch.object(manage, "GUI_LOCK", lock):
+            requirements = manage.gui_requirements()
+            for package in ("httpx", "cryptography", "uvicorn", "starlette", "pyqt6", "httpcore"):
+                self.assertIn(package + "==", requirements)
+            self.assertNotIn("torch==", requirements)
+            with patch.object(manage, "gui_requirements", return_value=lock.read_text()):
                 with patch.object(manage.metadata, "version", return_value="1.2.3"):
                     self.assertTrue(manage.gui_dependencies_ready())
                 with patch.object(manage.metadata, "version", return_value="1.2.4"):

@@ -6,7 +6,7 @@ Windows 向けのリアルタイム変声アプリです。RVC の変換をロ�
 
 ## はじめに
 
-Windows で両方のアプリを使う場合は、`voice-changer-desktop-windows-x64.zip` を書き込み可能な場所に展開し、同梱の `Start.bat` を開きます。クライアントとサーバー管理画面が開きます。初回はサーバーの「構成」で Python とエンジンを準備してください。RVC は VCC の Legacy が初期設定です。Official も選べます。ダウンロードは項目ごとに自分で開始します。
+Windows で両方のアプリを使う場合は、`voice-changer-desktop-windows-x64.zip` を書き込み可能な場所に展開し、同梱の `Start.bat` を開きます。クライアントとサーバー管理画面が開きます。初回はサーバーの「構成」で Python とエンジンを準備してください。RVC は VCC の Legacy が初期設定です。Official と [Hybrid](docs/hybrid.md) も選べます。ダウンロードは項目ごとに自分で開始します。
 
 [初回の準備・オフライン移行](docs/windows-setup.md#offline-launcher) ・ [片方だけ使う場合とアプリの更新](docs/desktop-updates.md)
 
@@ -18,29 +18,30 @@ git submodule update --init client/frontend
 
 | 目的 | ルートで実行するファイル |
 | --- | --- |
-| サーバーの管理画面とクライアントを起動 | [StartServerGUI.bat](StartServerGUI.bat) でサービスを起動し、[StartClient.bat](StartClient.bat) で接続 |
-| サーバーと C++ 版を個別に起動 | [StartServer.bat](StartServer.bat) → [StartClient.bat](StartClient.bat) |
-| Tauri 版とサーバーを同時に起動 | [Start.bat](Start.bat) |
-| C++ 版をビルド・更新 | `client\frontend\native\Build.bat` |
-| 別の PC から C++ 版で接続 | サーバー側で [StartServerLAN.bat](StartServerLAN.bat) を実行し、[LAN 接続手順](docs/windows-setup.md#native-lan)に従う |
-| C++ 版のクライアントとサーバーをまとめて配布 | `Build.bat -Desktop` |
+| C++ 版をビルド・更新し、配布用 ZIP を作成 | [Build.bat](Build.bat) |
+| サーバー管理画面とクライアントを開く | [Start.bat](Start.bat) を実行し、管理画面でサービスを開始 |
+| サーバー管理画面だけを開く | [StartServer.bat](StartServer.bat) |
+| クライアントだけを開く | [StartClient.bat](StartClient.bat) |
+| 別の PC から接続 | 管理画面の「ネットワーク」でアドレスとポートを指定し、[証明書と接続コード](docs/windows-setup.md#native-lan)を確認 |
+| 自動化・コンソール起動 | `StartServer.bat -Console` または [vcctl](docs/windows-setup.md#コマンドライン) |
+| Tauri 版とサーバーを同時に起動 | `Start.bat -Tauri` |
 | C++ クライアントのポータブル ZIP を作成 | `Build.bat -NativeOnly` |
-| Windows ネイティブ版のサーバー管理画面をビルド・起動 | `Build.bat -NativeServer` → [StartServerNative.bat](StartServerNative.bat) |
-| Windows 版サーバーと VCC、Official RVC のエンジン ZIP を作成 | `Build.bat -Lightweight` |
-| Python / Qt 版を手動で利用 | [StartServerPython.bat](StartServerPython.bat) または `Build.bat -PythonLauncher` |
+| C++ 版のサーバー管理画面だけをビルド | `Build.bat -NativeServer` |
+| Windows 版サーバーと VCC、Official RVC、Hybrid のエンジン ZIP を作成 | `Build.bat -Lightweight` |
+| Python / Qt 版を手動で利用 | `StartServer.bat -Python` または `Build.bat -PythonLauncher` |
 | 実行環境を含むオフライン導入用 ZIP 一式を作成 | `Build.bat -Offline` |
 | 使用中のエンジンと実行環境を移行用 ZIP に書き出す | `Build.bat -Bundle -DataDir C:\VC` |
-| C++ 版 ZIP、サーバー ZIP、Tauri 版 EXE・インストーラーを作成 | [Build.bat](Build.bat) |
+| Tauri 版 EXE とインストーラーも作成 | `Build.bat -WithTauri` |
 
 起動時、接続確認時、モデルの読み込み時に依存パッケージやウェイトを自動取得しません。ソース版のネイティブ管理画面は `.runtime/offline/` のプラグインを使用します。従来のソース版で推論を使う前に `scripts/windows/install-windows.bat` を実行してください。Linux で環境を自分で用意する場合は [Python 版の起動方法](docs/server-gui.md#linux-源码入口)を参照してください。
 
 **サーバー管理画面**　「クライアントを開く」でローカルのクライアントを起動できます。自動起動の設定は Python 版で利用できます。推論が止まったときは、[管理画面の使い方](docs/windows-setup.md#voice-changer-server-gui)に沿ってログと環境を確認し、必要に応じて Worker だけを再起動できます。
 
-**C++ 版**　ポータブル ZIP は書き込み可能な場所に展開して `VoiceChangerNative.exe` を実行します。ソースからの初回ビルドには Visual Studio の C++ ビルド環境が必要です。F5 で接続を確認し、「模型设置」でモデルを選んで F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/native/README.md) ではバッファーの調整や RVC の埋め込み設定も説明しています。
+**C++ 版**　ポータブル ZIP は書き込み可能な場所に展開して `VoiceChangerNative.exe` を実行します。ソースからの初回ビルドには Visual Studio の C++ ビルド環境が必要です。F5 で接続を確認し、「模型设置」でモデルを選んで F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md) ではバッファーの調整や RVC の埋め込み設定も説明しています。
 
 **サーバー側の音声デバイス**　C++ 版の歯車から「サーバー接続と音声デバイス」を開きます。サーバー側で開始した音声はクライアント終了後も続きます。終了するには同じ画面から明示的に停止してください。
 
-**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/TAURI.md) も参照してください。
+**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/TAURI.md) も参照してください。
 
 同じサーバーで複数のクライアントから同時に変声しないでください。クライアントを終了してもサーバーは動作を続けます。サーバーを止めるには、管理画面で停止するか、起動したコンソールで Enter を押します。
 
@@ -64,7 +65,7 @@ git submodule update --init client/frontend
 - Windows / NVIDIA GPU を優先し、RVC の音質・遅延・安定性の改善を目指します。
 - 既存の Legacy と RVC 公式実装を利用する Official を提供します。Official の変更は入出力などの必要な調整にとどめ、上流の推論処理をできるだけ維持します。
 - 原作者の 2.1.4-alpha 配布版の使い勝手を参考に、デスクトップ起動、依存環境の導入、ポータブル配布を整備します。
-- 独自バックエンド Hybrid は今後の検討対象です。現在は予約のみで、実装していません。Intel NPU 対応はこの新バックエンドで検討し、Legacy / Official には追加しません。
+- [Hybrid](docs/hybrid.md) は 48 kHz の RVC v2 F0 ONNX を扱う独立した Worker です。サーバーの管理画面で環境を選び、共通のネイティブクライアントでモデルを管理できます。CPU 版は PyTorch を必要としません。
 
 旧 Docker・学習・録音ツールは [legacy/](legacy/README.md) にまとめています。既存のブラウザー版と新しいデスクトップ版の関係は [互換 UI の構成](docs/legacy-client-layout.md) を参照してください。
 

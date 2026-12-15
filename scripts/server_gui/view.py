@@ -11,12 +11,12 @@ from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
-    QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 from qframelesswindow import FramelessMainWindow
 from qfluentwidgets import (
     ComboBox, FluentIcon as Icon, LineEdit, MessageBoxBase, PrimaryPushButton, PushButton,
-    SpinBox, SwitchButton, ToolButton,
+    PlainTextEdit, ScrollArea, SpinBox, SwitchButton, ToolButton,
     isDarkTheme,
 )
 
@@ -271,7 +271,7 @@ class AboutDialog(MessageBoxBase):
         self.selector.setAccessibleName(tr("选择组件许可证"))
         self.selector.addItems([name for name, _ in entries])
         self.viewLayout.addWidget(self.selector)
-        self.document = QPlainTextEdit()
+        self.document = PlainTextEdit()
         self.document.setAccessibleName(tr("许可证正文"))
         self.document.setReadOnly(True)
         colors = "background: #192836; color: #dce8f1;" if isDarkTheme() else "background: #f2f7fc; color: #142e47;"
@@ -370,7 +370,7 @@ class ServerWindowView(FramelessMainWindow):
             link.clicked.connect(lambda _, i=index: self.stackedWidget.setCurrentIndex(i))
             nav.addWidget(link)
             self.links.append(link)
-            page = QScrollArea()
+            page = ScrollArea()
             page.setWidgetResizable(True)
             page.setFrameShape(QFrame.Shape.NoFrame)
             content = panel("canvas")
@@ -405,6 +405,10 @@ class ServerWindowView(FramelessMainWindow):
         self.apply_theme()
 
     def _dashboard(self, column, header):
+        if self.launcher:
+            self.lan_link = self._caption(PushButton(Icon.WIFI, "局域网配对"))
+            self.lan_link.clicked.connect(self._show_lan)
+            header.addWidget(self.lan_link)
         self.refresh_button = self._caption(PushButton(Icon.SYNC, "刷新状态"))
         header.addWidget(self.refresh_button)
         hero = SignalPanel()
@@ -570,7 +574,8 @@ class ServerWindowView(FramelessMainWindow):
         self.log_note.setText("已暂停更新")
 
     def _terminal(self):
-        output = QPlainTextEdit()
+        output = PlainTextEdit()
+        output.setObjectName("terminal")
         output.setReadOnly(True)
         output.setMaximumBlockCount(240)
         output.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -597,6 +602,20 @@ class ServerWindowView(FramelessMainWindow):
         row.addWidget(self.engine_combo, 1)
         row.addWidget(self.select_engine_button)
         group.addLayout(row)
+        self.profile_row = QWidget()
+        row = layout(self.profile_row, row=True)
+        row.addWidget(label("推理配置", "muted"))
+        self.profile_combo = ComboBox()
+        self.bind_text(self.profile_combo.setAccessibleName, "推理配置")
+        self.profile_button = self._caption(PushButton("应用配置"))
+        row.addWidget(self.profile_combo, 1)
+        row.addWidget(self.profile_button)
+        group.addWidget(self.profile_row)
+        self.profile_note = label("仅支持客户端音频。停止服务后可更改配置。CUDA 需兼容设备和驱动，NPU 仅供开发。",
+                                  "muted", wrap=True)
+        group.addWidget(self.profile_note)
+        self.profile_row.hide()
+        self.profile_note.hide()
         row = layout(row=True)
         self.runtime_label = label("当前运行环境", "muted")
         row.addWidget(self.runtime_label)
@@ -720,6 +739,71 @@ class ServerWindowView(FramelessMainWindow):
         count = sum(not ok for _, ok, _ in results)
         self.check_note.setText(Message("本机扫描完成  ·  {0} 项检查，{1} 项需要留意。可选项不影响其他引擎。", len(results), count))
 
+    def _show_lan(self):
+        self.stackedWidget.setCurrentWidget(self.settings_page)
+        self.settings_page.verticalScrollBar().setValue(0)
+
+    def _switch(self, name):
+        switch = SwitchButton()
+        self.bind_text(switch.setOnText, "开启")
+        self.bind_text(switch.setOffText, "关闭")
+        self.bind_text(switch.indicator.setAccessibleName, name)
+        switch.indicator.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        return switch
+
+    def _lan_settings(self, group):
+        row = layout(row=True)
+        row.addWidget(label("私网 IPv4 地址", "metric"), 1)
+        self.lan_ip = ComboBox()
+        self.lan_ip.setMinimumWidth(166)
+        self.bind_text(self.lan_ip.setAccessibleName, "私网 IPv4 地址")
+        self.refresh_lan = ToolButton(Icon.SYNC)
+        self.bind_text(self.refresh_lan.setAccessibleName, "刷新地址和设置")
+        self.bind_text(self.refresh_lan.setToolTip, "刷新地址和设置")
+        row.addWidget(self.lan_ip)
+        row.addWidget(self.refresh_lan)
+        group.addLayout(row)
+        row = layout(row=True)
+        text = layout(gap=5)
+        text.addWidget(label("远程控制 Server Device", "metric"))
+        self.device_hint = label("", "muted", wrap=True)
+        text.addWidget(self.device_hint)
+        row.addLayout(text, 1)
+        self.lan_device = self._switch("远程控制 Server Device")
+        self.lan_device.setMinimumWidth(166)
+        row.addWidget(self.lan_device)
+        group.addLayout(row)
+        self.lan_hint = label("", "muted", wrap=True)
+        row = layout(row=True)
+        row.addWidget(self.lan_hint, 1)
+        self.reset_lan = self._caption(PushButton("恢复为仅本机"))
+        self.reset_lan.hide()
+        row.addWidget(self.reset_lan)
+        group.addLayout(row)
+        self.pair_panel = QWidget()
+        box = layout(self.pair_panel)
+        row = layout(row=True)
+        self.lan_url = label("", "lanUrl")
+        self.copy_lan_url = ToolButton(Icon.COPY)
+        self.bind_text(self.copy_lan_url.setToolTip, "复制地址")
+        self.bind_text(self.copy_lan_url.setAccessibleName, "复制地址")
+        self.certificate = self._caption(PushButton(Icon.CERTIFICATE, "验证证书"))
+        row.addWidget(self.lan_url)
+        row.addWidget(self.copy_lan_url)
+        row.addStretch()
+        row.addWidget(self.certificate)
+        box.addLayout(row)
+        row = layout(row=True)
+        self.copy_pair = self._caption(PrimaryPushButton(Icon.COPY, "复制配对码"))
+        self.rotate_pair = self._caption(PushButton(Icon.SYNC, "重新生成"))
+        self.disconnect_pair = self._caption(PushButton(Icon.CLOSE, "断开配对"))
+        for action in (self.copy_pair, self.rotate_pair, self.disconnect_pair):
+            row.addWidget(action)
+        row.addStretch()
+        box.addLayout(row)
+        group.addWidget(self.pair_panel)
+        self.pair_panel.hide()
+
     def _settings(self, column, header):
         header.addWidget(label("更改自动保存", "muted"))
         self.about_button = ToolButton(Icon.INFO)
@@ -731,9 +815,10 @@ class ServerWindowView(FramelessMainWindow):
         header.addWidget(self.about_button)
         self.port_spin = SpinBox()
         self.port_spin.setRange(1, 65535)
-        self.lan_switch = SwitchButton()
-        self.bind_text(self.lan_switch.setOnText, "开启")
-        self.bind_text(self.lan_switch.setOffText, "关闭")
+        self.port_spin.setKeyboardTracking(False)
+        access = ("局域网 HTTPS", "仅在可信网络开启。其他设备需验证证书并使用配对码。") if self.launcher else (
+            "局域网兼容模式", "允许其他设备访问，仅在可信网络使用。此模式不支持 C++ 客户端。")
+        self.lan_switch = self._switch(access[0])
         self.auto_client = ComboBox()
         self._choices(self.auto_client, ["不自动打开", "网页版", "C++ 客户端"])
         if self.launcher:
@@ -746,8 +831,7 @@ class ServerWindowView(FramelessMainWindow):
         for name, rows in (
             ("连接与访问", (
                 ("服务端口", "客户端使用此端口连接服务。", self.port_spin),
-                ("局域网兼容模式", "请使用 vcctl 启动局域网服务。" if self.launcher else
-                 "允许其他设备访问，仅在可信网络使用。此模式不支持 C++ 客户端。", self.lan_switch),
+                (*access, self.lan_switch),
             )),
             ("使用偏好", (
                 ("服务就绪后", "仅在从此处启动服务时自动打开客户端。", self.auto_client),
@@ -764,9 +848,12 @@ class ServerWindowView(FramelessMainWindow):
                 text.addWidget(label(title, "metric"))
                 text.addWidget(label(desc, "muted", wrap=True))
                 row.addLayout(text, 1)
+                self.bind_text(control.setAccessibleName, title)
                 control.setMinimumWidth(166)
                 row.addWidget(control)
                 group.addLayout(row)
+            if self.launcher and name == "连接与访问":
+                self._lan_settings(group)
             column.addWidget(box)
         column.addWidget(label("请先停止此控制台启动的服务，再修改连接和自动打开设置。", "muted", wrap=True))
         if self.download_settings:
@@ -809,7 +896,7 @@ class ServerWindowView(FramelessMainWindow):
         group.addLayout(actions)
         self.weight_buttons = {}
         if self.launcher:
-            for name in ("hubert_base.pt", "rmvpe.onnx", "rmvpe.pt",
+            for name in ("hubert_base.pt", "content_vec_500.onnx", "rmvpe.onnx", "rmvpe.pt",
                          "rvc-upstream-hubert-base/config.json",
                          "rvc-upstream-hubert-base/preprocessor_config.json",
                          "rvc-upstream-hubert-base/pytorch_model.bin"):
@@ -846,6 +933,7 @@ class ServerWindowView(FramelessMainWindow):
                 control.setPressedBackgroundColor(QColor("#315368" if dark else "#bfdfef"))
         self.setStyleSheet(f"""
             #shell, #canvas, QScrollArea {{ background: {base}; }}
+            #shell {{ border: 1px solid {border}; }}
             {SCROLL_STYLE}
             #panel {{ background: {surface}; border: 1px solid {border}; border-radius: 14px; }}
             #divider {{ background: {border}; min-width: 1px; max-width: 1px; }}
@@ -853,6 +941,7 @@ class ServerWindowView(FramelessMainWindow):
             QLabel {{ font-family: "Microsoft YaHei UI"; font-size: 14px; color: {ink}; background: transparent; }}
             #title {{ font-size: 25px; font-weight: bold; }}
             #section {{ font-size: 18px; font-weight: bold; }}
+            #lanUrl {{ font: bold 16px "Segoe UI"; }}
             #stat {{ font: bold 19px "Segoe UI"; }}
             #metric {{ font-weight: bold; }}
             #muted, #small {{ color: {soft}; font-size: 13px; }}
@@ -884,6 +973,25 @@ class ServerWindowView(FramelessMainWindow):
             #cta:disabled, #ghost:disabled {{ background: #33505e; border-color: #33505e; color: #aec0c5; }}
             #good {{ color: {"#60dfbc" if dark else "#087967"}; }}
             #warn {{ color: {"#ffbd79" if dark else "#aa570e"}; }}
-            QPlainTextEdit {{ background: #101f2c; color: #cce7eb; border: none; border-radius: 12px;
-                              padding: 14px; font: 14px "Consolas","Microsoft YaHei UI"; }}
         """)
+        for terminal in self.findChildren(PlainTextEdit, "terminal"):
+            terminal.setStyleSheet("#terminal { background: #101f2c; color: #cce7eb; border: none; "
+                                   "border-radius: 12px; padding: 14px; font: 14px 'Consolas','Microsoft YaHei UI'; }")
+
+    def show_certificate(self, lan):
+        dialog = MessageBoxBase(self)
+        dialog.widget.setFixedWidth(min(self.width() - 100, 620))
+        dialog.hideCancelButton()
+        dialog.yesButton.setText(self.translated("确定"))
+        dialog.viewLayout.addWidget(label(self.translated("验证证书"), "section"))
+        dialog.viewLayout.addWidget(label(self.translated(
+            "只将下方的 .cer 公钥证书提供给客户端。信任前，请比对 SHA-256 指纹。"), wrap=True))
+        details = PlainTextEdit()
+        details.setReadOnly(True)
+        details.setPlainText(f"{lan.certificate_path}\n\nSHA-256\n{lan.certificate_sha256}")
+        details.setAccessibleName(self.translated("证书路径和指纹"))
+        dialog.viewLayout.addWidget(details)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()

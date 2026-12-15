@@ -1,13 +1,15 @@
 """Qt-free control of the server launched by Voice Changer Server.
 
 An endpoint is observable, not owned. Only processes created by this controller
-may be stopped. No model, audio library, or server module is imported here.
+may be stopped. No model or audio library is imported here.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import http.client
+from importlib import import_module
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -22,8 +24,22 @@ import webbrowser
 from .i18n import LANGUAGES, Message
 
 
+def launcher_module(name):
+    """Support both scripts/server_gui.py and imports through scripts.server_gui."""
+    if __package__ == "server_gui":
+        return import_module(name)
+    return import_module(".." + name, __package__)
+
+
+def launcher_python(root: Path) -> Path | None:
+    return next((root / path for path in ("_runtime/python.exe", "_runtime/Scripts/python.exe")
+                 if (root / path).is_file()), None)
+
+
 def is_launcher(root: Path) -> bool:
-    return (root / "_runtime/python.exe").is_file()
+    return launcher_python(root) is not None or (
+        (root / "scripts/vcctl.py").is_file() and (root / ".runtime/offline/state/active.json").is_file()
+    )
 
 
 @dataclass(frozen=True)
@@ -76,6 +92,8 @@ def save_settings(root: Path, settings: Settings) -> None:
     native = {}
     if isinstance(previous, dict) and type(previous.get("nativeTray")) is bool:
         native["nativeTray"] = previous["nativeTray"]
+    if isinstance(previous, dict) and previous.get("nativeCloseAction") in ("ask", "tray", "exit"):
+        native["nativeCloseAction"] = previous["nativeCloseAction"]
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as stream:
@@ -136,6 +154,38 @@ class AudioSnapshot:
 
 
 @dataclass(frozen=True)
+class LanStatus:
+    ip: str
+    port: int
+    server_device: bool
+    paired: bool
+    certificate_path: str = ""
+    certificate_sha256: str = ""
+
+    @property
+    def url(self):
+        return f"https://{self.ip}:{self.port}"
+
+    @classmethod
+    def parse(cls, value):
+        if not isinstance(value, dict):
+            return None
+        ip, port = value.get("ip"), value.get("port")
+        if not isinstance(ip, str) or type(port) is not int or not 1 <= port <= 65535:
+            return None
+        try:
+            address = IPv4Address(ip)
+        except ValueError:
+            return None
+        if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
+            return None
+        path, digest = value.get("certificate_path"), value.get("certificate_sha256")
+        return cls(ip, port, value.get("server_device") is True, value.get("paired") is True,
+                   path if isinstance(path, str) and path.lower().endswith(".cer") else "",
+                   digest if isinstance(digest, str) else "")
+
+
+@dataclass(frozen=True)
 class EndpointState:
     kind: str
     port: int
@@ -153,6 +203,7 @@ class EndpointState:
     failures: int | None = None
     allocated_mib: float | None = None
     audio: AudioSnapshot = AudioSnapshot()
+    lan: LanStatus | None = None
 
     @property
     def ready(self) -> bool:
@@ -215,6 +266,7 @@ def _probe_host(port: int, timeout: float) -> EndpointState | None:
         code = details.get("exit_code")
         error = details.get("error")
         identity = dict(instance=snapshot["instance_id"], host_pid=pid(snapshot.get("pid")),
+                        lan=LanStatus.parse(snapshot.get("lan")),
                         worker_pid=pid(details.get("pid")), worker_exit=code if type(code) is int else None,
                         error=error[:64] if isinstance(error, str) else "")
         if worker in ("absent", "stopped", "failed", "starting", "stopping"):
@@ -339,12 +391,12 @@ def _stop_tree(owner, psutil) -> None:
 
 
 class ServerController:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, launcher=None):
         self.root = Path(root).resolve()
         self.data_root = self.root
-        if is_launcher(self.root):
-            import vcctl
-            self.data_root = vcctl.data_root(self.root)
+        self.launcher = is_launcher(self.root) if launcher is None else launcher
+        if self.launcher:
+            self.data_root = launcher_module("vcctl").data_root(self.root)
         self.runtime_directory = self.data_root / ".runtime/server-gui"
         self._mutation_lock = threading.Lock()
         self._state_lock = threading.Lock()
@@ -367,7 +419,7 @@ class ServerController:
             process = self._process
         return process.poll() if process is not None else None
 
-    def start(self, settings: Settings) -> EndpointState:
+    def start(self, settings: Settings, *, listener=None) -> EndpointState:
         with self._mutation_lock:
             if self.running:
                 raise RuntimeError("当前控制台已经启动了服务，请先停止它。")
@@ -377,9 +429,9 @@ class ServerController:
             if state.kind != "Closed":
                 raise RuntimeError(Message("端口 {0} 已被占用或没有响应，请更换端口。", settings.port))
             psutil = _process_library()
-            launcher = is_launcher(self.root)
+            launcher = self.launcher
             if launcher and settings.bind_lan:
-                raise RuntimeError("请使用 vcctl 启动局域网服务。")
+                raise RuntimeError("托管服务不支持兼容模式，请在启动设置中启用局域网 HTTPS。")
             script = self.root / ("scripts/vcctl.py" if launcher else
                                   "scripts/windows.ps1" if settings.bind_lan else "scripts/launch.py")
             if not script.is_file():
@@ -395,8 +447,11 @@ class ServerController:
                 command.append("--skip-downloads")
             else:
                 if launcher:
-                    command = [str(self.root / "_runtime/python.exe"), "-E", "-s", "-B",
+                    command = [str(launcher_python(self.root) or sys.executable), "-E", "-s", "-B",
                                str(script), "host", "run", "--port", str(settings.port)]
+                    if listener:
+                        expected = f'{listener["port"]},{listener["ip"] or "off"},{int(listener["server_device"])}'
+                        command.extend(["--expect-listener", expected])
                 else:
                     command = [sys.executable, str(script), "--port", str(settings.port)]
                 instance = str(uuid.uuid4())
@@ -450,6 +505,22 @@ class ServerController:
         with self._state_lock:
             return bool(self._host_instance and state.instance == self._host_instance
                         and self._process is not None and self._process.poll() is None)
+
+    def lan_command(self, observed: EndpointState, action: str):
+        """Do not propagate a response or exception containing a code to diagnostics."""
+        with self._mutation_lock:
+            if not self.launcher or not observed.lan or not self.owns_host(observed):
+                raise RuntimeError("服务状态已变化，请刷新后重试。")
+            try:
+                reply = launcher_module("lan_control").command(
+                    self.data_root, action, observed.port, observed.instance)
+                if action == "pair":
+                    code = reply["pairing_code"]
+                    if not isinstance(code, str) or not code:
+                        raise ValueError()
+                    return code
+            except Exception:
+                raise RuntimeError("配对操作失败，请刷新服务状态后重试。") from None
 
     def retry_worker(self, observed: EndpointState) -> EndpointState:
         """Only start an unavailable Worker. Never interrupt a live session."""

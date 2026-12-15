@@ -214,6 +214,24 @@ class ModelLibraryTest(unittest.TestCase):
         self.assertEqual(snapshot(self.root, 0).params["iconFile"], "")
         self.assertIs(self.manager.voiceChanger, voice)
 
+    def test_move_delete_and_rename_failure_track_shared_selections(self):
+        self.commit(self.stage({"model": checkpoint()}))
+        paths = [self.root.parent / f"stored_setting{suffix}.json" for suffix in ("", ".rvc-hybrid", ".rvc-official")]
+        for file, slot in zip(paths, (0, 0, 9)):
+            file.write_text(json.dumps(dict(modelSlotIndex=slot, pitch=2)))
+        before = [file.read_bytes() for file in paths]
+        args = dict(slot=0, target=4, revision=snapshot(self.root, 0).revision)
+        with patch.object(Path, "rename", side_effect=PermissionError), self.assertRaises(PermissionError):
+            self.command("move", **args)
+        self.assertEqual([file.read_bytes() for file in paths], before)
+        self.command("move", **args)
+        for file in paths[:2]:
+            self.assertEqual(json.loads(file.read_bytes()), dict(modelSlotIndex=4, pitch=2))
+        self.command("delete", slot=4, revision=snapshot(self.root, 4).revision)
+        for file in paths[:2]:
+            self.assertEqual(json.loads(file.read_bytes()), dict(pitch=2))
+        self.assertEqual(paths[2].read_bytes(), before[2])
+
     def test_import_and_move_do_not_overwrite(self):
         identity = self.stage({"model": checkpoint()})
         (self.root / "0").mkdir()

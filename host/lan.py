@@ -58,7 +58,7 @@ def allowed_setting(body, device):
         return bool(re.fullmatch("[0-4]?[0-9]{1,2}:beatrice(-open)?", value))
     if device and key == "serverAudioSampleRate":
         return value in {"16000", "32000", "44100", "48000", "96000", "192000"}
-    maximum = {"protect": 0.5, "indexRatio": 1}.get(key)
+    maximum = {"protect": 0.5, "indexRatio": 1, "rmsMixRate": 1}.get(key)
     if device and key in {"serverInputAudioGain", "serverOutputAudioGain", "serverMonitorAudioGain"}:
         maximum = 10
     if maximum is None:
@@ -72,10 +72,28 @@ def allowed_setting(body, device):
 class LanGateway:
     def __init__(self, gateway, ip, port, token, device):
         self.gateway, self.device = gateway, device
-        self.auth = b"Bearer " + token.encode("ascii")
+        self.ip, self.port = ip, port
+        self.auth = b"Bearer " + token.encode("ascii") if token else None
+        self.certificate = {}
         self.authorities = {f"{ip}:{port}"}
         if port == 443:
             self.authorities.add(ip)
+
+    def status(self):
+        return dict(ip=self.ip, port=self.port, server_device=self.device, paired=self.auth is not None,
+                    **self.certificate)
+
+    def manage(self, action):
+        if action in ("disconnect", "rotate"):
+            self.auth = None
+            session = self.gateway.current_session()
+            if session.token and session.remote:
+                session.release()
+        if action == "disconnect":
+            return {}
+        if self.auth is None:
+            self.auth = b"Bearer " + secrets.token_hex(32).encode("ascii")
+        return {"pairing_code": f"{self.ip}:{self.port} {self.auth[7:].decode('ascii')}"}
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "websocket":
@@ -90,7 +108,8 @@ class LanGateway:
                 or "upgrade" in headers or scope["query_string"]):
             return await error("invalid_request", 400)(scope, receive, send)
         auth = headers.getlist("authorization")
-        if len(auth) != 1 or not secrets.compare_digest(self.auth, auth[0].encode("latin1")):
+        credential = self.auth
+        if credential is None or len(auth) != 1 or not secrets.compare_digest(credential, auth[0].encode("latin1")):
             return await error("unauthorized", 401)(scope, receive, send)
         path = scope["path"]
         if (path not in {"GET": GET, "POST": POST}.get(scope["method"], ())
@@ -114,6 +133,8 @@ class LanGateway:
             return
         except TimeoutError:
             return await error("request_timeout", 408)(scope, receive, send)
+        if self.auth is not credential:
+            return await error("unauthorized", 401)(scope, receive, send)
         if len(body) != int(size):
             return await error("invalid_size", 400)(scope, receive, send)
         if form and not allowed_setting(body, self.device):
@@ -192,7 +213,7 @@ def _generate(folder, address):
         stage.rename(folder)
 
 
-def tls_context(ip, cert_file, key_file):
+def tls_context(ip, cert_file, key_file, *, details=None):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
 
@@ -224,8 +245,15 @@ def tls_context(ip, cert_file, key_file):
         public = folder / "server.cer"
         if public.read_bytes() != cert.public_bytes(serialization.Encoding.DER):
             raise ValueError(f"Certificate export mismatch: {public}")
-        print(f"Public certificate for client trust: {public}")
-    print("Certificate SHA-256:", cert.fingerprint(hashes.SHA256()).hex())
+        if details is None:
+            print(f"Public certificate for client trust: {public}")
+        else:
+            details["certificate_path"] = str(public.resolve())
+    fingerprint = cert.fingerprint(hashes.SHA256()).hex()
+    if details is None:
+        print("Certificate SHA-256:", fingerprint)
+    else:
+        details["certificate_sha256"] = fingerprint
     return context
 
 
@@ -235,11 +263,14 @@ class LanServer(uvicorn.Server):
 
 
 def make_server(gateway, args):
-    if not sys.stdout.isatty():
+    managed = gateway.lan_control is not None
+    if not managed and not sys.stdout.isatty():
         raise ValueError("LAN mode requires an interactive console. Do not redirect the pairing token.")
-    tls = tls_context(args.lan_ip, args.tls_cert, args.tls_key)
-    token = secrets.token_hex(32)
+    token = None if managed else secrets.token_hex(32)
     app = LanGateway(gateway, args.lan_ip, args.port, token, args.lan_server_device)
+    tls = tls_context(args.lan_ip, args.tls_cert, args.tls_key, details=app.certificate if managed else None)
+    if managed:
+        gateway.lan = app
 
     async def announce():
         # Print once, after the Worker's startup output. This also lets the
@@ -255,6 +286,6 @@ def make_server(gateway, args):
 
     config = uvicorn.Config(app, ssl_context_factory=lambda *_: tls, proxy_headers=False,
                             ws="none", http="h11", access_log=False, log_level="warning",
-                            callback_notify=announce, timeout_notify=1,
+                            callback_notify=None if managed else announce, timeout_notify=1,
                             lifespan="off", timeout_graceful_shutdown=3, limit_concurrency=32)
     return LanServer(config)

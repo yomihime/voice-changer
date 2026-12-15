@@ -65,7 +65,8 @@ class Stub {
                     else:
                         z.writestr("VoiceChangerServer.exe", exe)
                         for path in ("scripts/offline.py", "scripts/native-setup.ps1", "scripts/vcctl.py",
-                                     "host/__main__.py"):
+                                     "host/__main__.py", "scripts/hybrid_profiles.py",
+                                     "server/requirements/windows-hybrid.lock"):
                             z.writestr(path, version)
             desktop.assemble(folder, combined=True, config=(cls.key, "", "", version, sequence))
 
@@ -164,6 +165,7 @@ class Stub {
         self.assertEqual((server / "scripts/vcctl.py").read_text(), "1")
         self.apply(2, app="server")
         self.assertEqual((server / "scripts/vcctl.py").read_text(), "2")
+        self.assertEqual((server / "server/requirements/windows-hybrid.lock").read_text(), "2")
 
     def test_proxy_https_cancel_resume_upgrade(self):
         self.apply(1)

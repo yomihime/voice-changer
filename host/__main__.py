@@ -32,6 +32,7 @@ def parse_args():
     cli.add_argument("--unconfigured", action="store_true", help="Run without plugin discovery")
     cli.add_argument("--lan", action="store_true", help="Prompt for a private IPv4 address for native HTTPS")
     cli.add_argument("--lan-ip", help="Also serve native HTTPS on this private IPv4 address")
+    cli.add_argument("--managed-lan", action="store_true", help=argparse.SUPPRESS)
     cli.add_argument("--tls-cert", type=Path, help="PEM chain with the LAN IP in its SAN")
     cli.add_argument("--tls-key", type=Path, help="Private key for --tls-cert")
     cli.add_argument("--lan-server-device", action="store_true", help="Allow LAN control of server audio devices")
@@ -40,9 +41,11 @@ def parse_args():
         cli.error("port must be between 1 and 65535")
     if bool(args.tls_cert) != bool(args.tls_key):
         cli.error("--tls-cert and --tls-key must be supplied together")
+    if args.managed_lan and (not args.watch_stdin or not args.lan_ip or args.lan):
+        cli.error("Managed LAN requires a launcher and explicit address")
     if args.lan or args.lan_ip is not None:
         from .lan import private_ipv4
-        if not sys.stdout.isatty():
+        if not args.managed_lan and not sys.stdout.isatty():
             cli.error("LAN mode requires an interactive console. Do not redirect the pairing token.")
         try:
             args.lan_ip = private_ipv4(
@@ -79,6 +82,9 @@ async def serve(config, args):
                 remote = stack.enter_context(socket.socket())
                 remote.bind((args.lan_ip, config.port))
                 remote.listen()
+                if getattr(args, "managed_lan", False):
+                    from .lan_admin import owner
+                    gateway.lan_control = stack.enter_context(owner(config.data_dir.parent, config.instance_id))
                 lan = make_server(gateway, args)
 
             def watch_launcher():

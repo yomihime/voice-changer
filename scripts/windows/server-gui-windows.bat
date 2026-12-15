@@ -1,4 +1,4 @@
 @echo off
 setlocal
-"%~dp0..\..\StartServerGUI.bat" %*
+"%~dp0..\..\StartServer.bat" %*
 exit /b %errorlevel%

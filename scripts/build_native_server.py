@@ -22,11 +22,15 @@ exit /b %errorlevel%
 """
 
 
-def sources(binary_dir, *, offline=False):
+def sources(binary_dir, *, offline=False, include_uv=False):
     for name in ("VoiceChangerServer.exe", "Native-Notices.txt"):
         yield name, binary_dir / name, None
     yield "scripts/native-setup.ps1", packages.ROOT / "scripts/native-setup.ps1", None
     yield from packages.launcher_files(native=True)
+    if include_uv:
+        # Hybrid is assembled from wheels even when the launcher ships with Python.
+        yield "third_party/uv/LICENSE-MIT", packages.ROOT / "third_party/uv/LICENSE-MIT", None
+        yield "_runtime/uv.exe", packages.ROOT / ".runtime/uv/uv.exe", packages.offline_tools.uv_pin()["exe_sha256"]
     pins = packages.pins(packages.ROOT / "host/requirements.txt")
     pins["psutil"] = packages.pins(packages.manage.GUI_LOCK)["psutil"]
     lock = packages.pins(packages.manage.LOCK)
@@ -38,16 +42,15 @@ def sources(binary_dir, *, offline=False):
             yield "_runtime/" + name, path, digest
 
 
-def archive(binary_dir, output, *, offline=False):
+def archive(binary_dir, output, *, offline=False, include_uv=False):
     entries = {
         "vcctl.bat": BAT.replace("\n", "\r\n").encode("ascii"),
-        "StartServerGUI.bat": b'@echo off\r\nstart "" "%~dp0VoiceChangerServer.exe" %*\r\n',
-        "StartServer.bat": b'@echo off\r\n"%~dp0vcctl.bat" host run %*\r\n',
+        "StartServer.bat": packages.server_entry('start "" "%~dp0VoiceChangerServer.exe"'),
         "packages/": b"",
     }
     if offline:
         entries["_runtime/.native-runtime"] = packages.manage.VERSIONS["python"].encode("ascii")
-    return packages.build(output / NAME, sources(binary_dir, offline=offline),
+    return packages.build(output / NAME, sources(binary_dir, offline=offline, include_uv=include_uv),
                           kind="launcher", entries=entries)
 
 

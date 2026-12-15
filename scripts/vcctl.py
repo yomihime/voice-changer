@@ -19,9 +19,9 @@ import time
 from uuid import UUID, uuid4
 
 if __package__:
-    from . import offline
+    from . import offline, hybrid_profiles, lan_control
 else:
-    import offline
+    import offline, hybrid_profiles, lan_control
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -99,9 +99,14 @@ def _read(path):
     return obj
 
 
-def _env(data):
+def _env(data, plugin=None):
     env = {k: v for k, v in os.environ.items()
-           if not k.upper().startswith(("PYTHON", "VC_PANEL_")) and k.upper() != "VIRTUAL_ENV"}
+           if not k.upper().startswith(("PYTHON", "VC_PANEL_", "VC_HYBRID_")) and k.upper() != "VIRTUAL_ENV"}
+    if plugin and offline.engine_id(plugin) == "rvc-hybrid":
+        prefs = hybrid_profiles.details(data, cuda=offline.is_hybrid_cuda(plugin))
+        if prefs["hybrid_profile_invalid"]:
+            raise ValueError("Invalid Hybrid profile. Select a supported profile.")
+        env["VC_HYBRID_PROFILE"] = prefs["hybrid_profile"]
     for key, name in (("NUMBA_CACHE_DIR", "numba"), ("MPLCONFIGDIR", "matplotlib"),
                       ("TORCH_HOME", "torch"), ("HF_HOME", "hf"), ("TEMP", "tmp"),
                       ("TMP", "tmp"), ("CUDA_CACHE_PATH", "cuda")):
@@ -122,7 +127,7 @@ def _command(data, plugin, port, instance):
     if plugin is None:
         # No implicitly discovered server/worker.json in user data.
         return cmd + ["--unconfigured"]
-    return cmd + ["--plugin-dir", str(plugin / "server"),
+    return cmd + ["--plugin-dir", str(offline.worker_dir(plugin)),
                   "--worker-python", str(offline.worker_python(plugin))]
 
 
@@ -157,16 +162,20 @@ def _wait(port, instance, proc, *, require_worker=False, timeout=140):
         worker = info["worker"]
         if worker["state"] not in ("starting", "stopping"):
             if require_worker and worker["state"] != "ready":
-                raise RuntimeError(f"VCC failed to start ({worker.get('error') or worker['state']})")
+                raise RuntimeError(f"Worker failed to start ({worker.get('error') or worker['state']})")
             return info
         time.sleep(.25)
     raise TimeoutError("Host startup timed out")
 
 
 @contextmanager
-def _host(root, data, plugin, port, instance, log, *, checking=False):
+def _host(root, data, plugin, port, instance, log, *, checking=False, lan=None):
     cmd = _command(data, plugin, port, instance)
-    env = _env(data)
+    if lan and lan["ip"]:
+        cmd += ["--managed-lan", "--lan-ip", lan["ip"]]
+        if lan["server_device"]:
+            cmd.append("--lan-server-device")
+    env = _env(data, plugin)
     env["VC_CHECK_RVC_IMPORTS"] = "1" if checking else "0"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("ab") as stream:
@@ -292,15 +301,25 @@ def _run(data, args):
     instance = str(UUID(requested)) if requested else str(uuid4())
     with offline.lock(data):
         plugin = offline.active(data, verify=True)
-        if args.lan_ip:
-            if panel or args.background_id or args.no_input or args.json:
-                raise ValueError("LAN pairing requires a foreground terminal")
+        if args.lan_ip and not panel and not args.background_id:
             cmd = _command(data, plugin, args.port, instance)
             cmd += ["--lan-ip", args.lan_ip]
             if args.lan_server_device:
                 cmd.append("--lan-server-device")
-            subprocess.run(cmd, cwd=ROOT, env=_env(data), check=True)
+            subprocess.run(cmd, cwd=ROOT, env=_env(data, plugin), check=True)
             return
+        lan = None
+        if not args.local_only:
+            lan = lan_control.read(data)
+            if lan["ip"]:
+                if lan["ip"] not in lan_control.addresses():
+                    raise RuntimeError("Saved LAN address unavailable. Choose another address or local only.")
+                if not plugin or offline.engine_id(plugin) not in ("vcc", "rvc-official"):
+                    lan["server_device"] = False
+            if args.expect_listener:
+                saved = f'{lan["port"]},{lan["ip"] or "off"},{int(lan["server_device"])}'
+                if saved != args.expect_listener:
+                    raise RuntimeError("Network settings changed. Refresh the panel and review before starting.")
         log = data / ".runtime/launcher" / f"host-{args.port}.log"
         stop = threading.Event()
 
@@ -317,7 +336,7 @@ def _run(data, args):
         signal = _signal(data, instance)
         owner = _owner(data, args.port)
         try:
-            with _host(ROOT, data, plugin, args.port, instance, log) as proc:
+            with _host(ROOT, data, plugin, args.port, instance, log, lan=lan) as proc:
                 if args.background_id:
                     _write(owner, {"instance": instance, "launcher_pid": os.getpid()})
                 while proc.poll() is None:
@@ -330,12 +349,14 @@ def _run(data, args):
                 signal.unlink(missing_ok=True)
 
 
-def _start(data, port):
+def _start(data, port, *, local_only=False):
     instance = str(uuid4())
     log = data / ".runtime/launcher/background.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, "-s", "-B", str(Path(__file__).resolve()), "host", "run",
            "--background-id", instance, "--port", str(port), "--data-dir", str(data)]
+    if local_only:
+        cmd.append("--local-only")
     with log.open("ab") as stream:
         proc = subprocess.Popen(cmd, cwd=ROOT, env=_env(data), stdin=subprocess.DEVNULL,
                                 stdout=stream, stderr=subprocess.STDOUT, creationflags=HIDDEN)
@@ -394,11 +415,21 @@ def _parser():
 
     command("version")
     _, settings = command("settings", "get set")
+    _, network, *actions = command("lan", "get set pair rotate disconnect")
+    for sub in (network, settings):
+        sub.add_argument("--port", type=int)
+        sub.add_argument("--ip", "--lan-ip", dest="ip")
+        sub.add_argument("--lan", choices=("enabled", "disabled"))
+        sub.add_argument("--server-device", choices=("on", "off"))
+    for sub in actions:
+        sub.add_argument("--port", type=int)
+        sub.add_argument("--instance", type=UUID)
     for option in ("mode", "proxy", "python", "uv", "pypi"):
         settings.add_argument("--" + option)
-    _, select, uninstall = command("engines", "list select uninstall")
+    _, select, uninstall, profile = command("engines", "list select uninstall profile")
+    profile.add_argument("profile", choices=hybrid_profiles.BASE + hybrid_profiles.CUDA)
     for sub in (select, uninstall):
-        sub.add_argument("engine", choices=("vcc", "rvc-official"))
+        sub.add_argument("engine", choices=offline.ENGINES)
     export, restore = command("bundle", "export import")
     export.add_argument("--out", type=Path, required=True)
     restore.add_argument("--package", type=Path, required=True)
@@ -459,12 +490,15 @@ def _parser():
     wait.add_argument("--timeout", type=int, default=900)
     run, start, stop, status = command("host", "run start stop status")
     run.add_argument("--background-id", help=argparse.SUPPRESS)
+    run.add_argument("--expect-listener", help=argparse.SUPPRESS)
     run.add_argument("--lan-ip")
     run.add_argument("--lan-server-device", action="store_true")
+    for item in (run, start):
+        item.add_argument("--local-only", action="store_true")
     verify = command("verify")
     verify.add_argument("--level", choices=("protocol",), default="protocol")
     for item in (run, start, stop, status, verify):
-        item.add_argument("--port", type=int, default=18888)
+        item.add_argument("--port", type=int)
     return parser
 
 
@@ -494,11 +528,29 @@ def _transfer_options(downloads, args):
     return {"transfer": FileTransfer()}
 
 
+def _configure_lan(data, args):
+    old = lan_control.get(data)
+    ip = old["ip"] if args.ip is None else ("" if args.ip == "off" else args.ip)
+    if args.lan == "disabled":
+        ip = ""
+    elif args.lan == "enabled" and not ip:
+        if len(old["addresses"]) != 1:
+            raise ValueError("Choose one private IPv4 address with --ip")
+        ip = old["addresses"][0]
+    device = old["server_device"] if ip and ip == old["ip"] else False
+    if args.server_device is not None:
+        device = args.server_device == "on"
+    port = args.port if args.port is not None else old["port"]
+    return lan_control.set_config(data, port, ip, device)
+
+
 def _execute(args):
     if args.group == "version":
         return _result(True, "OK", launcher_api=1, worker_ipc=1, runtime=sys.version.split()[0])
     data = args.data_dir.resolve() if args.data_dir else data_root(ROOT)
     if args.group == "engines":
+        if args.action == "profile":
+            return _result(True, "OK", **hybrid_profiles.set_profile(data, args.profile))
         if __package__:
             from . import engines
         else:
@@ -517,6 +569,16 @@ def _execute(args):
             return _result(True, "OK", bundle=bundle.export(data, args.out))
         return _operation(data, lambda: bundle.restore(data, args.package, lambda path: _probe(ROOT, data, path),
                                                        root=ROOT, digest=args.sha256))
+    if args.group == "lan":
+        if args.action == "get":
+            return _result(True, "OK", lan=lan_control.get(data))
+        if args.action == "set":
+            return _result(True, "OK", lan=_configure_lan(data, args))
+        port = args.port if args.port is not None else lan_control.read(data)["port"]
+        if not 1 <= port <= 65535:
+            raise ValueError("Invalid port")
+        instance = str(args.instance or UUID(_status(port)["instance_id"]))
+        return _result(True, "OK", **lan_control.command(data, args.action, port, instance))
     if args.group == "settings":
         if __package__:
             from . import download_sources as sources
@@ -527,6 +589,10 @@ def _execute(args):
         else:
             changes = {key: getattr(args, key) for key in ("mode", "proxy", "uv", "python", "pypi")
                        if getattr(args, key) is not None}
+            if any(getattr(args, key) is not None for key in ("ip", "port", "lan", "server_device")):
+                if changes:
+                    raise ValueError("Update download and listener settings separately")
+                return _result(True, "OK", lan=_configure_lan(data, args))
             try:
                 base = asdict(sources.load(data))
             except ValueError:
@@ -632,6 +698,8 @@ def _execute(args):
         if args.background:
             return _background_apply(data, saved, tools)
         return _operation(data, lambda: _activate(ROOT, data, saved["plan"], **tools), args.operation_id)
+    if args.port is None:
+        args.port = lan_control.read(data)["port"]
     if not 1 <= args.port <= 65535:
         raise ValueError("Port must be between 1 and 65535")
     if args.group == "verify":
@@ -641,6 +709,8 @@ def _execute(args):
         return _result(True, "OK", instance=state["instance_id"], worker=state["worker"],
                        model_ready=state.get("model", {}).get("ready"))
     if args.action == "run":
+        if args.local_only and args.lan_ip:
+            raise ValueError("Choose either --local-only or --lan-ip")
         if args.json or args.no_input:
             raise ValueError("Use host start for non-interactive or JSON output")
         if args.lan_server_device and not args.lan_ip:
@@ -649,7 +719,7 @@ def _execute(args):
     elif args.action == "stop":
         _stop(data, args.port)
     else:
-        info = _start(data, args.port) if args.action == "start" else _status(args.port)
+        info = _start(data, args.port, local_only=args.local_only) if args.action == "start" else _status(args.port)
         return _result(True, "OK", status=info)
     return _result(True, "OK")
 

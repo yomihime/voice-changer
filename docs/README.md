@@ -1,13 +1,14 @@
 # ドキュメント
 
-この fork の利用・保守手順は、以下を参照してください。主な対象は Windows / NVIDIA GPU と RVC です。
+Windows 版の導入、RVC モデルの選択、開発環境の構築に必要な手順をまとめています。
 
 ## 利用する
 
 - [Windows のインストール・起動・パッケージ作成](windows-setup.md)
+- [Hybrid で変声する（ONNX、CPU / CUDA）](hybrid.md)
 - [VCClient の紹介と保守方針](../README.md)
-- [C++ 版のモデル管理・埋め込み設定・変声・録音](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/native/README.md)
-- [Tauri 版の接続・音声設定](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/TAURI.md)
+- [C++ 版のモデル管理・埋め込み設定・変声・録音](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md)
+- [Tauri 版の接続・音声設定](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/TAURI.md)
 - [サーバー管理画面の起動・表示言語・障害時の復旧](windows-setup.md#voice-changer-server-gui) / [ログ・環境チェックの詳細（中国語）](server-gui.md)
 
 ## 開発・保守する
@@ -28,7 +29,9 @@
 | `client/frontend/` | 独立リポジトリの Git submodule。開発・ビルドはその中で実行。C++ 版はローカル Host、Tauri 版は既存 VCC と 2.x に対応 |
 | `client/demo/` | 上流原版の互換 UI と配布済み dist。fork 独自変更は撤回 |
 | `client/lib/` | 上流原版のブラウザ音声処理、通信、React hooks |
-| `host/` | ローカル API、Worker の監視と状態配信 |
+| `native-server/` | Windows 用 C++ サーバー管理画面 |
+| `host/` | ローカル API、LAN 接続、セッション管理、Worker の監視と状態配信 |
+| `hybrid/` | Hybrid Worker、ストリーム処理、ONNX モデルの推論 |
 | `server/` | VCC Worker、既存 API、音声処理、モデル管理、推論バックエンド |
 | `third_party/rvc/` | 固定した Official RVC の推論コード |
 | `scripts/`、ルートの Windows `.bat` | 現行のインストール・起動・検証・パッケージ作成 |

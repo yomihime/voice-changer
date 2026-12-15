@@ -20,6 +20,7 @@ CENTER = "VoiceChangerCenter.exe"
 BUNDLE = "voice-changer-desktop-windows-x64.zip"
 APP = {"client": "voice-changer-native-windows-x64.zip",
        "server": "voice-changer-server-native-windows-x64.zip"}
+ENGINE_PROFILES = {"vcc": "cuda", "rvc-official": "cuda", "rvc-hybrid": "cpu"}
 INDEX = "desktop.json"
 SOURCE = ROOT / "desktop-center"
 
@@ -166,14 +167,14 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
         with zipfile.ZipFile(output / BUNDLE, "x", zipfile.ZIP_DEFLATED) as bundle:
             bundle.writestr("Start.bat", '@echo off\r\nsetlocal\r\n'
                             'start "" /D "%~dp0Server" "%~dp0Server\\VoiceChangerServer.exe"\r\n'
-                            'start "" /D "%~dp0Client" "%~dp0Client\\VoiceChangerNative.exe"\r\n')
+                            'start "" /D "%~dp0Client" "%~dp0Client\\VoiceChangerNative.exe" --local-server\r\n')
             for app, name in APP.items():
                 with zipfile.ZipFile(output / name) as package:
                     for item in package.infolist():
                         bundle.writestr(app.title() + "/" + item.filename, package.read(item))
     if not offline:
-        for engine in ("vcc", "rvc-official"):
-            paths = list(output.glob(engine + "-engine-*-windows-x64-cuda.zip"))
+        for engine, profile in ENGINE_PROFILES.items():
+            paths = list(output.glob(f"{engine}-engine-*-windows-x64-{profile}.zip"))
             if len(paths) > 1:
                 raise ValueError("Ambiguous engine version")
             if paths:
@@ -185,8 +186,9 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
                 with zipfile.ZipFile(path) as z:
                     manifest = json.loads(z.read("manifest.json"))
                 app, label = manifest["engine"], manifest["version"]
-                if (app not in ("vcc", "rvc-official") or manifest["wheels"] or
-                        not path.name.startswith(app + "-engine-") or app in catalog["components"]):
+                if (app not in ENGINE_PROFILES or manifest["wheels"] or manifest["profile"] != ENGINE_PROFILES[app]
+                        or path.name != f"{app}-engine-{label}-windows-x64-{ENGINE_PROFILES[app]}.zip"
+                        or app in catalog["components"]):
                     raise ValueError("Expected lightweight engines only")
             catalog["components"][app] = dict(version=label, protocol=1, name=path.name,
                 size=path.stat().st_size, sha256=sha(path.read_bytes()), url=assets + path.name if assets else "")

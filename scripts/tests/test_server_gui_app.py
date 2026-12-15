@@ -15,7 +15,7 @@ try:
     from PyQt6.QtCore import QCoreApplication, QEvent
     from PyQt6.QtTest import QTest
     from scripts.server_gui import app as gui
-    from scripts.server_gui.runtime import EndpointState, Settings
+    from scripts.server_gui.runtime import EndpointState, LanStatus, Settings
     QT_AVAILABLE = True
 except ImportError:
     QT_AVAILABLE = False
@@ -65,12 +65,12 @@ class ServerUiTests(unittest.TestCase):
         with patch.object(gui, "ServerController", return_value=controller), \
              patch.object(gui, "read_settings", return_value=Settings()), \
              patch.object(gui.ServerWindow, "_create_tray"):
-            window = gui.ServerWindow(Path.cwd())
+            window = gui.ServerWindow(Path.cwd(), launcher=False)
         window.refresh_timer.stop()
         self.windows.append(window)
         return window
 
-    def launcher_window(self, version="", packages=()):
+    def launcher_window(self, version="", packages=(), *, lan=None, port=18888):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name).resolve()
@@ -82,10 +82,19 @@ class ServerUiTests(unittest.TestCase):
             version=version, can_rollback=bool(version), packages=list(packages),
             data_dir=str(root / "data"), missing_resources=["hubert_base.pt", "rmvpe.pt"],
         )
-        self.enterContext(patch.dict(sys.modules, {"vcctl": service}))
+        service.lan.get.return_value = dict(port=18888, ip="", server_device=False, configured=False,
+                                            addresses=[], device_supported=False) | (lan or {})
+
+        def configure(data, port, ip, server_device):
+            config = dict(service.lan.get.return_value, port=port, ip=ip, server_device=server_device, configured=True)
+            service.lan.get.return_value = config
+            return config
+
+        service.lan.set_config.side_effect = configure
+        self.enterContext(patch.dict(sys.modules, {"scripts.vcctl": service, "scripts.lan_control": service.lan}))
         self.enterContext(patch.object(gui, "probe_endpoint", return_value=EndpointState("Closed", 18888)))
         self.enterContext(patch.object(gui, "sample_system", return_value=("", [])))
-        self.enterContext(patch.object(gui, "read_settings", return_value=Settings(bind_lan=True, open_client=True)))
+        self.enterContext(patch.object(gui, "read_settings", return_value=Settings(port=port, bind_lan=True, open_client=True)))
         with patch.object(gui.ServerWindow, "_create_tray"):
             window = gui.ServerWindow(root)
         self.windows.append(window)
@@ -172,6 +181,87 @@ class ServerUiTests(unittest.TestCase):
             window.select_engine_button.click()
             self.wait_for(lambda: not window._workers)
             select.assert_called_once_with(window.data_root, "vcc", window._probe_engine)
+
+    def test_hybrid_profiles_only_apply_while_stopped_and_active(self):
+        from scripts import downloads, engines
+        profiles = ["cpu", "cpu-compact", "ort", "cuda", "npu-vec"]
+        item = dict(engine_id="rvc-hybrid", version="1", hybrid_profile="cpu", hybrid_profiles=profiles, hybrid_cuda=True)
+        package = dict(path="hybrid.zip", kind="engine", engine_id="rvc-hybrid", version="2", hybrid_cuda=False,
+                       error="", runtime_state="reused")
+        window, service = self.launcher_window("1", [package])
+        status = service.components.return_value
+        status.update(engine_id="vcc", engines=[dict(engine_id="vcc", version="1"), item])
+        with patch.object(engines, "select_engine") as select, patch.object(downloads, "install_resource") as install:
+            window.links[2].click()
+            self.wait_for(lambda: not window._workers)
+            self.assertTrue(window.profile_row.isHidden())
+            self.assertIn("更新", window.install_button.text())
+            self.assertIn("RVC Hybrid (CPU)", window.package_combo.currentText())
+            with patch.object(gui, "MessageBox") as dialog:
+                dialog.return_value.exec.return_value = False
+                window.install_button.click()
+                self.assertIn("RVC Hybrid (CPU)", dialog.call_args.args[0])
+            service.install.assert_not_called()
+            window.engine_combo.setCurrentIndex(1)
+            status.update(engine_id="rvc-hybrid", hybrid_cuda=True,
+                          missing_resources=["content_vec_500.onnx", "rmvpe.onnx"])
+            window.select_engine_button.click()
+            self.wait_for(lambda: not window._workers)
+            select.assert_called_once_with(window.data_root, "rvc-hybrid", window._probe_engine)
+            install.assert_not_called()
+            self.assertFalse(window.weight_buttons["content_vec_500.onnx"].isHidden())
+            self.assertTrue(window.weight_buttons["hubert_base.pt"].isHidden())
+            window.weight_buttons["content_vec_500.onnx"].click()
+            self.wait_for(lambda: not window._workers)
+            install.assert_called_once()
+            self.assertEqual(install.call_args.args, (window.data_root, "content_vec_500.onnx"))
+            self.assertEqual(window.active_engine.text(), "RVC Hybrid (CUDA)")
+            self.assertTrue(window.profile_row.isVisible())
+            self.assertEqual(window.profile_combo.currentData(), "cpu")
+            self.assertEqual(window.profile_combo.count(), len(profiles))
+            self.assertFalse(window.profile_button.isEnabled())
+            for language, name in enumerate(("应用配置", "設定を適用", "Apply profile")):
+                window.language_combo.setCurrentIndex(language)
+                self.qt.processEvents()
+                self.assertEqual(window.profile_button.text(), name)
+                self.assertEqual(window.env_page.horizontalScrollBar().maximum(), 0)
+            window.profile_combo.setCurrentIndex(1)
+            self.assertTrue(window.profile_button.isEnabled())
+            window._show_state(EndpointState("VCClientReady", 18888, worker="ready", instance="external"))
+            self.assertFalse(window.profile_combo.isEnabled())
+            self.assertFalse(window.profile_button.isEnabled())
+            window._show_state(EndpointState("Closed", 18888))
+            window.engine_combo.setCurrentIndex(0)
+            self.assertFalse(window.profile_button.isEnabled())
+            window.engine_combo.setCurrentIndex(1)
+            with patch("scripts.hybrid_profiles.set_profile") as save:
+                item.update(hybrid_profile="cpu-compact", hybrid_profiles=profiles[:3])
+                window.profile_button.click()
+                self.wait_for(lambda: not window._workers)
+                save.assert_called_once_with(window.data_root, "cpu-compact")
+                self.assertEqual(window.profile_combo.count(), 3)
+                self.assertEqual(window.profile_combo.currentData(), "cpu-compact")
+                self.assertFalse(window.profile_button.isEnabled())
+            service.components.side_effect = RuntimeError("scan failed")
+            window.scan_button.click()
+            self.wait_for(lambda: not window._workers)
+            self.assertTrue(window.profile_row.isHidden())
+            self.assertFalse(window.profile_button.isEnabled())
+
+    def test_hybrid_recipe_has_no_torch_download_prompt(self):
+        from scripts import recipes
+        package = dict(path="hybrid.zip", kind="engine", engine_id="rvc-hybrid", version="1",
+                       error="", runtime_state="missing")
+        preview = dict(count=4, cached=2, download_bytes=10500001, ready=True)
+        with patch.object(recipes, "plan", return_value=preview), patch.object(recipes, "fetch") as fetch, \
+                patch.object(gui, "MessageBox") as dialog:
+            window, service = self.launcher_window(packages=[package])
+            dialog.return_value.exec.return_value = False
+            window.recipe_button.click()
+            self.wait_for(lambda: not window._workers)
+            self.assertNotIn("PyTorch", dialog.call_args.args[1])
+            fetch.assert_not_called()
+            service.install.assert_not_called()
 
     def test_recipe_requires_review_and_does_not_install_output(self):
         from scripts import recipes
@@ -308,6 +398,165 @@ class ServerUiTests(unittest.TestCase):
                 window.open_client()
                 browser.assert_not_called()
         service.install.assert_not_called()
+
+    def test_managed_lan_settings_use_shared_port_and_reset_device_on_address_change(self):
+        from PyQt6.QtCore import Qt
+        addresses = ["10.0.0.12", "192.168.100.234"]
+        window, service = self.launcher_window("1", lan=dict(addresses=addresses, device_supported=True),
+                                               port=19012)
+        window.lan_link.click()
+        self.assertTrue(window.settings_page.isVisible())
+        self.assertEqual(window.port_spin.value(), 19012)
+        self.assertFalse(window.lan_switch.isChecked())
+        self.assertFalse(window.lan_device.isEnabled())
+        service.lan.set_config.assert_not_called()
+        window.lan_ip.setCurrentIndex(1)
+        window.lan_switch.indicator.setFocus()
+        QTest.keyClick(window.lan_switch.indicator, Qt.Key.Key_Space)
+        service.lan.set_config.assert_called_once_with(window.data_root, 19012, addresses[1], False)
+        window.lan_device.setChecked(True)
+        window.port_spin.setValue(19013)
+        service.lan.set_config.assert_called_with(window.data_root, 19013, addresses[1], True)
+        window.lan_ip.setCurrentIndex(0)
+        service.lan.set_config.assert_called_with(window.data_root, 19013, addresses[0], False)
+        self.assertFalse(window.lan_device.isChecked())
+        window.auto_client.setCurrentIndex(2)
+        self.assertFalse(window.settings.bind_lan)
+        self.assertTrue(window.settings.open_native)
+        window.lan_switch.setChecked(False)
+        service.lan.set_config.assert_called_with(window.data_root, 19013, "", False)
+        self.wait_for(lambda: not window._workers)
+
+    def test_managed_lan_reads_and_writes_shared_file_without_starting_a_host(self):
+        from scripts import lan_control
+        ip = "10.1.1.2"
+        window, service = self.launcher_window("1")
+        service.lan.get.side_effect = lan_control.get
+        service.lan.set_config.side_effect = lan_control.set_config
+        with patch.object(lan_control, "addresses", return_value=[ip]):
+            window.refresh_lan.click()
+            window.lan_switch.setChecked(True)
+            window.port_spin.setValue(19876)
+            self.assertEqual(lan_control.read(window.data_root),
+                             dict(port=19876, ip=ip, server_device=False, configured=True))
+            lan_control.set_config(window.data_root, 19875, "", False)
+            window.refresh_lan.click()
+            self.assertFalse(window.lan_switch.isChecked())
+            self.assertEqual(window.port_spin.value(), 19875)
+            path = window.data_root / "state/listener.json"
+            path.write_bytes(b"invalid")
+            window.refresh_lan.click()
+            self.assertFalse(window.start_button.isEnabled())
+            self.assertFalse(window.reset_lan.isHidden())
+            self.assertEqual(path.read_bytes(), b"invalid")
+            window.reset_lan.click()
+            self.assertEqual(lan_control.read(window.data_root),
+                             dict(port=19875, ip="", server_device=False, configured=True))
+            self.assertTrue(window.reset_lan.isHidden())
+            self.wait_for(lambda: not window._workers)
+
+    def test_managed_lan_stale_config_and_failed_write_do_not_override_external_choices(self):
+        ip = "10.1.1.2"
+        window, service = self.launcher_window("1", lan=dict(configured=True, ip=ip, port=19999))
+        self.assertEqual(window.settings.port, 19999)
+        self.assertFalse(window.start_button.isEnabled())
+        self.assertFalse(window.lan_device.isEnabled())
+        self.assertTrue(window.lan_switch.isEnabled())
+        service.lan.get.return_value = dict(service.lan.get.return_value, addresses=[ip], port=18880)
+        window.refresh_lan.click()
+        self.wait_for(lambda: not window._workers)
+        self.assertEqual(window.port_spin.value(), 18880)
+        self.assertTrue(window.start_button.isEnabled())
+        with patch.object(window, "_notify") as notify, patch.object(window.controller, "start") as start:
+            service.lan.get.return_value = dict(service.lan.get.return_value, ip="")
+            window.start_button.click()
+            self.wait_for(lambda: not window._workers)
+            start.assert_not_called()
+            service.lan.set_config.assert_not_called()
+            self.assertFalse(window.lan_switch.isChecked())
+            service.lan.set_config.side_effect = RuntimeError("busy")
+            window.lan_switch.setChecked(True)
+            self.assertFalse(window.lan_switch.isChecked())
+            self.assertEqual(notify.call_count, 2)
+
+    def test_managed_lan_pairing_is_private_and_instance_bound(self):
+        ip = "192.168.105.234"
+        window, service = self.launcher_window("1", lan=dict(ip=ip, addresses=[ip], configured=True))
+        window.lan_link.click()
+        self.wait_for(lambda: not window._workers)
+        state = EndpointState("VCClientReady", 18888, True, worker="ready", instance="ours",
+                              lan=LanStatus(ip, 18888, False, True, "server.cer", "a" * 64))
+        service.lan.command.return_value = {"pairing_code": "private-test-value"}
+        with patch.object(gui.ServerController, "running", True), \
+                patch.object(window.controller, "owns_host", return_value=True) as owns, \
+                patch.object(gui, "probe_endpoint", return_value=state), \
+                patch.object(gui.QApplication, "clipboard") as clipboard, \
+                patch.object(gui.InfoBar, "success") as success, patch.object(window, "_notify") as error, \
+                patch.object(window, "_confirm", return_value=False) as confirm:
+            window._show_state(state)
+            self.assertFalse(window.port_spin.isEnabled())
+            self.assertFalse(window.lan_switch.isEnabled())
+            self.assertTrue(window.pair_panel.isVisible())
+            self.assertEqual(window.lan_url.text(), f"https://{ip}:18888")
+            for language in (1, 2, 0):
+                window.language_combo.setCurrentIndex(language)
+                self.qt.processEvents()
+                self.assertEqual(window.settings_page.horizontalScrollBar().maximum(), 0)
+                self.assertTrue(window.copy_lan_url.accessibleName())
+            window.rotate_pair.click()
+            window.disconnect_pair.click()
+            service.lan.command.assert_not_called()
+            clipboard.assert_not_called()
+            window.copy_lan_url.click()
+            clipboard.return_value.setText.assert_called_once_with(state.lan.url)
+            clipboard.reset_mock()
+            window.copy_pair.click()
+            self.wait_for(lambda: not window._workers)
+            service.lan.command.assert_called_with(window.data_root, "pair", 18888, "ours")
+            clipboard.return_value.setMimeData.assert_called_once()
+            data = clipboard.return_value.setMimeData.call_args.args[0]
+            self.assertEqual(data.text(), "private-test-value")
+            if gui.sys.platform == "win32":
+                self.assertTrue(any("ExcludeClipboardContentFromMonitorProcessing" in f for f in data.formats()))
+            confirm.return_value = True
+            for button, command in ((window.rotate_pair, "rotate"), (window.disconnect_pair, "disconnect")):
+                button.click()
+                self.wait_for(lambda: not window._workers)
+                service.lan.command.assert_called_with(window.data_root, command, 18888, "ours")
+            service.lan.command.side_effect = ValueError("private-test-value")
+            window.copy_pair.click()
+            self.wait_for(lambda: not window._workers)
+            error.assert_called_once()
+            self.assertNotIn("private-test-value", str((success.call_args_list, error.call_args_list)))
+            self.assertNotIn("private-test-value", window.logs.toPlainText())
+            clipboard.return_value.setMimeData.assert_called_once()
+            service.lan.command.reset_mock()
+            owns.return_value = False
+            window._show_state(state)
+            self.assertTrue(window.pair_panel.isHidden())
+            self.assertEqual(window.lan_url.text(), "")
+            window._pairing("pair")
+            with self.assertRaises(RuntimeError):
+                window.controller.lan_command(state, "rotate")
+            service.lan.command.assert_not_called()
+
+    def test_tray_restore_and_deferred_minimize_preserve_visible_window(self):
+        with patch.object(gui, "probe_endpoint", return_value=EndpointState("Closed", 18888)), \
+                patch.object(gui, "QSystemTrayIcon") as tray:
+            window = self.window()
+            tray.isSystemTrayAvailable.return_value = True
+            window._create_tray()
+            menu = tray.return_value.setContextMenu.call_args.args[0]
+            self.assertIsInstance(menu, gui.SystemTrayMenu)
+            window.showMaximized()
+            window.hide()
+            window._show_window()
+            self.assertTrue(window.isMaximized())
+            window.showMinimized()
+            window._show_window()
+            self.qt.processEvents()
+            self.assertTrue(window.isVisible())
+            self.assertFalse(window.isMinimized())
 
     def test_launcher_split_package_selection_and_locales(self):
         runtime = dict(path="runtime.zip", version="2", error="", kind="runtime", runtime_state="")
@@ -587,7 +836,7 @@ class ServerUiTests(unittest.TestCase):
         with patch.object(gui, "read_settings", return_value=Settings(language=2)), \
                 patch.object(gui, "save_settings") as save, patch.object(gui.ServerWindow, "_create_tray"), \
                 patch.object(gui, "probe_endpoint", return_value=EndpointState("Closed", 18888)):
-            window = gui.ServerWindow(Path.cwd())
+            window = gui.ServerWindow(Path.cwd(), launcher=False)
             self.windows.append(window)
             self.assertEqual(window.settings_button.text().strip(), "Settings")
             self.assertEqual(window.language_combo.currentText(), "English")

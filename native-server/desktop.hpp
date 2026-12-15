@@ -201,7 +201,8 @@ public:
     }
 };
 
-inline int redirect(const App& app,Start state) {
+template<class ShowWarning>
+inline int redirect(const App& app,Start state,ShowWarning showWarning) {
     if(state==Start::Focused || (state==Start::Recover && app.launch(L"recover",2))) return 0;
     auto lang=PRIMARYLANGID(GetUserDefaultUILanguage());
     const bool busy=state==Start::Updating;
@@ -210,7 +211,7 @@ inline int redirect(const App& app,Start state) {
         lang==LANG_JAPANESE?
         (busy?L"バージョンを切り替え中です。後でもう一度お試しください。":L"起動できません。再試行するか、パッケージ全体を再展開してください。"):
         (busy?L"An update is being applied. Try again shortly.":L"Cannot open the window. Try again or extract the complete package.");
-    MessageBoxW(nullptr,msg,L"Voice Changer",MB_OK|MB_ICONWARNING);
+    showWarning(msg);
     return 1;
 }
 } // namespace desktop

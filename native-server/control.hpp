@@ -215,9 +215,11 @@ struct Launcher {
             throw std::runtime_error("Unsupported vcctl response");
         return result;
     }
-    void start(Host& host, int port) const {
+    void start(Host& host, int port, const Text& expected = {}) const {
         if (host.alive()) throw std::runtime_error("Host already running");
-        execute(root, python(), arguments({L"host", L"run", L"--port", std::to_wstring(port)}, true), &host);
+        Args args{L"host", L"run", L"--port", std::to_wstring(port)};
+        if (!expected.empty()) args.insert(args.end(),{L"--expect-listener",expected});
+        execute(root, python(), arguments(args, true), &host);
     }
     void setup(const Text& action, const Text& archive, const Json& settings,
                const fs::path& cancel, const fs::path& progress) const {

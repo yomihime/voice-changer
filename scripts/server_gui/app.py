@@ -8,21 +8,22 @@ from pathlib import Path
 import sys
 from time import monotonic
 
-from PyQt6.QtCore import QEvent, QObject, QRunnable, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QAction, QCloseEvent, QDesktopServices, QFont, QFontDatabase
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon
-from qfluentwidgets import FluentIcon, InfoBar, InfoBarPosition, MessageBox, Theme, setTheme, setThemeColor
+from PyQt6.QtCore import QEvent, QMimeData, QObject, QRunnable, QSignalBlocker, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QCloseEvent, QDesktopServices, QFont, QFontDatabase
+from PyQt6.QtWidgets import QApplication, QFileDialog, QSystemTrayIcon
+from qfluentwidgets import Action, FluentIcon, InfoBar, InfoBarPosition, MessageBox, SystemTrayMenu, Theme, setTheme, setThemeColor
 
 from .diagnostics import repair_available, run_diagnostic, sample_system, scan_environment
 from .i18n import Message
 from .runtime import (
-    AudioSnapshot, EndpointState, Settings, ServerController, is_launcher, probe_endpoint, read_settings, save_settings,
+    AudioSnapshot, EndpointState, Settings, ServerController, is_launcher, launcher_module,
+    probe_endpoint, read_settings, save_settings,
 )
 from .view import ServerWindowView
 
 
 PACKAGE_KINDS = {"engine": "引擎包", "runtime": "运行环境包", "legacy": "完整包"}
-ENGINE_NAMES = {"vcc": "VCC", "rvc-official": "RVC Official"}
+ENGINE_NAMES = {"vcc": "VCC", "rvc-official": "RVC Official", "rvc-hybrid": "RVC Hybrid"}
 RUNTIME_LABELS = {"prebuilt": "当前运行环境 · 预构建", "wheels": "当前运行环境 · 本地 wheel"}
 TOOL_SOURCES = {"managed": "启动器管理", "explicit": "用户指定"}
 RUNTIME_NOTES = {
@@ -33,6 +34,14 @@ RUNTIME_NOTES = {
     "conflict": "多个运行环境包发生冲突。请将多余的包移出扫描目录，或在 vcctl install plan 中用 --runtime 指定一个包。",
     "bundled": "完整包已包含运行环境。",
 }
+
+
+def _engine_name(record):
+    key = record.get("engine_id", "vcc")
+    name = ENGINE_NAMES.get(key, key)
+    if key == "rvc-hybrid" and "hybrid_cuda" in record:
+        name += " (CUDA)" if record["hybrid_cuda"] else " (CPU)"
+    return name
 
 
 def _installable(package):
@@ -67,13 +76,13 @@ class _Task(QRunnable):
 
 
 class ServerWindow(ServerWindowView):
-    def __init__(self, root, *, preview=False):
+    def __init__(self, root, *, preview=False, launcher=None):
         root = Path(root).resolve()
-        super().__init__(launcher=is_launcher(root), download_settings=(sys.platform == "win32" and
-                                                                       (root / "scripts/download_sources.py").is_file()))
+        super().__init__(launcher=is_launcher(root) if launcher is None else launcher,
+                         download_settings=sys.platform == "win32" and (root / "scripts/download_sources.py").is_file())
         self.root = root
         self.preview = preview
-        self.controller = None if preview else ServerController(self.root)
+        self.controller = None if preview else ServerController(self.root, launcher=self.launcher)
         self.data_root = self.controller.data_root if self.launcher and not preview else self.root
         self.settings = Settings() if preview else read_settings(self.data_root)
         if sys.platform != "win32":
@@ -85,7 +94,7 @@ class ServerWindow(ServerWindowView):
             self._first_scan = True
             self._choosing = False
             self.data_path.setText(str(self.data_root))
-            self.lan_switch.setEnabled(False)
+            self._lan_config = None
             self.client_button.hide()
         self._workers = set()
         self._operation = None
@@ -110,6 +119,8 @@ class ServerWindow(ServerWindowView):
         self.auto_client.setCurrentIndex(2 if self.settings.open_native else int(self.settings.open_client))
         self.auto_client.setItemEnabled(2, sys.platform == "win32" and not self.settings.bind_lan)
         self.mode_value.setText("局域网兼容" if self.settings.bind_lan else "仅本机")
+        if self.launcher and not preview:
+            self._load_lan()
         self.language_combo.setCurrentIndex(self.settings.language)
         self.apply_language(self.settings.language)
         self.language_combo.currentIndexChanged.connect(self._language_changed)
@@ -166,6 +177,15 @@ class ServerWindow(ServerWindowView):
         if self.download_settings:
             self._load_network()
         if self.launcher:
+            self.refresh_lan.clicked.connect(self._reload_lan)
+            self.reset_lan.clicked.connect(self._settings_changed)
+            self.lan_device.checkedChanged.connect(self._settings_changed)
+            self.lan_ip.currentIndexChanged.connect(self._settings_changed)
+            self.copy_lan_url.clicked.connect(self._copy_lan_url)
+            self.certificate.clicked.connect(self._certificate_info)
+            self.copy_pair.clicked.connect(lambda: self._pairing("pair"))
+            self.rotate_pair.clicked.connect(lambda: self._pairing("rotate"))
+            self.disconnect_pair.clicked.connect(lambda: self._pairing("disconnect"))
             self.package_combo.currentIndexChanged.connect(self._show_package)
             self.zip_button.clicked.connect(lambda: self._choose_package(False))
             self.folder_button.clicked.connect(lambda: self._choose_package(True))
@@ -173,6 +193,8 @@ class ServerWindow(ServerWindowView):
             self.rollback_button.clicked.connect(lambda: self._change_component(True))
             self.engine_combo.currentIndexChanged.connect(self._update_controls)
             self.select_engine_button.clicked.connect(self._select_engine)
+            self.profile_combo.currentIndexChanged.connect(self._update_controls)
+            self.profile_button.clicked.connect(self._apply_profile)
             self.recipe_button.clicked.connect(self._plan_recipe)
             self.cancel_recipe.clicked.connect(self._cancel_download)
             self.import_button.clicked.connect(lambda: self._migrate(False))
@@ -270,7 +292,7 @@ class ServerWindow(ServerWindowView):
         self._scanning = True
         self.scan_button.setEnabled(False)
         if self.launcher:
-            import vcctl
+            vcctl = launcher_module("vcctl")
             manual = self._manual_package
             self.check_note.setText("正在扫描本地插件包…")
             self._update_controls()
@@ -285,15 +307,16 @@ class ServerWindow(ServerWindowView):
         self._components_state = state
         version = state["version"]
         active = state.get("engine_id", "vcc")
-        self.active_engine.setText(ENGINE_NAMES.get(active, active) if version else "当前引擎")
+        self.active_engine.setText(_engine_name(state) if version else "当前引擎")
         self.engine_combo.blockSignals(True)
         self.engine_combo.clear()
         for engine in state.get("engines", []):
             key = engine["engine_id"]
-            self.engine_combo.addItem(f'{ENGINE_NAMES.get(key, key)}  ·  {engine["version"]}', userData=key)
+            self.engine_combo.addItem(f'{_engine_name(engine)}  ·  {engine["version"]}', userData=key)
             if key == active:
                 self.engine_combo.setCurrentIndex(self.engine_combo.count() - 1)
         self.engine_combo.blockSignals(False)
+        self._show_profiles(state)
         self.active_version.setText(Message("{0}", version) if version else "未安装")
         self.runtime_label.setText(RUNTIME_LABELS.get(state.get("runtime_mode"), "当前运行环境"))
         self.active_runtime.setText(state.get("runtime_id", ""))
@@ -312,6 +335,22 @@ class ServerWindow(ServerWindowView):
             self.stackedWidget.setCurrentWidget(self.env_page)
         self._first_scan = False
 
+    def _show_profiles(self, state):
+        hybrid = state.get("engine_id") == "rvc-hybrid"
+        current = next((item for item in state.get("engines", []) if item["engine_id"] == "rvc-hybrid"), state)
+        self._profile = current.get("hybrid_profile", "cpu") if hybrid else None
+        combo = self.profile_combo
+        combo.blockSignals(True)
+        combo.clear()
+        if hybrid:
+            for profile in current.get("hybrid_profiles", []):
+                combo.addItem(profile, userData=profile)
+                if profile == self._profile:
+                    combo.setCurrentIndex(combo.count() - 1)
+        combo.blockSignals(False)
+        self.profile_row.setVisible(hybrid)
+        self.profile_note.setVisible(hybrid)
+
     def _list_packages(self, select=None):
         combo = self.package_combo
         if not select and combo.currentData():
@@ -328,7 +367,7 @@ class ServerWindow(ServerWindowView):
                 caption = "⚠  " + caption
             elif kind:
                 if item.get("engine_id"):
-                    caption = f'{ENGINE_NAMES.get(item["engine_id"], item["engine_id"])}  ·  {caption}'
+                    caption = f'{_engine_name(item)}  ·  {caption}'
                 caption = f"{self.translated(kind)}  ·  {caption}"
             combo.addItem(combo.fontMetrics().elidedText(caption, Qt.TextElideMode.ElideMiddle, 450), userData=item)
             if select and Path(item["path"]) == select:
@@ -363,7 +402,9 @@ class ServerWindow(ServerWindowView):
             flags = ", ".join("--" + name for name in tools)
             note = Message("本地 wheel 安装缺少 {0}。请在 vcctl install apply 中用 {1} 指定工具的绝对路径。", names, flags)
         else:
-            note = RUNTIME_NOTES.get(package.get("runtime_state"), "未知")
+            note = ("请点击“预览依赖…”准备 Hybrid 运行环境，或选择包含 wheel 的离线包。"
+                    if package.get("engine_id") == "rvc-hybrid" and package.get("runtime_state") == "missing"
+                    else RUNTIME_NOTES.get(package.get("runtime_state"), "未知"))
         self.package_note.setText(note)
         self._update_controls()
 
@@ -537,7 +578,8 @@ class ServerWindow(ServerWindowView):
             import recipes
         else:
             from .. import recipes
-        package = Path(self.package_combo.currentData()["path"])
+        item = self.package_combo.currentData()
+        package = Path(item["path"])
         network = self._network
         self.outcome.setText("正在核对本地依赖和缓存…")
 
@@ -554,7 +596,10 @@ class ServerWindow(ServerWindowView):
             summary = Message("{0} 项依赖  ·  已缓存 {1} 项  ·  最多下载 {2} MB",
                               plan["count"], plan["cached"], (plan["download_bytes"] + 999999) // 1000000)
             self.outcome.setText(summary)
-            detail = Message("{0}\n{1} + PyTorch CUDA\n\n将生成新的引擎 ZIP，不会自动安装。", summary, network.pypi)
+            source = network.pypi
+            if plan.get("engine", item.get("engine_id")) != "rvc-hybrid":
+                source += " + PyTorch CUDA"
+            detail = Message("{0}\n{1}\n\n将生成新的引擎 ZIP，不会自动安装。", summary, source)
             if not self.recipe_button.isEnabled() or not self._confirm(
                     "准备引擎依赖？", detail, "下载并组包", self.recipe_button):
                 return
@@ -567,7 +612,7 @@ class ServerWindow(ServerWindowView):
             self.data_root, package, transfer=transfer, network=network), review, recipe=True)
 
     def _probe_engine(self, path):
-        import vcctl
+        vcctl = launcher_module("vcctl")
         vcctl._probe(self.root, self.data_root, path)
 
     def _select_engine(self):
@@ -580,6 +625,17 @@ class ServerWindow(ServerWindowView):
         key = self.engine_combo.currentData()
         self._component_job(lambda: engines.select_engine(self.data_root, key, self._probe_engine),
                             "正在验证并切换引擎…", "引擎已切换")
+
+    def _apply_profile(self):
+        if not self.profile_button.isEnabled():
+            return
+        if __package__ == "server_gui":
+            import hybrid_profiles
+        else:
+            from .. import hybrid_profiles
+        profile = self.profile_combo.currentData()
+        self._component_job(lambda: hybrid_profiles.set_profile(self.data_root, profile),
+                            "正在保存推理配置…", "推理配置已保存")
 
     def _migrate(self, export):
         if __package__ == "server_gui":
@@ -605,7 +661,7 @@ class ServerWindow(ServerWindowView):
                                 "正在校验、安装并验证插件…", "安装完成")
 
     def _change_component(self, rollback):
-        import vcctl
+        vcctl = launcher_module("vcctl")
         button = self.rollback_button if rollback else self.install_button
         if not button.isEnabled():
             return
@@ -614,8 +670,7 @@ class ServerWindow(ServerWindowView):
             title = Message("回退 {0} 并恢复对应配置？", self.active_engine.text())
             detail = "将恢复上一版本及其配置。当前设置可能改变，模型文件会保留。"
         else:
-            key = package.get("engine_id", "vcc")
-            title = Message("确认信任并安装 {0}？", ENGINE_NAMES.get(key, key))
+            title = Message("确认信任并安装 {0}？", _engine_name(package))
             paths = [package["path"]]
             if package.get("runtime_path"):
                 paths.append(package["runtime_path"])
@@ -641,7 +696,7 @@ class ServerWindow(ServerWindowView):
         def done(_):
             self.outcome.setText(success)
             self._scan()
-            self._request_refresh()
+            self._reload_lan()
 
         self._submit(change, done, operation="rollback" if rollback else "install")
 
@@ -687,8 +742,70 @@ class ServerWindow(ServerWindowView):
         except Exception as exc:
             self._notify("无法保存设置", str(exc))
 
+    def _display_lan(self, config):
+        self._lan_config = config
+        port = config["port"] if config and config["configured"] else self.settings.port
+        ip = config["ip"] if config else ""
+        addresses = list(config["addresses"]) if config else []
+        selected = ip or self.lan_ip.currentText()
+        if ip and ip not in addresses:
+            addresses.insert(0, ip)
+        with QSignalBlocker(self.port_spin), QSignalBlocker(self.lan_switch), \
+                QSignalBlocker(self.lan_ip), QSignalBlocker(self.lan_device):
+            self.port_spin.setValue(port)
+            self.lan_switch.setChecked(bool(ip))
+            self.lan_ip.clear()
+            self.lan_ip.addItems(addresses)
+            self.lan_ip.setCurrentText(selected)
+            self.lan_device.setChecked(bool(ip and config["server_device"]))
+        self.settings = replace(self.settings, port=port)
+        self.address_value.setText(f"127.0.0.1:{port}")
+
+    def _load_lan(self):
+        try:
+            config = launcher_module("lan_control").get(self.data_root)
+        except (OSError, ValueError, RuntimeError, ImportError):
+            config = None
+        self._display_lan(config)
+
+    def _reload_lan(self):
+        if self._operation or self.controller.running:
+            return
+        self._load_lan()
+        self._connection_changed()
+
+    def _save_lan(self):
+        previous = self._lan_config
+        ip = self.lan_ip.currentText() if self.lan_switch.isChecked() else ""
+        device = bool(ip and self.lan_device.isChecked())
+        port = self.port_spin.value()
+        if not previous or self._operation or self.controller.running:
+            self._display_lan(previous)
+            return False
+        if ip != previous["ip"]:
+            device = False
+        if self.sender() != self.reset_lan and (port, ip, device) == (
+                self.settings.port, previous["ip"], previous["server_device"]):
+            return True
+        try:
+            control = launcher_module("lan_control")
+            current = control.get(self.data_root)
+            if current != previous:
+                self._display_lan(current)
+                self._notify("操作未完成", "网络设置已更改，请核对后重试。")
+                self._connection_changed()
+                return False
+            self._display_lan(control.set_config(self.data_root, port, ip, device))
+            return True
+        except (OSError, ValueError, RuntimeError):
+            self._load_lan()
+            self._notify("无法保存设置", "请检查所选地址和数据目录权限。")
+            self._connection_changed()
+            return False
+
     def _settings_changed(self, *_):
-        self._state_epoch += 1
+        if self.launcher and not self._save_lan():
+            return
         lan = not self.launcher and self.lan_switch.isChecked()
         if lan and self.auto_client.currentIndex() == 2:
             self.auto_client.blockSignals(True)
@@ -701,11 +818,15 @@ class ServerWindow(ServerWindowView):
             open_native=self.auto_client.currentIndex() == 2,
             theme=self.theme_combo.currentIndex(),
         )
+        self._save()
+        self._connection_changed()
+
+    def _connection_changed(self):
+        self._state_epoch += 1
         self._endpoint = None
         self._audio_labels(AudioSnapshot())
-        self.mode_value.setText("局域网兼容" if lan else "仅本机")
+        self.mode_value.setText("局域网兼容" if self.settings.bind_lan else "仅本机")
         self.address_value.setText(f"127.0.0.1:{self.settings.port}")
-        self._save()
         self._ready = self._host_present = False
         self._update_controls()
         self._request_refresh()
@@ -752,6 +873,7 @@ class ServerWindow(ServerWindowView):
                         self.active_version.setText("未知")
                         self.active_engine.setText("当前引擎")
                         self.engine_combo.clear()
+                        self._show_profiles({})
                         self.active_runtime.hide()
                         self.runtime_label.hide()
                         self.tool_sources.hide()
@@ -789,7 +911,7 @@ class ServerWindow(ServerWindowView):
                     self.refresh_timer.start()
                 self._show_window()
             if not self._quitting:
-                if operation in ("native", "client", "retry"):
+                if operation in ("native", "client", "retry", "pairing"):
                     self._notify("操作未完成", message)
                     self._update_controls()
                     self._request_refresh()
@@ -961,8 +1083,8 @@ class ServerWindow(ServerWindowView):
             self.status_badge.setText("●  需处理")
             self.status_badge.setStyleSheet("color: #f0997f")
             reason = {
-                "invalid_manifest": "请检查 server/worker.json 的格式。",
-                "missing_entry": "缺少 server/vcc_worker.py，请检查安装文件。",
+                "invalid_manifest": "请检查当前引擎的 worker.json 格式。",
+                "missing_entry": "缺少推理进程入口，请检查当前引擎的安装文件。",
                 "worker_launch": "无法创建进程，请检查 Python 环境与依赖。",
                 "worker_startup": "初始化失败，请检查依赖、权重和 Host 日志。",
                 "worker_protocol": "通信版本不匹配，请核对服务文件。",
@@ -1017,6 +1139,10 @@ class ServerWindow(ServerWindowView):
         self.select_engine_button.setVisible(multiple)
         self.select_engine_button.setEnabled(bool(multiple and available and can_check
                                                  and self.engine_combo.currentData() != status.get("engine_id")))
+        editable = bool(available and can_check and self.profile_combo.count()
+                        and status.get("engine_id") == self.engine_combo.currentData() == "rvc-hybrid")
+        self.profile_combo.setEnabled(editable)
+        self.profile_button.setEnabled(editable and self.profile_combo.currentData() != self._profile)
         self.import_button.setEnabled(available and can_check)
         self.export_button.setEnabled(bool(available and can_check and status["version"]))
         recipe = bool(package and not package["error"] and package.get("kind") == "engine"
@@ -1039,6 +1165,51 @@ class ServerWindow(ServerWindowView):
             "验证会短暂使用显卡。修复仅限带 uv 的源码环境，便携版请重新解压完整包。"
         )
 
+    def _lan_controls(self, idle, owned):
+        config = self._lan_config
+        lan = self._endpoint.lan if owned and self._endpoint and self._endpoint.instance else None
+        editable = idle and not self.controller.running
+        ip = config["ip"] if config else ""
+        addresses = config["addresses"] if config else []
+        supported = bool(config and config["device_supported"])
+        self.refresh_lan.setEnabled(editable)
+        self.reset_lan.setVisible(bool(config and config.get("invalid")))
+        self.reset_lan.setEnabled(editable)
+        self.lan_ip.setEnabled(editable and bool(addresses))
+        self.lan_switch.setEnabled(editable and bool(ip or addresses))
+        with QSignalBlocker(self.lan_device):
+            self.lan_device.setChecked(lan.server_device if lan else bool(config and config["server_device"]))
+        self.lan_device.setEnabled(editable and bool(ip) and supported)
+        self.port_spin.setEnabled(editable and bool(config))
+        self.device_hint.setText("允许已配对的客户端操作这台电脑的音频设备。" if supported or (lan and lan.server_device) else
+                                 "当前引擎不支持远程控制音频设备。")
+        self.mode_value.setText("局域网 HTTPS" if lan or (ip and not self.controller.running) else "仅本机")
+        self.pair_panel.setVisible(bool(lan))
+        self.lan_url.setText(lan.url if lan else "")
+        self.copy_lan_url.setEnabled(idle and bool(lan))
+        self.copy_pair.setEnabled(idle and bool(lan))
+        self.rotate_pair.setEnabled(idle and bool(lan))
+        self.disconnect_pair.setEnabled(idle and bool(lan and lan.paired))
+        self.certificate.setEnabled(idle and bool(lan and lan.certificate_path and lan.certificate_sha256))
+        if lan:
+            hint = "配对码有效。仅向可信设备提供配对码。" if lan.paired else "等待配对。请先在客户端验证证书。"
+        elif not config:
+            hint = "无法读取网络设置，请检查配置并刷新。"
+        elif config.get("invalid"):
+            hint = "网络配置损坏，请重新设置或恢复为仅本机。"
+        elif ip and ip not in addresses:
+            hint = "原地址不可用，请重新选择或关闭局域网。"
+        elif self._endpoint and self._endpoint.instance and not owned:
+            hint = "外部服务的配对由原启动器管理。"
+        elif not addresses:
+            hint = "未找到私网地址，请连接网络后刷新。"
+        elif ip:
+            hint = "从此控制台启动服务后，即可复制连接地址和配对码。"
+        else:
+            hint = "仅本机"
+        self.lan_hint.setText(hint)
+        return bool(config) and not config.get("invalid") and (not ip or ip in addresses)
+
     def _update_controls(self):
         owned = self._owns_endpoint()
         idle = self._operation is None and not self._quitting
@@ -1054,7 +1225,8 @@ class ServerWindow(ServerWindowView):
             for name, button in self.weight_buttons.items():
                 state = self._components_state or {}
                 optional = name in state.get("optional_resources", [])
-                needed = bool(state.get("version") and (optional or name in state.get("missing_resources", [])))
+                needed = bool(state.get("version") and name in self._pins["vcc_resources"]
+                              and (optional or name in state.get("missing_resources", [])))
                 button.setVisible(needed)
                 if needed:
                     size = (self._pins["vcc_resources"][name]["size"] + 999999) // 1000000
@@ -1067,14 +1239,16 @@ class ServerWindow(ServerWindowView):
                 option.setEnabled(self._operation != "download")
         if self.launcher:
             self._component_controls(can_check)
+            valid = self._lan_controls(idle, owned)
         else:
             self._diagnostic_controls(can_check)
+            valid = True
         state = (owned, idle, self._operation, self._ready, self._host_present, self.lan_switch.isChecked(),
-                 can_retry, conflict, missing)
+                 can_retry, conflict, missing, valid)
         if state == self._control_state:
             return
         self._control_state = state
-        self.start_button.setEnabled(idle and not owned and not self._ready and not self._host_present and not conflict)
+        self.start_button.setEnabled(valid and idle and not owned and not self._ready and not self._host_present and not conflict)
         self.refresh_button.setEnabled(idle)
         self.retry_button.setVisible(can_retry)
         self.retry_button.setEnabled(idle and can_retry)
@@ -1093,13 +1267,23 @@ class ServerWindow(ServerWindowView):
                 self.tray_actions[name].setEnabled(button.isEnabled())
         self.bind_text(self.start_button.setText, "正在启动…" if self._operation == "start" else "启动服务")
         self.bind_text(self.stop_button.setText, "正在停止…" if self._operation == "stop" else "停止服务")
-        self.lan_switch.setEnabled(sys.platform == "win32" and idle and not owned and not self.launcher)
-        for control in (self.port_spin, self.auto_client):
-            control.setEnabled(idle and not owned)
+        if not self.launcher:
+            self.lan_switch.setEnabled(sys.platform == "win32" and idle and not owned)
+            self.port_spin.setEnabled(idle and not owned)
+        self.auto_client.setEnabled(idle and not owned)
 
     def start_server(self):
         if self._operation or self._quitting or self.controller.running or self._ready or self._host_present:
             return
+        if self.launcher:
+            previous = self._lan_config
+            self._load_lan()
+            if previous != self._lan_config or not self._lan_config:
+                self._connection_changed()
+                self._notify("操作未完成", "网络设置已更改，请核对后重试。")
+                return
+            if not self.start_button.isEnabled():
+                return
         self._state_epoch += 1
         settings = self.settings
         self._auto_open = settings.open_client or settings.open_native
@@ -1108,7 +1292,8 @@ class ServerWindow(ServerWindowView):
         self.status_badge.setText("●  启动中")
         self.status_badge.setStyleSheet("color: #efc070")
         self.status_detail.setText("正在准备运行环境，请稍候。")
-        self._submit(lambda: self.controller.start(settings), self._show_state, operation="start")
+        config = self._lan_config if self.launcher else None
+        self._submit(lambda: self.controller.start(settings, listener=config), self._show_state, operation="start")
         self.log_source.setCurrentIndex(0)
         self.pause_button.setChecked(False)
 
@@ -1156,6 +1341,58 @@ class ServerWindow(ServerWindowView):
         InfoBar.success(title=self.translated("地址已复制"), content=f"http://127.0.0.1:{self.settings.port}/",
                         position=InfoBarPosition.TOP, duration=2000, parent=self)
 
+    def _owned_lan(self):
+        state = self._endpoint
+        if (self.launcher and not self._operation and not self._quitting and state and state.lan
+                and state.instance and self.controller.owns_host(state)):
+            return state
+
+    def _copy_lan_url(self):
+        state = self._owned_lan()
+        if state:
+            QApplication.clipboard().setText(state.lan.url)
+            InfoBar.success(title=self.translated("地址已复制"), content=state.lan.url,
+                            position=InfoBarPosition.TOP, duration=2000, parent=self)
+
+    def _certificate_info(self):
+        state = self._owned_lan()
+        if state and state.lan.certificate_path and state.lan.certificate_sha256:
+            self.show_certificate(state.lan)
+
+    def _pairing(self, action):
+        state = self._owned_lan()
+        if not state:
+            return
+        if action != "pair":
+            rotate = action == "rotate"
+            button = self.rotate_pair if rotate else self.disconnect_pair
+            title = "重新生成配对码？" if rotate else "断开配对？"
+            if not self._confirm(title, "当前配对和旧配对码将失效。", button.text(), button):
+                return
+            current = self._owned_lan()
+            if not current or state.instance != current.instance or state.lan != current.lan:
+                return
+        self._state_epoch += 1
+
+        def done(code):
+            self._request_refresh()
+            if not self.controller.owns_host(state):
+                return
+            if action == "pair":
+                data = QMimeData()
+                data.setText(code)
+                if sys.platform == "win32":
+                    data.setData('application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"',
+                                 bytes(4))
+                QApplication.clipboard().setMimeData(data)
+                message = "配对码已复制"
+            else:
+                message = "配对码已更新，请复制新码。" if action == "rotate" else "配对已断开"
+            InfoBar.success(title=self.translated(message), content="",
+                            position=InfoBarPosition.TOP, duration=2500, parent=self)
+
+        self._submit(lambda: self.controller.lan_command(state, action), done, operation="pairing")
+
     def open_log_folder(self):
         folder = self.data_root / ".runtime" / ("launcher" if self.log_source.currentIndex() == 1 else "server-gui")
         try:
@@ -1171,26 +1408,27 @@ class ServerWindow(ServerWindowView):
             return
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
         self.tray.setToolTip("Voice Changer Server")
-        menu = QMenu(self)
-        show_action = QAction(menu)
+        menu = SystemTrayMenu(parent=self)
+        menu.setItemHeight(34)
+        show_action = Action(self.windowIcon(), "", menu)
         self.bind_text(show_action.setText, "显示 Voice Changer Server")
         show_action.triggered.connect(self._show_window)
         menu.addAction(show_action)
         menu.addSeparator()
-        for name, text, handler in (("start", "启动服务", self.start_server),
-                                    ("stop", "停止服务", self.stop_server),
-                                    ("retry", "重试推理进程", self.retry_worker),
-                                    ("native", "打开 C++ 客户端", self.open_native),
-                                    ("client", "打开网页版", self.open_client)):
+        for name, text, handler, icon in (("start", "启动服务", self.start_server, FluentIcon.PLAY),
+                                          ("stop", "停止服务", self.stop_server, FluentIcon.PAUSE),
+                                          ("retry", "重试推理进程", self.retry_worker, FluentIcon.SYNC),
+                                          ("native", "打开 C++ 客户端", self.open_native, FluentIcon.APPLICATION),
+                                          ("client", "打开网页版", self.open_client, FluentIcon.GLOBE)):
             if self.launcher and name == "client":
                 continue
-            action = QAction(menu)
+            action = Action(icon, "", menu)
             self.bind_text(action.setText, text)
             action.triggered.connect(handler)
             menu.addAction(action)
             self.tray_actions[name] = action
         menu.addSeparator()
-        exit_action = QAction(menu)
+        exit_action = Action(FluentIcon.POWER_BUTTON, "", menu)
         self.bind_text(exit_action.setText, "退出控制台")
         exit_action.triggered.connect(self.request_exit)
         menu.addAction(exit_action)
@@ -1203,7 +1441,10 @@ class ServerWindow(ServerWindowView):
         self.tray.show()
 
     def _show_window(self):
-        self.showNormal()
+        if self.isMaximized():
+            self.showMaximized()
+        else:
+            self.showNormal()
         self.raise_()
         self.activateWindow()
         self.refresh()
@@ -1256,7 +1497,11 @@ class ServerWindow(ServerWindowView):
                 and getattr(self, "refresh_timer", None) and self.launcher and not self._choosing):
             self._scan()
         if event.type() == QEvent.Type.WindowStateChange and self.isMinimized() and getattr(self, "tray", None):
-            QTimer.singleShot(0, self.hide)
+            QTimer.singleShot(0, self._hide_minimized)
+
+    def _hide_minimized(self):
+        if self.isMinimized() and self.tray and self.tray.isVisible():
+            self.hide()
 
 
 def configure_fonts(app):
@@ -1271,6 +1516,7 @@ def configure_fonts(app):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Voice Changer Server control panel")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--launcher", action="store_true", default=None, help="Manage installed engines with vcctl")
     parser.add_argument("--preview", type=Path, metavar="PNG", help="Render an offline preview without server or settings access")
     parser.add_argument("--self-test", action="store_true", help="Build and check the widgets without server or settings access")
     args = parser.parse_args(argv)
@@ -1288,7 +1534,7 @@ def main(argv=None):
     app.setOrganizationName("Voice Changer")
     setTheme(Theme.LIGHT if offline else Theme.AUTO)
     setThemeColor("#00788a")
-    window = ServerWindow(args.root, preview=offline)
+    window = ServerWindow(args.root, preview=offline, launcher=args.launcher)
     app.setWindowIcon(window.windowIcon())
     window.show()
     if offline:

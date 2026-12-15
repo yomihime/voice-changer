@@ -38,6 +38,11 @@
       "size": 189507909,
       "sha256": "f54b40fd2802423a5643779c4861af1e9ee9c1564dc9d32f54f20b5ffba7db96"
     },
+    "content_vec_500.onnx": {
+      "url": "https://huggingface.co/wok000/weights_gpl/resolve/main/content-vec/contentvec-f.onnx",
+      "size": 378550151,
+      "sha256": "4b31ed3d95a568fab7952de923ff7f7d3d17128ea6fce69f665509d24c3156db"
+    },
     "rmvpe.onnx": {
       "url": "https://huggingface.co/wok000/weights_gpl/resolve/main/rmvpe/rmvpe_20231006.onnx",
       "size": 362003174,
