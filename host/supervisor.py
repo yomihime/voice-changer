@@ -17,7 +17,11 @@ import httpx
 # Only explicitly registered entry points are executable. A manifest can
 # narrow the protocol features of an adapter, never specify an arbitrary command.
 FEATURES = frozenset({"client_device", "server_device", "legacy_http", "socket_io", "pcm_v1"})
-ADAPTERS = {"vcc": ("vcc_worker.py", FEATURES), "rvc-official": ("official_worker.py", FEATURES)}
+ADAPTERS = {
+    "vcc": ("vcc_worker.py", FEATURES),
+    "rvc-official": ("official_worker.py", FEATURES),
+    "rvc-hybrid": ("hybrid_worker.py", frozenset({"client_device", "pcm_v1"})),
+}
 
 
 @dataclass(frozen=True)

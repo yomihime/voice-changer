@@ -27,6 +27,38 @@ class PortableControl(unittest.TestCase):
         self.assertEqual(reply["ok"], ok, reply)
         return reply
 
+    def test_lan_defaults_persist_validation_and_explicit_grant(self):
+        local = "192.168.1.20"
+        with patch.object(vcctl.lan_control, "addresses", return_value=[local]), \
+                patch.object(vcctl.offline, "status", return_value={"engine_id": "vcc", "version": "1"}):
+            self.assertFalse(self.command("lan", "get")["lan"]["configured"])
+            self.command("lan", "set", "--ip", "0.0.0.0", ok=False)
+            self.command("lan", "set", "--ip", "192.168.1.21", ok=False)
+            self.command("lan", "set", "--port", "0", ok=False)
+            settings = self.command("settings", "set", "--port", "19000", "--lan", "enabled")["lan"]
+            self.assertEqual(settings["ip"], local)
+            self.assertFalse(settings["server_device"])
+            self.command("lan", "set", "--server-device", "on")
+            self.assertTrue(self.command("lan", "get")["lan"]["server_device"])
+            with patch.object(vcctl, "_status", return_value={}) as status:
+                self.command("host", "status")
+                status.assert_called_once_with(19000)
+            with patch.object(vcctl.offline, "status", return_value={"engine_id": "rvc-hybrid", "version": "1"}):
+                self.assertFalse(self.command("lan", "get")["lan"]["server_device"])
+                self.command("lan", "set", "--server-device", "on", ok=False)
+            settings = self.command("lan", "set", "--ip", "off")["lan"]
+            self.assertEqual(settings["ip"], "")
+            self.assertFalse(settings["server_device"])
+            self.command("lan", "pair", "--instance", "00000000-0000-0000-0000-000000000000", ok=False)
+
+    def test_changed_panel_settings_block_start_before_host_launch(self):
+        self.command("lan", "set", "--ip", "off", "--port", "19000")
+        args = vcctl._parser().parse_args(["host", "run", "--port", "18888",
+                                          "--expect-listener", "18888,off,0"])
+        with patch.object(vcctl, "_host") as start, self.assertRaisesRegex(RuntimeError, "settings changed"):
+            vcctl._run(self.data, args)
+        start.assert_not_called()
+
     def test_rmvpe_detector_uses_exactly_its_own_weight(self):
         names = ["hubert_base.pt", "rmvpe.onnx", "rmvpe.pt"]
         settings = self.data / "server/stored_setting.json"

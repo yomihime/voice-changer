@@ -25,8 +25,18 @@ COMPATIBLE = {
     "ipc": 1, "config_schema": 1, "weights": False,
 }
 REQUIRED = {"runtime/python.exe", "server/worker.json", "server/vcc_worker.py"}
-ENGINES = {"vcc": "vcc_worker.py", "rvc-official": "official_worker.py"}
+ENGINES = {"vcc": "vcc_worker.py", "rvc-official": "official_worker.py", "rvc-hybrid": "hybrid_worker.py"}
 LOCK_FILE = "server/requirements/windows-cuda.lock"
+HYBRID_LOCK = "server/requirements/windows-hybrid.lock"
+HYBRID_RESOURCES = ("content_vec_500.onnx", "rmvpe.onnx")
+HYBRID_FILES = (
+    "hybrid/__init__.py", "hybrid/worker.json", "hybrid/hybrid_worker.py", "hybrid/catalog.py",
+    "hybrid/engine.py", "hybrid/runtime.py", "hybrid/stream.py", "hybrid/transport.py", "hybrid/library.py",
+    "server/const.py", "server/data/ModelSlot.py", "server/voice_changer/model_library.py",
+    "server/voice_changer/model_families.py", "server/voice_changer/beatrice_library.py",
+    "server/voice_changer/RVC/library_files.py", "server/voice_changer/RVC/onnx_tools.py",
+    "server/voice_changer/RVC/int8_graph.py", "server/voice_changer/RVC/embedder/profiles.py",
+)
 # v1 predated resource declarations. Empty installations and v2 have no implicit weights.
 V1_RESOURCES = ("hubert_base.pt", "rmvpe.pt")
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,6 +95,10 @@ def _member(name):
         raise ValueError(f"invalid package path: {name!r}")
 
 
+def lock_file(engine_id):
+    return HYBRID_LOCK if engine_id == "rvc-hybrid" else LOCK_FILE
+
+
 def _manifest(raw):
     obj = _json(raw)
     expected = COMPATIBLE
@@ -100,6 +114,12 @@ def _manifest(raw):
         if obj.get("kind") == "engine":
             if obj.get("engine") == "rvc-official":
                 expected["engine"] = "rvc-official"
+            elif obj.get("engine") == "rvc-hybrid":
+                expected.update(engine="rvc-hybrid", profile="cpu")
+                if obj.get("wheels") and obj.get("profile") == "cuda":
+                    expected["profile"] = "cuda"
+                if obj.get("resources") != list(HYBRID_RESOURCES):
+                    raise ValueError("invalid Hybrid resources")
             fields.update(("resources", "wheels"))
             names = obj.get("resources")
             if (type(obj.get("wheels")) is not bool or not isinstance(names, list)
@@ -122,6 +142,8 @@ def _index(raw, manifest):
         raise ValueError("files.json checksum mismatch")
     files = _json(raw)
     kind = manifest.get("kind", "legacy")
+    hybrid = manifest["engine"] == "rvc-hybrid"
+    lock = lock_file(manifest["engine"])
     required = REQUIRED
     if kind == "runtime":
         required = {"runtime/python.exe", LOCK_FILE}
@@ -130,6 +152,8 @@ def _index(raw, manifest):
             raise ValueError("unexpected content in runtime package")
     elif kind == "engine":
         required = (REQUIRED - {"runtime/python.exe"}) | {LOCK_FILE}
+        if hybrid:
+            required = {*HYBRID_FILES, lock}
         if manifest["engine"] == "rvc-official":
             required.update({"server/official_worker.py", "third_party/rvc/UPSTREAM.md",
                              "third_party/rvc/LICENSE", "third_party/rvc/vendor-manifest.json",
@@ -140,8 +164,12 @@ def _index(raw, manifest):
         if (bool(wheels) != manifest["wheels"]
                 or any(not re.fullmatch(r"wheels/[A-Za-z0-9_.+-]+\.whl", n) for n in wheels)):
             raise ValueError("invalid offline wheel inventory")
+        if hybrid and wheels:
+            expected = "onnxruntime_gpu" if manifest["profile"] == "cuda" else "onnxruntime"
+            if [n.split("/")[1].split("-")[0] for n in wheels if n.startswith("wheels/onnxruntime")] != [expected]:
+                raise ValueError("Hybrid ONNX Runtime wheel does not match the profile")
     if (len(files) > MAX_FILES or not required <= files.keys()
-            or (kind != "runtime" and not any(name.startswith("third_party/rvc/") for name in files))):
+            or (kind != "runtime" and not hybrid and not any(name.startswith("third_party/rvc/") for name in files))):
         raise ValueError("incomplete or oversized VCC package")
     seen = set()
     total = 0
@@ -154,7 +182,7 @@ def _index(raw, manifest):
             raise ValueError(f"invalid file record: {name}")
         seen.add(key)
         total += entry["size"]
-    if kind != "legacy" and files[LOCK_FILE]["sha256"] != manifest["runtime"]["lock_sha256"]:
+    if kind != "legacy" and files[lock]["sha256"] != manifest["runtime"]["lock_sha256"]:
         raise ValueError("runtime lock checksum mismatch")
     if total > MAX_BYTES:
         raise ValueError("VCC package exceeds extraction limit")
@@ -306,17 +334,24 @@ def _catalog(paths):
     return catalog
 
 
-def _matching(data, manifest, catalog):
+def _matching(data, manifest, catalog, *, planning=False):
     """Resolve by the complete requirement, never by the ZIP name or engine version."""
     spec = manifest["runtime"]
     state = _state(data)
     for item in _installations(state):
         binding = (item or {}).get("runtime")
         if binding and binding["spec"] == spec:
+            # Scan stays cheap. A full package can rebuild damaged dependencies
+            # instead of committing the installation plan to a broken runtime.
+            repairable = planning and manifest["wheels"]
             try:
-                _environment(data, binding)
+                _environment(data, binding, verify=repairable)
             except FileNotFoundError:
                 continue
+            except ValueError:
+                if repairable:
+                    return "wheels", None
+                raise
             return "reused", binding
     matches = {m["files_sha256"]: path for path, m in catalog.items()
                if m.get("kind") == "runtime" and m["runtime"] == spec}
@@ -352,6 +387,8 @@ def scan(launcher_dir: Path, data=None, package=None, *, tools_root=None) -> lis
                    engine_id=manifest.get("engine", ""),
                    kind=kind, error=manifest.get("error", ""), runtime_state="")
         if kind == "engine":
+            if manifest["engine"] == "rvc-hybrid":
+                row["hybrid_cuda"] = manifest["profile"] == "cuda"
             mode, selected = _matching(data or root, manifest, catalog | manual if path == package else catalog)
             row["runtime_state"] = mode
             row["runtime"] = manifest["runtime"]
@@ -390,10 +427,12 @@ def plan(data: Path, package: Path, *, root=ROOT, runtime=None) -> dict:
         folders = [root, root / "packages"]
         if path.parent not in folders:
             folders.extend((path.parent, path.parent / "packages"))
-        mode, selected = _matching(data, manifest, _catalog(_candidates(folders)))
+        mode, selected = _matching(data, manifest, _catalog(_candidates(folders)), planning=True)
     if mode == "conflict":
         raise ValueError("Multiple compatible VCC runtimes. Choose one with --runtime.")
     if mode == "missing":
+        if manifest["engine"] == "rvc-hybrid":
+            raise ValueError("Missing Hybrid runtime. Prepare dependencies or use the full package with bundled wheels.")
         raise ValueError("Missing matching offline VCC runtime. Place it beside the engine or in packages/.")
     if mode == "available":
         with _source(selected) as runtime_source:
@@ -460,6 +499,7 @@ def _validate_record(record):
             not isinstance(item, dict) or not _matches(r"[a-f0-9]{12}", item.get("id"))
             or not _matches(HASH, item.get("sha256")) or not _matches(HASH, item.get("manifest"))
             or not _matches(VERSION, item.get("version")) or _engine(item) not in tuple(ENGINES)
+            or (_engine(item) == "rvc-hybrid" and item.get("profile") not in ("cpu", "cuda"))
             or _engine(item) != _engine(record["current"])
         ):
             raise ValueError("invalid installation reference")
@@ -554,6 +594,15 @@ def engine_id(plugin):
     return _engine(_json(_read(plugin.parent / "receipt.json") or b""))
 
 
+def worker_dir(plugin):
+    return plugin / ("hybrid" if engine_id(plugin) == "rvc-hybrid" else "server")
+
+
+def is_hybrid_cuda(plugin):
+    item = _json(_read(plugin.parent / "receipt.json") or b"")
+    return _engine(item) == "rvc-hybrid" and item.get("profile") == "cuda"
+
+
 def active(data: Path, *, verify=False) -> Path | None:
     item = _state(data)["current"]
     if not item:
@@ -563,12 +612,16 @@ def active(data: Path, *, verify=False) -> Path | None:
 
 def _plugin(data, item, *, verify=False):
     plugin = (_verified(data, item) if verify else _location(data, item)) / "p"
-    for path in ("server", "server/worker.json", "server/vcc_worker.py", "server/" + ENGINES[_engine(item)]):
-        _plain(plugin / path)
-    if _engine(item) == "rvc-official":
-        worker = _json((plugin / "server/worker.json").read_bytes())
-        if worker.get("engine_id") != _engine(item) or worker.get("entry") != ENGINES[_engine(item)]:
-            raise ValueError("Official worker identity mismatch")
+    engine = _engine(item)
+    directory = worker_dir(plugin)
+    for path in (directory, directory / "worker.json", directory / ENGINES[engine]):
+        _plain(path)
+    if engine == "rvc-official":
+        _plain(directory / "vcc_worker.py")
+    if engine != "vcc":
+        worker = _json((directory / "worker.json").read_bytes())
+        if worker.get("engine_id") != engine or worker.get("entry") != ENGINES[engine]:
+            raise ValueError(f"{engine} worker identity mismatch")
     worker_python(plugin)
     return plugin
 
@@ -581,6 +634,7 @@ def _details(record):
     item = record["current"] or {}
     binding = item.get("runtime", {})
     return dict(engine_id=_engine(item), version=item.get("version", ""), sha256=item.get("sha256", ""),
+                **({"hybrid_cuda": item["profile"] == "cuda"} if _engine(item) == "rvc-hybrid" else {}),
                 can_rollback=record["previous"] is not None, runtime_id=binding.get("id", ""),
                 python_source=binding.get("python_source", ""), uv_source=binding.get("uv_source", ""),
                 runtime_mode=binding.get("mode", "bundled" if item else ""),
@@ -590,7 +644,7 @@ def _details(record):
 
 def _settings(data, engine="vcc"):
     _plain(data / "server", optional=True)
-    filename = "stored_setting.rvc-official.json" if engine == "rvc-official" else "stored_setting.json"
+    filename = f"stored_setting.{engine}.json" if engine in ("rvc-official", "rvc-hybrid") else "stored_setting.json"
     return data / "server" / filename
 
 
@@ -755,7 +809,7 @@ def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, 
         tools = offline_tools.resolve(ROOT, python, uv, data=data)
         payload = folder / "p"
         payload.mkdir()
-        offline_tools.assemble(tools, plugin / "wheels", plugin / LOCK_FILE, payload / "venv")
+        offline_tools.assemble(tools, plugin / "wheels", plugin / lock_file(manifest["engine"]), payload / "venv")
         # Retain the verified wheel set even after updating or removing its source engine.
         wheel_index = {}
         original = _json(_read(plugin.parent / INDEX))
@@ -801,23 +855,26 @@ def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None) -> dict:
             current = _records(_state(data)).get(manifest["engine"], {}).get("current")
             same = current and current["sha256"] == checked["sha256"]
             repair = False
-            try:
-                if current:
-                    _plugin(data, current)
-            except FileNotFoundError:
-                # A missing runtime must not become the new rollback target.
-                repair = True
-            if same and not repair and checked.get("runtime_state") == "available":
-                # An explicitly supplied replacement can repair damaged runtime files.
+            if current:
+                # Neither reinstall nor a same-lock upgrade should retain a
+                # broken installation as the rollback target.
+                replacement = (checked.get("runtime_state") in ("available", "wheels")
+                               and current.get("runtime", {}).get("spec") == manifest.get("runtime"))
                 try:
-                    _verified(data, current)
-                except (FileNotFoundError, ValueError):
+                    _plugin(data, current, verify=replacement)
+                except FileNotFoundError:
+                    repair = True
+                except ValueError:
+                    if not replacement:
+                        raise
                     repair = True
             if same and not repair:
                 raise RuntimeError(f"this {manifest['engine']} package is already installed")
             folder = _candidate(data, "plugins", staging)
             item = dict(id=folder.name, version=checked["version"], engine_id=manifest["engine"],
                         sha256=checked["sha256"], manifest=sha256(source.header).hexdigest())
+            if manifest["engine"] == "rvc-hybrid":
+                item["profile"] = manifest["profile"]
             _extract(source, folder, checked["size"])
         if manifest["format"] == 2:
             item["runtime"] = _prepare_environment(data, staging, manifest, folder / "p", checked,
@@ -832,7 +889,8 @@ def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None) -> dict:
 def _verified(data, item):
     folder = _location(data, item)
     with _source(folder, installed=True) as source:
-        if source.inspect()["sha256"] != item["manifest"] or source.manifest["engine"] != _engine(item):
+        if (source.inspect()["sha256"] != item["manifest"] or source.manifest["engine"] != _engine(item)
+                or (_engine(item) == "rvc-hybrid" and source.manifest["profile"] != item["profile"])):
             raise ValueError("installed manifest checksum mismatch")
         source.verify()
         if source.manifest["format"] == 2:

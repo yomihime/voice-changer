@@ -1,5 +1,6 @@
 #pragma once
 #include "layout.hpp"
+#include "lan.hpp"
 namespace vc {
 inline bool proxyValid(const Text& value) {
     URL_COMPONENTS info{};
@@ -15,35 +16,33 @@ inline bool proxyValid(const Text& value) {
 }
 
 inline void App::action(int id) {
+    if (closing) return;
     if (id == Restore) {
-        ShowWindow(win,SW_RESTORE);
+        if (!IsWindowEnabled(win)) { SetForegroundWindow(GetLastActivePopup(win)); return; }
+        ShowWindow(win,IsIconic(win) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(win);
         return;
     }
-    if (id == Quit) {
-        if (busy()) {
-            action(Restore);
-            MessageBoxW(win,tr(L"请等待当前操作完成，或先取消下载。",L"実行中の操作が終わるまでお待ちください。",L"Wait for the current task or cancel the download first.").c_str(),
-                        title,MB_OK | MB_ICONINFORMATION);
-            return;
-        }
-        if (host.alive() && !ask(name(Quit) + L" ?")) return;
-        host.stop();
-        closing = true;
-        if (!host.alive()) DestroyWindow(win);
-        else EnableWindow(win,FALSE);
-        return;
-    }
-    if (closing || !buttons.count(id) || !buttons[id].enabled) return;
+    if (id == Quit) return closeWindow(CloseAction::Exit,false,true);
+    if (id == Hide) return closeWindow(CloseAction::Tray,false);
+    if (!buttons.count(id) || !buttons[id].enabled) return;
     if (id == GoComponents) id = Components;
     if (id == Network) id = Settings;
-    if (id >= Panel && id <= About) {
+    if (id == GoLan) id = Lan;
+    if (id >= Panel && id <= Lan) {
         page = id;
         tick();
         InvalidateRect(win,nullptr,FALSE);
         return;
     }
     switch (id) {
+    case MinimizeWindow: ShowWindow(win,SW_MINIMIZE); break;
+    case MaximizeWindow: ShowWindow(win,IsZoomed(win) ? SW_RESTORE : SW_MAXIMIZE); break;
+    case ClosePanel: PostMessageW(win,WM_CLOSE,0,0); return;
+    case LanMode: case LanIp: case DeviceAccess: case RevertLan: case SaveLan:
+    case CopyAddress: case CopyPair: case RotatePair: case DisconnectLan: case Certificate:
+        lanAction(id);
+        break;
     case OpenClient:
     case ManageApps:
     case CheckUpdates:
@@ -62,7 +61,22 @@ inline void App::action(int id) {
         if (host.alive()) {
             if (audio() && !ask(name(Toggle) + L" ?")) return;
             host.stop();
-        } else if (hostReady && !online() && !busy()) cli.start(host,port);
+        } else if (hostReady && !online() && !busy()) {
+            if (lanChanged()) {
+                page = Lan;
+                note(tr(L"请先保存或撤销网络更改。",L"ネットワークの変更を保存または破棄してください。",
+                        L"Save or discard your network changes first."),true);
+            } else {
+                const auto saved = field(lan,"port");
+                if (saved.empty() || get(lan,"invalid")==true) {
+                    page=Lan;
+                    note(tr(L"请刷新并保存网络设置。",L"ネットワーク設定を更新して保存してください。",
+                            L"Refresh and save the network settings."),true);
+                    break;
+                }
+                cli.start(host,port,saved+L","+(lanIp.empty()?L"off":lanIp)+(remoteDevice?L",1":L",0"));
+            }
+        }
         break;
     case WorkerStop:
     case Retry:
@@ -92,6 +106,15 @@ inline void App::action(int id) {
     case Fetch: recipe(); break;
     case Uv:
     case Weight: resource(id); break;
+    case HybridProfile: {
+        const auto options = profiles();
+        const auto current = field(component(),"hybrid_profile",L"cpu");
+        int n = menu(id,options,current);
+        if (n >= 0 && options[n] != current && !locked() &&
+            ask(name(id) + L"   " + current + L" → " + options[n] + L" ?\n\n" + hybridNote()) && !locked())
+            command(id,{L"engines",L"profile",options[n]});
+        break;
+    }
     case SelectEngine:
     case RemoveEngine: {
         Args options;
@@ -143,17 +166,21 @@ inline void App::action(int id) {
     case Cancel:
         if (cancelable) { write(cancelFile,true); note(name(Cancel) + L" …"); }
         break;
-    case Language: {
-        int n = menu(id,{L"简体中文",L"日本語",L"English"});
-        if (n >= 0) { language = n; refreshTheme(); }
+    case QuickLanguage:
+    case Language:
+        setAppearance(id,menu(id,languages,languages[language]));
         break;
-    }
     case Theme: {
-        int n = menu(id,{tr(L"跟随系统",L"システム",L"System"),tr(L"浅色",L"ライト",L"Light"),tr(L"深色",L"ダーク",L"Dark")});
-        if (n >= 0) { theme = n; refreshTheme(); }
+        auto options=themes();
+        setAppearance(id,menu(id,options,options[theme]));
         break;
     }
-    case CloseMode: tray = !tray; break;
+    case CloseMode: {
+        auto options=closeChoices();
+        int n=menu(id,options,options[int(closeAction)]);
+        if (n>=0) setCloseAction(CloseAction(n));
+        break;
+    }
     case Mode:
     case PythonSource:
     case UvSource:
@@ -164,26 +191,22 @@ inline void App::action(int id) {
         else if (id == PythonSource) { key="python"; opts={L"official",L"github",L"ustc",L"nju"}; }
         else if (id == UvSource) { key="uv"; opts={L"official",L"astral"}; }
         else { key="pypi"; opts={L"official",L"tuna",L"ustc",L"aliyun",L"sjtu",L"kakao"}; }
-        int n = menu(id,opts,field(scratch,key));
+        Args labels;
+        for (const auto& value:opts) labels.push_back(downloadLabel(value));
+        int n = menu(id,labels,downloadLabel(field(scratch,key)));
         if (n >= 0) scratch[key]=utf8(opts[n]);
         break;
     }
     case Save: {
-        int requested = portOf(content(portBox));
-        if (!requested || (requested!=port && host.alive())) throw std::runtime_error("Invalid port");
         Text proxy = content(proxyBox);
-        if ((!proxy.empty() || get(scratch,"mode")=="proxy") && !proxyValid(proxy))
-            throw std::runtime_error("Expected http://host:port or https://host:port without credentials");
+        if ((!proxy.empty() || get(scratch,"mode")=="proxy") && !proxyValid(proxy)) {
+            note(tr(L"请在「仅代理」下修正代理地址，例如 http://127.0.0.1:7890，不含账号密码。",
+                    L"「プロキシのみ」で認証情報を含まないアドレスを入力してください。例 http://127.0.0.1:7890",
+                    L"Correct the address under Proxy only. Use e.g. http://127.0.0.1:7890 without credentials."),true);
+            if (IsWindowEnabled(proxyBox)) SetFocus(proxyBox);
+            break;
+        }
         scratch["proxy"] = utf8(proxy);
-        auto saved = read(prefs);
-        if (fs::exists(prefs) && !saved.is_object()) throw std::runtime_error("Cannot read existing settings");
-        saved["theme"] = theme;
-        saved["language"] = language;
-        saved["port"] = requested;
-        saved["nativeTray"] = tray;
-        saved["skipDownloads"] = true;
-        write(prefs,saved);
-        if (port != requested) { port=requested; watch(); }
         if (!ready) {
             write(work.parent_path() / "downloads.json",scratch);
             net = scratch;
@@ -197,14 +220,15 @@ inline void App::action(int id) {
         break;
     }
     case ProjectLicense:
-    case Notices: showThird = id == Notices; break;
+    case Notices: showThird = id == Notices; tick(); break;
     case ShowActions:
-    case ShowHostLog: readHostLog = id == ShowHostLog; break;
+    case ShowHostLog: readHostLog = id == ShowHostLog; tick(); break;
     }
     InvalidateRect(win,nullptr,FALSE);
 }
 inline void App::tick() {
     if (closing && !host.alive()) { DestroyWindow(win); return; }
+    if (!registered && !closing && GetTickCount64()>=retryTray) trayIcon(true);
     if (!test && IsWindowVisible(win) && GetTickCount64()>=nextProbe) {
         nextProbe=GetTickCount64()+1500;
         const auto stateNow=desktopApp.peer();
@@ -255,20 +279,11 @@ inline void App::tick() {
     auto& worker = get(state,"worker");
     auto& model = get(state,"model");
     Text view = stateKey + field(worker,"error") + field(model,"slot") +
-        field(model,"device") + summary(get(model,"ready")) + progress +
+        field(model,"device") + summary(get(model,"ready")) + summary(get(state,"lan")) + progress +
         std::to_wstring(events + 2*host.alive() + 4*!!host.input.h + 8*audio() + 16*busy());
     if (view != lastView) {
         lastView = view;
         InvalidateRect(win,nullptr,FALSE);
-    }
-    POINT pt{};
-    GetCursorPos(&pt);
-    auto child = WindowFromPoint(pt);
-    if (GetParent(child) != win || !GetDlgCtrlID(child)) child=nullptr;
-    if (child != hovered) {
-        if (hovered) InvalidateRect(hovered,nullptr,FALSE);
-        if (child) InvalidateRect(child,nullptr,FALSE);
-        hovered=child;
     }
     if (page == Logs || page == About) {
         Text text;

@@ -1,9 +1,10 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Build')][string]$Action,
     [switch]$ServerOnly, [switch]$ClientOnly, [switch]$NativeOnly, [switch]$DryRun,
-    [switch]$NativeServer, [switch]$PythonLauncher, [switch]$OfficialOnly, [switch]$Bundle, [switch]$Desktop,
+    [switch]$Console, [switch]$Gui, [switch]$Tauri, [switch]$WithTauri,
+    [switch]$NativeServer, [switch]$PythonLauncher, [switch]$OfficialOnly, [switch]$HybridOnly, [switch]$HybridCudaOnly, [switch]$Bundle, [switch]$Desktop,
     [switch]$Lightweight, [switch]$Offline, [switch]$LauncherOnly, [switch]$PluginOnly, [switch]$RuntimeOnly,
-    [string]$WheelDir, [string]$WheelLock,
+    [string]$WheelDir, [string]$WheelLock, [string]$HybridWheelDir,
     [ValidateRange(1, 65535)][int]$Port = 18888,
     [string]$DataDir, [string]$ProfileDir,
     [switch]$Browser, [switch]$DenyMedia, [switch]$Hidden
@@ -13,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
 if ($WheelDir) { $WheelDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WheelDir) }
+if ($HybridWheelDir) { $HybridWheelDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($HybridWheelDir) }
 if ($WheelLock) { $WheelLock = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WheelLock) }
 Set-Location -LiteralPath $root
 $portable = Test-Path -LiteralPath '.runtime/portable/python.exe'
@@ -184,8 +186,17 @@ function Build-DesktopClient {
 try {
     $withNative = $false
     $withServer = $false
+    if ($Action -eq 'Build' -and !$WithTauri -and !($ServerOnly -or $ClientOnly -or $NativeOnly -or
+        $NativeServer -or $PythonLauncher -or $OfficialOnly -or $HybridOnly -or $HybridCudaOnly -or $Bundle -or
+        $Lightweight -or $Offline -or $LauncherOnly -or $PluginOnly -or $RuntimeOnly)) { $Desktop = $true }
+    if ($Action -eq 'Build' -and ($Console -or $Gui -or $Tauri)) { throw 'Use Start.bat for launch options.' }
+    if ($Console -and ($Gui -or !$ServerOnly)) { throw 'Use StartServer.bat -Console.' }
+    if ($WithTauri -and ($Desktop -or $Action -ne 'Build')) { throw 'Use Build.bat -WithTauri.' }
+    if ($HybridWheelDir -and !$Offline) { throw 'Use -HybridWheelDir with -Offline.' }
+    if ($HybridCudaOnly -and !$WheelDir) { throw 'Use -HybridCudaOnly with -WheelDir.' }
+    if (($HybridOnly -or $HybridCudaOnly) -and $WheelLock) { throw 'Hybrid requires the pinned wheel lock.' }
     if ($Desktop -and ($Action -ne 'Build' -or $ClientOnly -or $ServerOnly -or $NativeOnly -or
-        $NativeServer -or $PythonLauncher -or $OfficialOnly -or $Bundle -or $Lightweight -or $Offline -or
+        $NativeServer -or $PythonLauncher -or $OfficialOnly -or $HybridOnly -or $HybridCudaOnly -or $Bundle -or $Lightweight -or $Offline -or
         $LauncherOnly -or $PluginOnly -or $RuntimeOnly)) { throw 'Use Build.bat -Desktop alone.' }
     if ($NativeOnly -and $Action -ne 'Build') { throw 'Use Build.bat -NativeOnly or StartClient.bat.' }
     if (($ServerOnly -and $ClientOnly) -or ($NativeOnly -and ($ClientOnly -or $ServerOnly))) {
@@ -209,7 +220,7 @@ try {
     }
     if ($Bundle) {
         if ($Action -ne 'Build' -or ($Bundle -and $NativeServer) -or $ServerOnly -or $ClientOnly -or
-            $NativeOnly -or $OfficialOnly -or $Lightweight -or $Offline -or $LauncherOnly -or $PluginOnly -or
+            $NativeOnly -or $OfficialOnly -or $HybridOnly -or $HybridCudaOnly -or $Lightweight -or $Offline -or $LauncherOnly -or $PluginOnly -or
             $RuntimeOnly -or $WheelDir -or $WheelLock) { throw 'Use one dedicated build target at a time.' }
         $stampName = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
         if (!$DataDir) { throw 'Use Build.bat -Bundle -DataDir <installed launcher data folder>.' }
@@ -219,19 +230,19 @@ try {
         & '.venv/Scripts/python.exe' -E -s -B scripts/vcctl.py bundle export --data-dir $DataDir --out $output --offline --no-input --json
         exit $LASTEXITCODE
     }
-    if ($PSBoundParameters.ContainsKey('WheelDir') -and (!$WheelDir -or !($Offline -or $PluginOnly -or $OfficialOnly))) {
-        throw 'Use -WheelDir with Build.bat -Offline or -PluginOnly.'
+    if ($PSBoundParameters.ContainsKey('WheelDir') -and (!$WheelDir -or !($Offline -or $PluginOnly -or $OfficialOnly -or $HybridOnly -or $HybridCudaOnly))) {
+        throw 'Use -WheelDir with -Offline, -PluginOnly, -OfficialOnly, -HybridOnly or -HybridCudaOnly.'
     }
     if ($PSBoundParameters.ContainsKey('WheelLock') -and (!$WheelLock -or !$WheelDir)) {
         throw 'Use -WheelLock only with -WheelDir.'
     }
-    $offlineTargets = @($Lightweight, $Offline, $LauncherOnly, $PluginOnly, $OfficialOnly, $RuntimeOnly | Where-Object { $_ })
+    $offlineTargets = @($Lightweight, $Offline, $LauncherOnly, $PluginOnly, $OfficialOnly, $HybridOnly, $HybridCudaOnly, $RuntimeOnly | Where-Object { $_ })
     if ($offlineTargets.Count) {
         if ($Action -ne 'Build' -or $ServerOnly -or $ClientOnly -or $NativeOnly -or
             $offlineTargets.Count -ne 1) {
-            throw 'Choose one Build.bat target: -Lightweight, -Offline, -LauncherOnly, -PluginOnly, -OfficialOnly or -RuntimeOnly.'
+            throw 'Choose one Build.bat target: -Lightweight, -Offline, -LauncherOnly, -PluginOnly, -OfficialOnly, -HybridOnly, -HybridCudaOnly or -RuntimeOnly.'
         }
-        $target = if ($OfficialOnly) { 'official' } elseif ($Lightweight) { 'lightweight' } elseif ($LauncherOnly) { 'launcher' } elseif ($PluginOnly) { 'plugin' } elseif ($RuntimeOnly) { 'runtime' } else { 'all' }
+        $target = if ($HybridOnly) { 'hybrid' } elseif ($HybridCudaOnly) { 'hybrid-cuda' } elseif ($OfficialOnly) { 'official' } elseif ($Lightweight) { 'lightweight' } elseif ($LauncherOnly) { 'launcher' } elseif ($PluginOnly) { 'plugin' } elseif ($RuntimeOnly) { 'runtime' } else { 'all' }
         $prefix = if ($PythonLauncher) { 'python-launcher' } elseif ($LauncherOnly) { 'native-server' } elseif ($Lightweight) { 'lightweight' } else { 'offline' }
         $output = Join-Path $root ("dist/$prefix-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         if ($Lightweight) { Write-Host "Lightweight build ($target): $output" }
@@ -241,13 +252,14 @@ try {
         if ($PythonLauncher) { Write-Host 'Optional Python GUI: scripts/server_gui.py' }
         if ($DryRun) { exit 0 }
         if ($nativeGui) {
-            & "$PSScriptRoot/build-server.ps1" -Target $target -OutputDirectory $output -WheelDir $WheelDir -WheelLock $WheelLock
+            & "$PSScriptRoot/build-server.ps1" -Target $target -OutputDirectory $output -WheelDir $WheelDir -WheelLock $WheelLock -HybridWheelDir $HybridWheelDir
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             Complete-DesktopPackages
             exit $LASTEXITCODE
         }
         $options = @()
         if ($PythonLauncher) { $options += '--python-gui' }
+        if ($HybridWheelDir) { $options += @('--hybrid-wheel-dir', $HybridWheelDir) }
         if ($WheelDir) { $options += @('--wheel-dir', $WheelDir) }
         if ($WheelLock) { $options += @('--wheel-lock', $WheelLock) }
         & '.venv/Scripts/python.exe' -E -s -B 'scripts/build_offline.py' $target $output @options
@@ -255,6 +267,26 @@ try {
     }
     if ($ClientOnly -and $DataDir) { throw '-DataDir is a server option.' }
     if ($ServerOnly -and ($ProfileDir -or $Hidden -or $DenyMedia)) { throw 'Client options require a Client.' }
+    if ($Action -eq 'Start' -and !$portable -and !$DataDir -and !$Browser -and !$ClientOnly -and
+        !$Tauri -and !$ProfileDir -and !$Hidden -and !$DenyMedia) {
+        $options = @()
+        if ($PSBoundParameters.ContainsKey('Port')) { $options += @('--port', [string]$Port) }
+        if ($Console) {
+            if ($DryRun) { Write-Host "Managed Host: vcctl host run $options"; exit 0 }
+            & '.venv/Scripts/python.exe' -E -s -B 'scripts/vcctl.py' host run @options
+            exit $LASTEXITCODE
+        }
+        if ($DryRun) {
+            Write-Host "VoiceChangerServer.exe $options"
+            if (!$ServerOnly) { Write-Host "VoiceChangerNative.exe $options" }
+            exit 0
+        }
+        & "$PSScriptRoot/launchers/StartServerNative.bat" @options
+        if ($LASTEXITCODE -or $ServerOnly) { exit $LASTEXITCODE }
+        if (!$options.Count) { $options = @('--local-server') }
+        & "$root/StartClient.bat" @options
+        exit $LASTEXITCODE
+    }
     if ($portable -and !$ClientOnly -and !(Test-Path -LiteralPath $exe)) { $ServerOnly = $true }
     $withClient = !$Desktop -and !$ServerOnly -and !$NativeOnly -and !$Browser
     $withNative = $Action -eq 'Build' -and !$ServerOnly -and !$ClientOnly
@@ -270,7 +302,7 @@ try {
         }
         $output = Join-Path $root ("dist/windows-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         Write-Host "Output: $output"
-        if ($withServer) { Write-Host 'Server: voice-changer-server-native-windows-x64.zip + VCC + Official RVC' }
+        if ($withServer) { Write-Host 'Server: voice-changer-server-native-windows-x64.zip + VCC + Official RVC + Hybrid RVC' }
         if ($withNative) { Write-Host "Native: $nativeZip (C++ Release + licenses)" }
         if ($withServer -and $withNative) { Write-Host "Desktop: voice-changer-desktop-windows-x64.zip + desktop.json" }
         if ($withClient) { Write-Host 'Client: voice-changer-client.exe + NSIS installer' }
@@ -305,6 +337,12 @@ try {
     if ($Action -eq 'Build') {
         if ($withNative) { Build-NativeClient }
         if ($withNative -or $withServer) { Complete-DesktopPackages }
+        if ($Desktop) {
+            # Keep StartClient and Desktop Center on the same path, preserving user settings.
+            $dev = Join-Path $frontend 'build/native-x64'
+            New-Item -ItemType Directory -Path $dev -Force | Out-Null
+            Copy-Item -LiteralPath "$root/.runtime/native-release-x64/VoiceChangerNative.exe" -Destination $dev -Force
+        }
         $hashes = Get-ChildItem -LiteralPath $output -File | Where-Object Name -ne 'SHA256SUMS' | ForEach-Object {
             (Get-VCFileSha256 $_.FullName) + '  ' + $_.Name
         }

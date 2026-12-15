@@ -49,6 +49,26 @@ class Endpoint:
 
 
 class SettingsTests(unittest.TestCase):
+    def test_lan_snapshot_has_only_public_fields(self):
+        data = dict(ip="10.11.12.13", port=19888, server_device=True, paired=False,
+                    pairing_code="do-not-retain", certificate_path="server.cer", certificate_sha256="ab" * 32)
+        snapshot = dict(service_id="voice-changer-host", api_version=1, instance_id="our-instance",
+                        worker={"state": "ready"}, model={"ready": False}, lan=data)
+        with patch.object(runtime.http.client, "HTTPConnection") as connection:
+            reply = connection.return_value.getresponse.return_value
+            reply.status = 200
+            reply.read.return_value = json.dumps(snapshot).encode()
+            state = runtime._probe_host(19888, 1.0)
+        self.assertEqual(state.lan.url, "https://10.11.12.13:19888")
+        self.assertEqual(state.lan.certificate_path, "server.cer")
+        self.assertEqual(state.lan.certificate_sha256, "ab" * 32)
+        self.assertTrue(state.lan.server_device)
+        self.assertFalse(state.lan.paired)
+        self.assertNotIn("do-not-retain", repr(state))
+        self.assertEqual(runtime.LanStatus.parse(dict(data, certificate_path="server.key")).certificate_path, "")
+        for bad in (None, [], {}, dict(data, port=True), dict(data, ip="8.8.8.8"), dict(data, ip="localhost")):
+            self.assertIsNone(runtime.LanStatus.parse(bad))
+
     def test_launcher_translations_cover_sources_and_keep_placeholders(self):
         import ast
         import re
@@ -90,10 +110,11 @@ class SettingsTests(unittest.TestCase):
             root = Path(directory)
             path = root / ".runtime/server-gui/settings.json"
             path.parent.mkdir(parents=True)
-            path.write_text('{"nativeTray":false,"skipDownloads":false}', encoding="utf-8-sig")
+            path.write_text('{"nativeTray":false,"nativeCloseAction":"ask","skipDownloads":false}', encoding="utf-8-sig")
             runtime.save_settings(root, runtime.Settings(language=2))
             saved = json.loads(path.read_bytes())
             self.assertIs(saved["nativeTray"], False)
+            self.assertEqual(saved["nativeCloseAction"], "ask")
             self.assertIs(saved["skipDownloads"], True)
             self.assertEqual(saved["language"], 2)
 
@@ -308,6 +329,36 @@ class ControllerTests(unittest.TestCase):
             process.stdin.close.assert_called_once()
             stop.assert_not_called()
 
+    def test_source_launcher_explicit_or_automatically_selected(self):
+        root = self.root.resolve()
+        (root / "scripts/vcctl.py").touch()
+        self.assertFalse(runtime.is_launcher(root))
+        data = root / ".runtime/offline"
+        service = Mock()
+        service.data_root.return_value = data
+        with patch.dict(runtime.sys.modules, {"scripts.vcctl": service}), \
+                patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 19001)), \
+                patch.object(runtime, "_process_library"), patch.object(runtime.subprocess, "Popen") as launch:
+            process = launch.return_value
+            process.stdin.closed = False
+            process.poll.return_value = None
+            process.wait.side_effect = lambda timeout: setattr(process.poll, "return_value", 0)
+            controller = runtime.ServerController(root, launcher=True)
+            listener = dict(port=19001, ip="192.168.1.2", server_device=True)
+            controller.start(runtime.Settings(port=19001), listener=listener)
+            self.assertEqual(launch.call_args.args[0], [runtime.sys.executable, "-E", "-s", "-B",
+                             str(root / "scripts/vcctl.py"), "host", "run", "--port", "19001",
+                             "--expect-listener", "19001,192.168.1.2,1"])
+            self.assertTrue(controller.stop())
+            (data / "state").mkdir(parents=True)
+            (data / "state/active.json").touch()
+            self.assertTrue(runtime.is_launcher(root))
+            self.assertEqual(runtime.ServerController(root).data_root, data)
+            (root / "_runtime/Scripts").mkdir(parents=True)
+            python = root / "_runtime/Scripts/python.exe"
+            python.touch()
+            self.assertEqual(runtime.launcher_python(root), python)
+
     def test_lightweight_host_uses_private_python_and_separate_writable_data(self):
         root = self.root.resolve()
         (root / "_runtime").mkdir()
@@ -320,13 +371,13 @@ class ControllerTests(unittest.TestCase):
         process.stdin.closed = False
         process.poll.return_value = None
         process.wait.side_effect = lambda timeout: setattr(process.poll, "return_value", 0)
-        with patch.dict(runtime.sys.modules, {"vcctl": service}), \
+        with patch.dict(runtime.sys.modules, {"scripts.vcctl": service}), \
                 patch.object(runtime, "probe_endpoint", return_value=runtime.EndpointState("Closed", 19001)), \
                 patch.object(runtime, "_process_library"), \
                 patch.object(runtime.subprocess, "Popen", return_value=process) as launch:
             controller = runtime.ServerController(root)
             service.data_root.assert_called_once_with(root)
-            with self.assertRaisesRegex(RuntimeError, "vcctl"):
+            with self.assertRaisesRegex(RuntimeError, "HTTPS"):
                 controller.start(runtime.Settings(bind_lan=True))
             launch.assert_not_called()
             controller.start(runtime.Settings(port=19001))

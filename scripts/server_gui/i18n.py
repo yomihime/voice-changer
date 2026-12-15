@@ -4,6 +4,67 @@ LANGUAGES = ("简体中文", "日本語", "English")
 
 # Chinese source -> Japanese, English. The order matches the native client.
 MESSAGES = {
+    "局域网 HTTPS": ("LAN HTTPS", "LAN HTTPS"),
+    "局域网配对": ("LAN ペアリング", "LAN pairing"),
+    "仅在可信网络开启。其他设备需验证证书并使用配对码。": (
+        "信頼できるネットワークでのみ有効にしてください。接続には証明書の確認とペアリングコードが必要です。",
+        "Use only on a trusted network. Other devices must verify the certificate and use a pairing code."),
+    "私网 IPv4 地址": ("プライベート IPv4 アドレス", "Private IPv4 address"),
+    "刷新地址和设置": ("アドレスと設定を更新", "Refresh addresses and settings"),
+    "远程控制 Server Device": ("Server Device のリモート操作", "Remote Server Device control"),
+    "允许已配对的客户端操作这台电脑的音频设备。": (
+        "ペアリングしたクライアントに、この PC の音声デバイスの操作を許可します。",
+        "Allow a paired client to control this computer’s audio devices."),
+    "当前引擎不支持远程控制音频设备。": (
+        "現在のエンジンは音声デバイスのリモート操作に対応していません。",
+        "This engine does not support remote audio device control."),
+    "复制地址": ("アドレスをコピー", "Copy address"),
+    "验证证书": ("証明書を確認", "Verify certificate"),
+    "只将下方的 .cer 公钥证书提供给客户端。信任前，请比对 SHA-256 指纹。": (
+        "クライアントには下記の公開証明書（.cer）だけを渡してください。信頼する前に SHA-256 指紋の一致を確認してください。",
+        "Share only the public .cer file below with the client. Compare the SHA-256 fingerprint before trusting it."),
+    "证书路径和指纹": ("証明書のパスと指紋", "Certificate path and fingerprint"),
+    "复制配对码": ("ペアリングコードをコピー", "Copy pairing code"),
+    "重新生成": ("再生成", "Regenerate"),
+    "断开配对": ("ペアリング解除", "Unpair"),
+    "重新生成配对码？": ("ペアリングコードを再生成しますか？", "Regenerate the pairing code?"),
+    "断开配对？": ("ペアリングを解除しますか？", "Unpair the client?"),
+    "当前配对和旧配对码将失效。": ("現在のペアリングとコードは無効になります。", "The current pairing and code will be revoked."),
+    "配对码已复制": ("ペアリングコードをコピーしました", "Pairing code copied"),
+    "配对码已更新，请复制新码。": ("新しいペアリングコードをコピーしてください。", "Pairing code changed. Copy the new code."),
+    "配对已断开": ("ペアリングを解除しました", "Client unpaired"),
+    "配对码有效。仅向可信设备提供配对码。": (
+        "ペアリングコードは有効です。信頼できる端末にだけ渡してください。",
+        "Pairing code active. Share it only with trusted devices."),
+    "网络配置损坏，请重新设置或恢复为仅本机。": (
+        "ネットワーク設定が破損しています。再設定するか、この PC のみに戻してください。",
+        "Network settings are invalid. Reconfigure or reset to local only."),
+    "恢复为仅本机": ("この PC のみに戻す", "Reset to local only"),
+    "等待配对。请先在客户端验证证书。": (
+        "ペアリング待ち。先にクライアントで証明書を確認してください。",
+        "Waiting to pair. Verify the certificate on the client first."),
+    "外部服务的配对由原启动器管理。": ("起動元のランチャーでペアリングを管理してください。", "Manage pairing in the launcher that started this server."),
+    "无法读取网络设置，请检查配置并刷新。": (
+        "ネットワーク設定を読み込めません。設定を確認し、更新してください。",
+        "Cannot read network settings. Check the configuration and refresh."),
+    "原地址不可用，请重新选择或关闭局域网。": (
+        "保存したアドレスを使用できません。別のアドレスを選ぶか LAN を無効にしてください。",
+        "Saved address unavailable. Choose another address or turn off LAN access."),
+    "未找到私网地址，请连接网络后刷新。": (
+        "プライベートアドレスが見つかりません。ネットワーク接続後に更新してください。",
+        "No private address found. Connect to a network and refresh."),
+    "从此控制台启动服务后，即可复制连接地址和配对码。": (
+        "この画面からサーバーを起動すると接続先とペアリングコードをコピーできます。",
+        "Start the server from this console to copy the address and pairing code."),
+    "配对操作失败，请刷新服务状态后重试。": (
+        "ペアリング操作に失敗しました。サーバーの状態を更新してから再試行してください。",
+        "Pairing action failed. Refresh the server status and try again."),
+    "网络设置已更改，请核对后重试。": (
+        "ネットワーク設定が変更されました。確認してから再試行してください。",
+        "Network settings changed. Review them and try again."),
+    "请检查所选地址和数据目录权限。": (
+        "選択したアドレスとデータフォルダーのアクセス権を確認してください。",
+        "Check the selected address and data folder permissions."),
     "组件下载": ("コンポーネントのダウンロード", "Component downloads"),
     "Python 依赖包": ("Python パッケージ", "Python packages"),
     "Python 解释器": ("Python ランタイム", "Python interpreter"),
@@ -57,16 +118,27 @@ MESSAGES = {
     "切换引擎": ("エンジンを切り替え", "Switch engine"),
     "正在验证并切换引擎…": ("エンジンを検証して切り替え中…", "Verifying and switching engines…"),
     "引擎已切换": ("エンジンを切り替えました", "Engine switched"),
+    "推理配置": ("推論設定", "Inference profile"),
+    "应用配置": ("設定を適用", "Apply profile"),
+    "正在保存推理配置…": ("推論設定を保存中…", "Saving inference profile…"),
+    "推理配置已保存": ("推論設定を保存しました", "Inference profile saved"),
+    "仅支持客户端音频。停止服务后可更改配置。CUDA 需兼容设备和驱动，NPU 仅供开发。": (
+        "入出力はクライアント側です。設定の変更にはサーバーを停止してください。CUDA は対応機器が必要です。NPU は開発用です。",
+        "Client audio only. Stop the server to change profiles. CUDA requires compatible hardware. NPU is for development only.",
+    ),
     "预览依赖…": ("依存関係を確認…", "Review packages…"),
+    "请点击“预览依赖…”准备 Hybrid 运行环境，或选择包含 wheel 的离线包。": (
+        "「依存関係を確認…」から Hybrid の環境を準備するか、wheel 入りのオフライン版を選んでください。",
+        "Use Review packages… to prepare Hybrid or choose an offline package with wheels."),
     "正在核对本地依赖和缓存…": ("ローカルの依存関係とキャッシュを確認中…", "Checking local dependencies and cache…"),
     "缺少本地依赖  ·  {0}": ("不足しているローカルパッケージ  ·  {0}", "Missing local packages  ·  {0}"),
     "{0} 项依赖  ·  已缓存 {1} 项  ·  最多下载 {2} MB": (
         "依存パッケージ {0} 件  ·  キャッシュ済み {1} 件  ·  最大 {2} MB",
         "{0} dependencies  ·  {1} cached  ·  Up to {2} MB to download",
     ),
-    "{0}\n{1} + PyTorch CUDA\n\n将生成新的引擎 ZIP，不会自动安装。": (
-        "{0}\n{1} + PyTorch CUDA\n\nエンジンの ZIP を作成します。インストールは別途行ってください。",
-        "{0}\n{1} + PyTorch CUDA\n\nThis creates an engine ZIP. Installation is a separate step.",
+    "{0}\n{1}\n\n将生成新的引擎 ZIP，不会自动安装。": (
+        "{0}\n{1}\n\nエンジンの ZIP を作成します。インストールは別途行ってください。",
+        "{0}\n{1}\n\nThis creates an engine ZIP. Installation is a separate step.",
     ),
     "准备引擎依赖？": ("依存パッケージを準備しますか？", "Prepare engine dependencies?"),
     "下载并组包": ("取得して ZIP を作成", "Download and build ZIP"),
@@ -80,9 +152,9 @@ MESSAGES = {
     "正在导出引擎…": ("エンジンを書き出し中…", "Exporting engine…"),
     "已导出引擎  ·  {0}": ("エンジンを書き出しました  ·  {0}", "Engine exported  ·  {0}"),
     "信任并导入迁移包？": ("移行用 ZIP を信頼して読み込みますか？", "Trust and import this bundle?"),
-    "请使用 vcctl 启动局域网服务。": (
-        "LAN で使用する場合は vcctl から起動してください。",
-        "Use vcctl to start the LAN server.",
+    "托管服务不支持兼容模式，请在启动设置中启用局域网 HTTPS。": (
+        "管理対象のサーバーは互換モードに対応していません。起動設定で LAN HTTPS を有効にしてください。",
+        "Managed servers do not support compatibility mode. Enable LAN HTTPS in Settings.",
     ),
     "数据目录": ("データ保存先", "Data folder"),
     "本地插件包": ("ローカルパッケージ", "Local package"),
@@ -390,13 +462,13 @@ MESSAGES = {
     ),
     "推理服务不可用": ("推論を利用できません", "Worker unavailable"),
     "●  需处理": ("●  要対応", "●  Action needed"),
-    "请检查 server/worker.json 的格式。": (
-        "server/worker.json の形式を確認してください。",
-        "Check the format of server/worker.json.",
+    "请检查当前引擎的 worker.json 格式。": (
+        "使用中のエンジンの worker.json の形式を確認してください。",
+        "Check the format of worker.json for the active engine.",
     ),
-    "缺少 server/vcc_worker.py，请检查安装文件。": (
-        "server/vcc_worker.py がありません。インストール内容を確認してください。",
-        "Missing server/vcc_worker.py. Check the installation.",
+    "缺少推理进程入口，请检查当前引擎的安装文件。": (
+        "推論プロセスの起動ファイルがありません。使用中のエンジンのインストール内容を確認してください。",
+        "The worker entry point is missing. Check the installed files for the active engine.",
     ),
     "无法创建进程，请检查 Python 环境与依赖。": (
         "プロセスを起動できません。Python 環境と依存関係を確認してください。",

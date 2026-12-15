@@ -25,9 +25,7 @@ VERSIONS = json.loads((ROOT / "scripts/runtime-versions.json").read_text(encodin
 PACKAGE_SUPPORT_FILES = (
     "Start.bat",
     "StartServer.bat",
-    "StartServerGUI.bat",
-    "StartServerPython.bat",
-    "StartServerLAN.bat",
+    "scripts/launchers/StartServerPython.bat",
     "LICENSE",
     "LICENSE-CLA",
     "LICENSE-NOTICE",
@@ -147,9 +145,31 @@ def install(*, repair=False):
     print("Installation verified. Run Start.bat.")
 
 
+HOST_TRANSITIVE = (
+    "anyio", "certifi", "cffi", "click", "colorama", "h11", "httpcore", "idna",
+    "pycparser", "typing-extensions", "packaging",
+)
+
+
+def gui_requirements():
+    """Reuse the distribution's Host pins and hashes without installing the inference stack."""
+    direct = dict(re.findall(r"^([\w.-]+)==(\S+)", (ROOT / "host/requirements.txt").read_text("utf-8"), re.M))
+    required = set(direct).union(HOST_TRANSITIVE)
+    blocks = {}
+    for block in re.split(r"(?=^[\w.-]+==)", LOCK.read_text("utf-8"), flags=re.M):
+        pin = re.match(r"([\w.-]+)==(\S+)", block)
+        if pin and pin[1] in required:
+            if pin[1] in direct and direct[pin[1]] != pin[2]:
+                raise RuntimeError(f"Host lock version mismatch: {pin[1]}")
+            blocks[pin[1]] = block
+    if blocks.keys() != required:
+        raise RuntimeError("Host lock is incomplete.")
+    return GUI_LOCK.read_text("utf-8") + "\n" + "\n".join(blocks.values())
+
+
 def gui_dependencies_ready():
     """Check the pinned UI distributions without loading Qt or CUDA."""
-    for name, version in re.findall(r"^([A-Za-z0-9_.-]+)==([^\s]+)", GUI_LOCK.read_text(encoding="utf-8"), re.MULTILINE):
+    for name, version in re.findall(r"^([A-Za-z0-9_.-]+)==([^\s]+)", gui_requirements(), re.MULTILINE):
         try:
             if metadata.version(name) != version:
                 return False
@@ -165,9 +185,12 @@ def install_gui():
         raise RuntimeError("Portable GUI dependencies are incomplete; restore the complete distribution.")
     if Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
         raise RuntimeError("GUI installation requires the repository virtual environment.")
-    run([RUNTIME / "uv/uv.exe", "pip", "install", "--python", sys.executable,
-         "--require-hashes", "-r", GUI_LOCK, "--index-url", "https://pypi.org/simple/"],
-        env={**os.environ, "UV_CACHE_DIR": str(RUNTIME / "cache")})
+    with tempfile.TemporaryDirectory(dir=RUNTIME) as temp:
+        lock = Path(temp) / "panel.lock"
+        lock.write_text(gui_requirements(), encoding="utf-8")
+        run([RUNTIME / "uv/uv.exe", "pip", "install", "--python", sys.executable,
+             "--require-hashes", "-r", lock, "--index-url", "https://pypi.org/simple/"],
+            env={**os.environ, "UV_CACHE_DIR": str(RUNTIME / "cache")})
     if not gui_dependencies_ready():
         raise RuntimeError("Voice Changer Server GUI dependency verification failed.")
 
@@ -257,7 +280,7 @@ def prune_portable_runtime(portable):
 def application_files():
     """Allowlist application sources; never traverse user model/config folders."""
     files = [ROOT / "host" / name for name in
-             ("__init__.py", "__main__.py", "gateway.py", "pcm.py", "supervisor.py", "windows_job.py", "lan.py")]
+             ("__init__.py", "__main__.py", "gateway.py", "pcm.py", "supervisor.py", "windows_job.py", "lan.py", "lan_admin.py")]
     files.extend(ROOT / "server" / name for name in
                  ("MMVCServerSIO.py", "Exceptions.py", "GetModelInfo.py", "const.py", "vcc_worker.py",
                   "voice_changer/RVC/embedder/whisper/assets/mel_filters.npz"))

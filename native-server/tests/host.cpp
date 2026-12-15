@@ -22,7 +22,11 @@ int wmain(int argc, wchar_t** argv) {
         catch (const std::exception&) {planFailed = true;}
         if (!planFailed) return 7;
         Host host;
-        cli.start(host,port);
+        auto saved = cli.call({L"lan",L"set",L"--port",std::to_wstring(port),L"--ip",L"off"});
+        const auto& listener = get(saved,"lan");
+        if (field(listener,"port")!=std::to_wstring(port) || !field(listener,"ip").empty() ||
+            get(listener,"server_device")!=false) return 13;
+        cli.start(host,port,std::to_wstring(port)+L",off,0");
         auto monitor = std::make_shared<Monitor>();
         std::thread([monitor,port] {monitor->run(port);}).detach();
         Json state;

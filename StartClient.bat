@@ -9,7 +9,7 @@ if not exist "%~dp0client\frontend\native\Start.bat" (
 cd /d "%~dp0client\frontend\native" || exit /b 1
 if not defined VC_BUILD_DIR set "VC_BUILD_DIR=..\build\native-x64"
 if not exist "%VC_BUILD_DIR%\VoiceChangerNative.exe" (
-    echo Build the client first with client\frontend\native\Build.bat.
+    echo Build the desktop first with Build.bat or use client\frontend\native\Build.bat.
     exit /b 1
 )
 "%~dp0client\frontend\native\Start.bat" %*

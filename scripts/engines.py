@@ -9,8 +9,17 @@ else:
 def list_engines(data):
     state = offline._state(data)
     active = offline._engine(state["current"])
-    return [dict(offline._details(record), active=key == active)
-            for key, record in offline._records(state).items()]
+    rows = []
+    for key, record in offline._records(state).items():
+        row = dict(offline._details(record), active=key == active)
+        if key == "rvc-hybrid":
+            if __package__:
+                from . import hybrid_profiles
+            else:
+                import hybrid_profiles
+            row.update(hybrid_profiles.details(data, cuda=row["hybrid_cuda"]))
+        rows.append(row)
+    return rows
 
 
 def _installed(records, engine_id):

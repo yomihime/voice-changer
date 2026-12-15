@@ -113,11 +113,16 @@ class PackageTests(unittest.TestCase):
             for name in ("_runtime/python.exe", "host/__main__.py", "VoiceChangerServer.exe", "scripts/offline.py",
                          "scripts/engines.py", "scripts/recipes.py", "scripts/windows-cuda-wheels.json", "scripts/bundle.py",
                          "scripts/offline_tools.py", "scripts/vcctl.py", "scripts/server_gui/voice-changer.png",
-                         "scripts/downloads.py", "scripts/runtime-versions.json", "packages/", "StartServerGUI.bat"):
+                         "scripts/downloads.py", "scripts/runtime-versions.json", "packages/", "StartServer.bat",
+                         "scripts/lan_control.py", "host/lan_admin.py"):
                 self.assertIn(name, package.namelist())
-            self.assertEqual([n for n in package.namelist() if n.startswith("server/")], [builder.LOCK])
-            self.assertIn(b"host run %*", package.read("StartServer.bat"))
-            self.assertIn(b"VoiceChangerServer.exe", package.read("StartServerGUI.bat"))
+            self.assertIn("scripts/hybrid_profiles.py", package.namelist())
+            self.assertIn("scripts/windows-hybrid-wheels.json", package.namelist())
+            self.assertEqual({n for n in package.namelist() if n.startswith("server/")},
+                             {builder.LOCK, offline.HYBRID_LOCK})
+            self.assertIn(b"host run", package.read("StartServer.bat"))
+            self.assertNotIn("StartServerGUI.bat", package.namelist())
+            self.assertIn(b"VoiceChangerServer.exe", package.read("StartServer.bat"))
             self.assertNotIn("scripts/server_gui.py", package.namelist())
             ctl = package.read("vcctl.bat")
             self.assertIn(b'"%~dp0scripts\\vcctl.py" %*', ctl)
@@ -134,7 +139,7 @@ class PackageTests(unittest.TestCase):
                 patch.object(sys, "version", "3.12.14"), \
                 patch.object(sys, "argv", ["build_offline.py", "lightweight", str(output)]):
             builder.main()
-        files = {builder.PLUGIN, builder.OFFICIAL, native.NAME}
+        files = {builder.PLUGIN, builder.OFFICIAL, builder.HYBRID, native.NAME}
         self.assertEqual({f.name for f in output.iterdir()}, files | {"SHA256SUMS"})
         self.assertEqual(set((output / "SHA256SUMS").read_text().splitlines()),
                          {f"{builder.manage.file_hash(output / name)}  {name}" for name in files})
@@ -142,6 +147,42 @@ class PackageTests(unittest.TestCase):
             self.assertFalse(json.loads(package.read("manifest.json"))["wheels"])
             self.assertFalse(any(name.startswith(("payload/runtime/", "payload/wheels/"))
                                  for name in package.namelist()))
+        with offline._source(output / builder.HYBRID) as source:
+            source.inspect()
+            source.verify()
+            self.assertEqual(source.manifest["engine"], "rvc-hybrid")
+            self.assertEqual(source.manifest["profile"], "cpu")
+            self.assertEqual(source.manifest["resources"], ["content_vec_500.onnx", "rmvpe.onnx"])
+            self.assertFalse(source.manifest["wheels"])
+            self.assertEqual(set(source.files), {*builder.LICENSES, *offline.HYBRID_FILES, offline.HYBRID_LOCK})
+            self.assertFalse(any(n.startswith(("third_party/", "runtime/", "wheels/")) or
+                                 n.endswith((".pt", ".onnx", ".wav", ".pyc")) for n in source.files))
+            self.assertEqual(json.loads(source.archive.read("payload/hybrid/worker.json"))["engine_id"], "rvc-hybrid")
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            offline.plan(self.root, output / builder.HYBRID, root=output)
+
+    def test_offline_hybrid_uses_separate_wheels_and_bundled_uv(self):
+        output = self.root / "offline"
+        wheels = self.root / "hybrid wheels"
+        with patch.object(builder, "build", return_value=""), patch.object(builder, "plugin_files") as cuda, \
+                patch.object(builder, "hybrid_files") as hybrid, patch.object(native, "archive", return_value="") as app, \
+                patch.object(sys, "prefix", str(builder.ROOT / ".venv")), \
+                patch.object(sys, "base_prefix", str(builder.ROOT / ".runtime/python/local")), \
+                patch.object(builder.sysconfig, "get_platform", return_value="win-amd64"), \
+                patch.object(sys, "version", "3.12.14"), \
+                patch.object(sys, "argv", ["build_offline.py", "all", str(output),
+                                           "--hybrid-wheel-dir", str(wheels)]):
+            builder.main()
+        self.assertEqual([call.args[0] for call in cuda.call_args_list], [None, None])
+        hybrid.assert_called_once_with(wheels, cuda=False)
+        app.assert_called_once_with(native.BINARY_DIR, output, offline=True, include_uv=True)
+        with patch.object(builder, "runtime_files", return_value=[]):
+            inputs = list(native.sources(native.BINARY_DIR, offline=True, include_uv=True))
+        self.assertIn(("_runtime/uv.exe", builder.ROOT / ".runtime/uv/uv.exe",
+                       builder.offline_tools.uv_pin()["exe_sha256"]), inputs)
+        notice = "third_party/uv/LICENSE-MIT"
+        self.assertIn((notice, builder.ROOT / notice, None), inputs)
+        self.assertIn("Astral Software Inc.", (builder.ROOT / notice).read_text())
 
     def test_trim_applies_only_to_launcher_and_preserves_notices(self):
         excluded = {
@@ -282,19 +323,25 @@ class PackageTests(unittest.TestCase):
             return subprocess.run(["cmd.exe", "/d", "/c", "Build.bat", *flags, "-DryRun"], cwd=builder.ROOT,
                                   timeout=20, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
-        for flag, target in (("-Lightweight", "lightweight"), ("-Offline", "all"), ("-LauncherOnly", "launcher"), ("-PluginOnly", "plugin"),
+        for flag, target in (("-Lightweight", "lightweight"), ("-Offline", "all"), ("-LauncherOnly", "launcher"),
+                             ("-PluginOnly", "plugin"), ("-HybridOnly", "hybrid"),
                              ("-RuntimeOnly", "runtime")):
             result = dry_run(flag)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f"build ({target})".encode(), result.stdout)
         self.assertEqual(dry_run("-PluginOnly", "-WheelDir", "local wheels").returncode, 0)
         self.assertEqual(dry_run("-Offline", "-WheelDir", "local wheels", "-WheelLock", "trusted.lock").returncode, 0)
+        self.assertEqual(dry_run("-Offline", "-HybridWheelDir", "cpu wheels").returncode, 0)
+        self.assertIn(b"build (hybrid-cuda)", dry_run("-HybridCudaOnly", "-WheelDir", "gpu wheels").stdout)
+        self.assertIn(b"Hybrid", dry_run("-Desktop").stdout)
         self.assertIn(b"VoiceChangerServer.exe", dry_run("-Lightweight").stdout)
         self.assertIn(b"scripts/server_gui.py", dry_run("-PythonLauncher").stdout)
         for flags in (("-PythonLauncher", "-Lightweight"), ("-PythonLauncher", "-NativeServer"),
                       ("-Lightweight", "-Offline"), ("-Lightweight", "-WheelDir", "wheels"),
                       ("-Offline", "-ServerOnly"), ("-PluginOnly", "-LauncherOnly"), ("-NativeOnly", "-PluginOnly"),
                       ("-RuntimeOnly", "-PluginOnly"), ("-RuntimeOnly", "-WheelDir", "wheels"),
+                      ("-HybridOnly", "-OfficialOnly"), ("-HybridCudaOnly",), ("-HybridWheelDir", "wheels"),
+                      ("-HybridOnly", "-WheelDir", "wheels", "-WheelLock", "trusted.lock"),
                       ("-LauncherOnly", "-WheelDir", "wheels"), ("-WheelDir", "wheels"),
                       ("-PluginOnly", "-WheelLock", "trusted.lock"), ("-Offline", "-WheelLock", "trusted.lock")):
             self.assertNotEqual(dry_run(*flags).returncode, 0)

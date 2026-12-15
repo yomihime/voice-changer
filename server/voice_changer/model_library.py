@@ -156,6 +156,53 @@ def save_params(folder, params):
     temporary.replace(folder / "params.json")
 
 
+def relocate(slot, number, destination, target):
+    """Follow an explicit move across engines. A reused slot must not inherit a saved selection."""
+    root = slot.folder.parent
+    updates = []
+    if root.name == "model_dir":
+        for name in ("stored_setting.json", "stored_setting.rvc-official.json", "stored_setting.rvc-hybrid.json"):
+            path = root.parent / name
+            try:
+                require(safe_stat(path).st_size <= SIZES["params"], "invalid_file")
+                raw = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            prefs = json.loads(raw)
+            require(isinstance(prefs, dict), "invalid_file")
+            saved = prefs.get("modelSlotIndex")
+            if type(saved) not in (str, int) or not str(saved).isdecimal() or int(saved) % 1000 != number:
+                continue
+            if target is None:
+                del prefs["modelSlotIndex"]
+            else:
+                prefs["modelSlotIndex"] = target
+            updates.append((path, raw, json.dumps(prefs, ensure_ascii=False, allow_nan=False).encode()))
+
+    def replace(path, expected, body):
+        temporary = path.with_name(secrets.token_hex(16) + ".tmp")
+        try:
+            with temporary.open("xb") as stream:
+                stream.write(body)
+            safe_stat(path)
+            require(path.read_bytes() == expected, "slot_changed", 409)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    applied = []
+    try:
+        for path, old, new in updates:
+            replace(path, old, new)
+            applied.append((path, old, new))
+        # On Windows rename is atomic and never overwrites a directory.
+        slot.folder.rename(destination)
+    except BaseException:
+        for path, old, new in reversed(applied):
+            replace(path, new, old)
+        raise
+
+
 @dataclass
 class Upload:
     lease: str
@@ -236,8 +283,7 @@ class ModelLibrary:
                     trash.mkdir(exist_ok=True)
                     safe_stat(trash, folder=True)
                     destination = trash / f"{number}-{secrets.token_hex(16)}"
-                # Windows directory rename is atomic and refuses overwrite.
-                slot.folder.rename(destination)
+                relocate(slot, number, destination, data["target"] if op == "move" else None)
             self.reload()
             return {}
 

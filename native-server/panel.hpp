@@ -1,18 +1,24 @@
 #pragma once
 #include "view.hpp"
+#include "popup.hpp"
 #include "desktop.hpp"
 #include <commctrl.h>
 
 namespace vc {
 enum Action {
-    Panel=1, Components, Logs, Settings, About,
+    Panel=1, Components, Logs, Settings, About, Lan,
     Toggle=10, Retry, WorkerStop, Restart, Refresh, Folder, GoComponents,
     PythonFile, PythonDownload, PythonLocal, Install, Rollback, SelectEngine,
     RemoveEngine, Import, Export, Fetch, Uv, Weight, Network, Save, Language,
     Theme, CloseMode, Mode, PythonSource, UvSource, IndexSource, ShowHostLog,
     ShowActions, ProjectLicense, Notices, Cancel, Repair, Hide, Quit, Restore,
-    OpenClient, ManageApps, CheckUpdates, GetEngine
+    OpenClient, ManageApps, CheckUpdates, GetEngine, HybridProfile,
+    MinimizeWindow, MaximizeWindow, ClosePanel, LanMode, LanIp, DeviceAccess,
+    SaveLan, RevertLan, CopyAddress, CopyPair, RotatePair, DisconnectLan, GoLan, Certificate,
+    QuickLanguage
 };
+enum class CloseAction { Ask, Tray, Exit };
+inline const Args languages{L"简体中文",L"日本語",L"English"};
 const wchar_t zipFilter[] = L"ZIP\0*.zip\0\0";
 const wchar_t title[] = L"Voice Changer Server";
 constexpr UINT trayMessage = WM_APP + 3;
@@ -54,13 +60,18 @@ struct App {
     HFONT face{};
     HICON smallIcon{}, largeIcon{};
     int dpi = 96, page = Panel, language = 0, theme = 0, port = 18888;
-    bool tray = true, registered = false, test = false, dark = false, readHostLog = false;
+    CloseAction closeAction=CloseAction::Ask;
+    bool registered = false, test = false, dark = false, readHostLog = false, menuOpen=false;
+    ULONGLONG retryTray=0;
+    std::function<BOOL(DWORD,NOTIFYICONDATAW*)> notify=Shell_NotifyIconW;
     bool events = false, ready = false, failed = false, closing = false;
     bool hostReady = false;
     bool cancelable = false, showThird = false, repairing = false;
     Text runtime, message, log, progress, stateKey, lastView;
-    HWND hovered{};
     Json state, doctor, engines, packages, net, scratch;
+    Json lan;
+    Text lanIp;
+    bool remoteDevice = false, overrideActive = false;
     Host host;
     std::shared_ptr<Monitor> monitor;
     std::map<int, Button> buttons;
@@ -88,6 +99,18 @@ struct App {
         case Logs: return tr(L"日志",L"ログ",L"Logs");
         case Settings: return tr(L"设置",L"設定",L"Settings");
         case About: return tr(L"关于",L"情報",L"About");
+        case Lan: return tr(L"局域网",L"ネットワーク",L"Network");
+        case MinimizeWindow: return tr(L"最小化",L"最小化",L"Minimize");
+        case MaximizeWindow: return IsZoomed(win) ? tr(L"还原",L"元に戻す",L"Restore") :
+            tr(L"最大化",L"最大化",L"Maximize");
+        case ClosePanel: return tr(L"关闭",L"閉じる",L"Close");
+        case SaveLan: return tr(L"保存设置",L"設定を保存",L"Save settings");
+        case RevertLan: return tr(L"撤销更改",L"変更を破棄",L"Discard");
+        case CopyAddress: return tr(L"复制地址",L"アドレスをコピー",L"Copy address");
+        case Certificate: return tr(L"导出证书",L"証明書を保存",L"Export certificate");
+        case CopyPair: return tr(L"复制配对码",L"ペアコードをコピー",L"Copy pairing code");
+        case RotatePair: return tr(L"重新生成",L"再発行",L"Regenerate");
+        case DisconnectLan: return tr(L"断开连接",L"接続を解除",L"Disconnect");
         case OpenClient:
             if(client==desktop::Peer::Ready) return tr(L"打开客户端",L"クライアントを開く",L"Open client");
             if(client==desktop::Peer::Incomplete) return tr(L"修复客户端",L"クライアントを修復",L"Repair client");
@@ -95,7 +118,7 @@ struct App {
         case ManageApps: return tr(L"应用管理",L"アプリ管理",L"Manage apps");
         case CheckUpdates: return tr(L"检查更新",L"更新を確認",L"Check for updates");
         case GetEngine: return tr(L"在线获取引擎",L"エンジンを取得",L"Get engine");
-        case Save: return tr(L"保存设置",L"設定を保存",L"Save settings");
+        case Save: return tr(L"保存下载设置",L"取得設定を保存",L"Save downloads");
         case Install: return tr(L"安装本地包",L"ローカルから導入",L"Install local ZIP");
         case Refresh: return tr(L"检查组件",L"構成を確認",L"Check setup");
         case Toggle: return host.alive() ? tr(L"停止服务",L"停止",L"Stop server") :
@@ -104,10 +127,12 @@ struct App {
         case Export: return tr(L"导出离线包",L"オフライン出力",L"Export bundle");
         case Rollback: return tr(L"回退",L"元に戻す",L"Roll back");
         case SelectEngine: return tr(L"切换",L"切り替え",L"Switch");
+        case HybridProfile: return tr(L"推理配置",L"推論設定",L"Profile");
         case RemoveEngine: return tr(L"卸载",L"削除",L"Uninstall");
         case Cancel: return tr(L"取消",L"キャンセル",L"Cancel");
         case Quit: return tr(L"退出并停止自有服务",L"自分のサーバーを停止して終了",L"Quit and stop owned server");
-        case Restore: return tr(L"显示窗口",L"ウィンドウを表示",L"Show window");
+        case Restore: return tr(L"显示主窗口",L"メイン画面を表示",L"Show main window");
+        case Hide: return tr(L"收起到托盘",L"トレイに格納",L"Hide in tray");
         case Fetch: return tr(L"获取依赖",L"依存関係を取得",L"Get dependencies");
         case Folder: return tr(L"数据目录",L"データフォルダー",L"Data folder");
         case PythonFile: return tr(L"导入归档",L"アーカイブを指定",L"Import archive");
@@ -127,8 +152,142 @@ struct App {
     bool online() const { return valid(state); }
     bool locked() const { return host.alive() || online() || busy(); }
     bool audio() const { return get(get(state, "audio_session"), "busy") == true; }
+    bool supportsDevice() const { return get(lan,"device_supported") == true; }
+    bool lanChanged() const {
+        return content(portBox) != std::to_wstring(port) || lanIp != field(lan,"ip") ||
+               remoteDevice != (get(lan,"server_device") == true);
+    }
+    void resetLan() {
+        lanIp = field(lan,"ip");
+        remoteDevice = !lanIp.empty() && supportsDevice() && get(lan,"server_device") == true;
+        change(portBox,std::to_wstring(port));
+    }
+    Args addresses() const {
+        Args values;
+        for (const auto& item : get(lan,"addresses"))
+            if (item.is_string()) values.push_back(wide(item.get<std::string>()));
+        return values;
+    }
+    void loadLan(const Json& settings) {
+        lan = settings;
+        const auto saved = portOf(field(lan,"port"));
+        if (saved && saved != port && !overrideActive && get(lan,"configured") == true &&
+            !host.alive()) {
+            port = saved;
+            watch();
+        }
+        resetLan();
+    }
+    bool canPair() const { return !busy() && online() && host.owns(state) && get(state,"lan").is_object(); }
+    Text addressOf(const Json& config) const {
+        return L"https://" + field(config,"ip") + L":" + field(config,"port");
+    }
+    void lanAction(int id);
+    const Json& component() const {
+        for (auto& row : engines)
+            if (get(row,"active") == true) return row;
+        return get(doctor,"component");
+    }
+    Args profiles() const {
+        Args options;
+        const auto& current = component();
+        if (get(current,"engine_id") == "rvc-hybrid")
+            for (auto& value : get(current,"hybrid_profiles"))
+                if (value.is_string()) options.push_back(wide(value.get<std::string>()));
+        return options;
+    }
+    Text hybridNote() const {
+        return tr(L"仅支持客户端音频。CUDA 需兼容设备和驱动，NPU 仅供开发。",
+                  L"入出力はクライアント側です。CUDA は対応機器が必要です。NPU は開発用です。",
+                  L"Client audio only. CUDA requires compatible hardware. NPU is for development only.");
+    }
     bool ask(const Text& prompt) {
-        return MessageBoxW(win, prompt.c_str(), title, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES;
+        Popup popup(dpi,language,dark);
+        popup.logo=largeIcon;
+        popup.heading=title;
+        popup.body=prompt;
+        popup.confirm=true;
+        return popup.show(win)==0;
+    }
+    void inform(const Text& prompt) {
+        Popup popup(dpi,language,dark);
+        popup.logo=largeIcon;
+        popup.heading=title;
+        popup.body=prompt;
+        popup.show(win);
+    }
+    int choose(RECT anchor,const Args& options,const Text& selected={}) {
+        if (options.empty()) return -1;
+        Popup popup(dpi,language,dark);
+        popup.logo=largeIcon;
+        popup.anchor=anchor;
+        popup.heading=title;
+        popup.items=options;
+        popup.current=selected;
+        return showMenu(popup);
+    }
+    int showMenu(Popup& popup) {
+        if (menuOpen || closing || !IsWindowEnabled(win)) return -1;
+        menuOpen=true;
+        int result=popup.show(win);
+        menuOpen=false;
+        return result;
+    }
+    Args themes() const {
+        return {tr(L"跟随系统",L"システム",L"System theme"),tr(L"浅色",L"ライト",L"Light"),tr(L"深色",L"ダーク",L"Dark")};
+    }
+    Text downloadLabel(const Text& value) const {
+        if (value==L"system") return tr(L"系统代理",L"システム設定",L"System proxy");
+        if (value==L"direct") return tr(L"直连",L"直接接続",L"Direct");
+        if (value==L"proxy") return tr(L"仅代理",L"プロキシのみ",L"Proxy only");
+        if (value==L"official") return tr(L"官方源",L"公式",L"Official");
+        if (value==L"tuna") return tr(L"清华大学",L"清華大学",L"Tsinghua (TUNA)");
+        if (value==L"ustc") return tr(L"中国科学技术大学",L"中国科学技術大学",L"USTC");
+        if (value==L"nju") return tr(L"南京大学",L"南京大学",L"Nanjing University");
+        if (value==L"sjtu") return tr(L"上海交通大学",L"上海交通大学",L"SJTU");
+        if (value==L"aliyun") return tr(L"阿里云",L"Alibaba Cloud",L"Alibaba Cloud");
+        if (value==L"kakao") return L"Kakao";
+        if (value==L"github") return L"GitHub";
+        if (value==L"astral") return L"Astral";
+        return value;
+    }
+    Args closeChoices() const {
+        return {tr(L"每次询问",L"毎回確認",L"Ask every time"),
+                tr(L"最小化到系统托盘",L"トレイに格納",L"Minimize to tray"),
+                tr(L"总是退出服务端",L"常に終了",L"Always quit Server")};
+    }
+    void loadPreferences(const Json& saved) {
+        if (get(saved,"language").is_number_unsigned() && get(saved,"language") <= 2) language=saved["language"];
+        if (get(saved,"theme").is_number_unsigned() && get(saved,"theme") <= 2) theme=saved["theme"];
+        // The old nativeTray flag was written even without an explicit choice.
+        auto value=field(saved,"nativeCloseAction");
+        closeAction=value==L"tray"?CloseAction::Tray:value==L"exit"?CloseAction::Exit:CloseAction::Ask;
+    }
+    bool savePreference(const char* key,const Json& value) {
+        try {
+            auto saved=read(prefs);
+            if (fs::exists(prefs) && !saved.is_object()) throw std::runtime_error("Invalid preferences");
+            saved[key]=value;
+            write(prefs,saved);
+            return true;
+        } catch (const std::exception&) {
+            if (!test && !IsWindowVisible(win)) action(Restore);
+            note(tr(L"未能保存偏好，请检查设置文件内容和写入权限。",L"設定を保存できません。ファイルの内容と書き込み権限を確認してください。",
+                    L"Could not save preferences. Check the settings file and write access."),true);
+            return false;
+        }
+    }
+    bool setCloseAction(CloseAction mode) {
+        if (!savePreference("nativeCloseAction",mode==CloseAction::Tray?"tray":mode==CloseAction::Exit?"exit":"ask")) return false;
+        closeAction=mode;
+        InvalidateRect(win,nullptr,FALSE);
+        return true;
+    }
+    void setAppearance(int id,int index) {
+        if (index<0 || index>2) return;
+        if (!savePreference(id==Theme?"theme":"language",index)) return;
+        (id==Theme?theme:language)=index;
+        refreshTheme();
     }
     void note(const Text& text, bool error = false) {
         SYSTEMTIME t;
@@ -142,19 +301,9 @@ struct App {
         InvalidateRect(win, nullptr, FALSE);
     }
     int menu(int button, const Args& options, const Text& selected = {}) {
-        if (options.empty()) return -1;
-        auto popup = CreatePopupMenu();
-        int id = 0;
-        for (auto& option : options) {
-            Text label;
-            for (auto c : option) { label += c; if (c == L'&') label += c; }
-            AppendMenuW(popup, MF_STRING | (option == selected ? MF_CHECKED : 0), ++id, label.c_str());
-        }
         RECT r;
-        GetWindowRect(controls.at(button), &r);
-        int answer = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY, r.left, r.bottom, 0, win, nullptr);
-        DestroyMenu(popup);
-        return answer - 1;
+        if (!GetWindowRect(controls.at(button), &r)) GetWindowRect(win,&r);
+        return choose(r,options,selected);
     }
     void watch() {
         if (test) return;
@@ -167,21 +316,28 @@ struct App {
         dark = theme == 2 || (!theme && systemDark());
         BOOL on = dark;
         DwmSetWindowAttribute(win, 20, &on, sizeof(on));
+        DWORD none=0xfffffffe; // DWMWA_COLOR_NONE on Windows 11.
+        DwmSetWindowAttribute(win,34,&none,sizeof(none));
         if (brush) DeleteObject(brush);
         brush = CreateSolidBrush(rgb(Palette{dark}.paper));
         HFONT old = face;
         face = font(MulDiv(15, dpi, 96), 400, language);
-        for (auto box : {memo, portBox, proxyBox}) SendMessageW(box, WM_SETFONT, WPARAM(face), TRUE);
+        for (auto box : {memo, portBox, proxyBox}) {
+            SendMessageW(box, WM_SETFONT, WPARAM(face), TRUE);
+            SetWindowSubclass(box,Popup::editMenu,1,language+(dark?4:0));
+        }
         if (old) DeleteObject(old);
         for (auto& item : controls) InvalidateRect(item.second, nullptr, FALSE);
         InvalidateRect(win, nullptr, FALSE);
     }
     void init(int overridePort) {
-        dpi = GetDpiForWindow(win);
+        MONITORINFO screen{sizeof(screen)};
+        GetMonitorInfoW(MonitorFromWindow(win,MONITOR_DEFAULTTONEAREST),&screen);
+        dpi = fitDpi(GetDpiForWindow(win),screen.rcWork);
         Gdiplus::Bitmap logo((cli.root / "scripts/server_gui/voice-changer.png").c_str());
         if (logo.GetLastStatus() == Gdiplus::Ok) {
             auto setIcon = [&](int metric, int type, HICON& iconHandle) {
-                int side = GetSystemMetricsForDpi(metric,dpi);
+                int side = type==ICON_BIG ? MulDiv(48,dpi,96) : GetSystemMetricsForDpi(metric,dpi);
                 Gdiplus::Bitmap scaled(side,side,PixelFormat32bppARGB);
                 Gdiplus::Graphics canvas(&scaled);
                 canvas.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
@@ -193,7 +349,7 @@ struct App {
             setIcon(SM_CXICON,ICON_BIG,largeIcon);
         }
         auto edit = [this](DWORD style, const wchar_t* label) {
-            return CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", label, WS_CHILD | WS_TABSTOP | style,
+            return CreateWindowExW(0, L"EDIT", label, WS_CHILD | WS_TABSTOP | style,
                                    0,0,0,0,win,nullptr,GetModuleHandleW(nullptr),nullptr);
         };
         portBox = edit(ES_NUMBER, L"");
@@ -214,11 +370,9 @@ struct App {
         prefs = uiRoot / ".runtime/server-gui/settings.json";
         work = data / "state/native";
         auto saved = test ? Json() : read(prefs);
-        if (get(saved, "language").is_number_unsigned() && get(saved, "language") <= 2) language = saved["language"];
-        if (get(saved, "theme").is_number_unsigned() && get(saved, "theme") <= 2) theme = saved["theme"];
+        loadPreferences(saved);
         if (int p = portOf(field(saved, "port"))) port = p;
-        if (overridePort) port = overridePort;
-        tray = get(saved, "nativeTray") != false;
+        if (overridePort) { port = overridePort; overrideActive = true; }
         change(portBox, std::to_wstring(port));
         net = {{"mode","system"},{"proxy",""},{"python","official"},{"pypi","official"},{"uv","official"}};
         if (!test && fs::exists(data / "state/downloads.json")) {
@@ -232,6 +386,7 @@ struct App {
         scratch = net;
         change(proxyBox, field(net, "proxy"));
         refreshTheme();
+        trayIcon(true);
         watch();
         if (!test) {
             client=desktopApp.peer();
@@ -260,6 +415,7 @@ struct App {
         }
         engines = get(j["engines"],"engines");
         packages = get(j["scan"],"packages");
+        loadLan(get(j["lan"],"lan"));
         if (!hostReady) {
             for (auto& row : engines)
                 if (get(row,"active")==true) doctor["component"] = row;
@@ -300,6 +456,7 @@ struct App {
             probe("engines",{L"engines",L"list"});
             probe("scan",{L"components",L"scan"});
             probe("network",{L"settings",L"get"});
+            probe("lan",{L"lan",L"get"});
             return result;
         },[this](Json j){showChecks(std::move(j));});
     }
@@ -325,7 +482,12 @@ struct App {
             return c.call({L"install",L"plan",L"--package",package,L"--out",path.native()});
         }, [this,path](Json j) {
             auto& p = j["plan"];
-            Text desc = name(Install) + L" ?\n\n" + field(p,"path") + L"\n" + field(p,"version") +
+            auto engine = field(p,"engine_id",L"vcc");
+            bool update = std::any_of(engines.begin(),engines.end(),[&](const Json& row) {
+                return field(row,"engine_id") == engine;
+            });
+            Text desc = (update ? tr(L"更新引擎",L"エンジンを更新",L"Update engine") : name(Install)) +
+                L" ?\n\n" + field(p,"path") + L"\n" + engine + L"   " + field(p,"version") +
                 L"   ·   " + field(p,"size") + L" bytes\nSHA-256  " + field(p,"sha256") +
                 L"\n\nRuntime   " + field(p,"runtime_state") + L"\n" + field(get(p,"runtime"),"path") +
                 L"\n" + field(get(p,"runtime"),"sha256") + L"\n\n" + rows(j["missing_resources"]);
@@ -349,9 +511,11 @@ struct App {
                     summary(get(p,"unresolved")) + L"\n" + summary(get(p,"local_required")), true);
                 return;
             }
+            auto sources = L"PyPI   " + field(p,"source_id");
+            if (get(p,"engine") != "rvc-hybrid") sources += L"   +   PyTorch CUDA";
             if (!ask(name(Fetch) + L" ?\n\n" + zip + L"\n" + field(p,"count") + L" wheels   ·   " +
-                    field(p,"download_bytes") + L" bytes\nPyPI   " + field(p,"source_id") +
-                    L"\nPyTorch   ·   " + field(p,"mode"))) { note(name(Cancel)); return; }
+                    field(p,"download_bytes") + L" bytes\n" + sources +
+                    L"\n" + field(p,"mode"))) { note(name(Cancel)); return; }
             command(Fetch,{L"recipes",L"fetch",L"--package",zip,L"--plan",path.native()},true,
                 [this](Json receipt) {
                     auto package = field(receipt,"package");
@@ -397,6 +561,10 @@ struct App {
     void draw(Surface s, int width, int height);
     void layout(Surface s, int width, int height, bool capture = false);
     void trayIcon(bool show);
+    void setupTray(Popup& popup,bool visible) const;
+    void trayMenu(POINT pos);
+    void requestClose();
+    void closeWindow(CloseAction mode,bool remember,bool fromTray=false);
     LRESULT receive(UINT msg, WPARAM w, LPARAM l);
 };
 } // namespace vc

@@ -112,7 +112,7 @@ namespace VoiceChanger {
         bool busy;
         string T(string zh,string ja,string en) {return lang=="zh"?zh:lang=="ja"?ja:en;}
         static string Option(Dictionary<string,string> opts,string k,string def="") {return opts.ContainsKey(k)?opts[k]:def;}
-        string Target {get{return new[]{peer,app,"vcc","rvc-official"}[targets.SelectedIndex];}}
+        string Target {get{return new[]{peer,app,"vcc","rvc-official","rvc-hybrid"}[targets.SelectedIndex];}}
         string Data {get{return dataDir!=""?dataDir:source==""?root:Path.Combine(source,".runtime","offline");}}
         string Remember {get{return Install.Child(root,".desktop/peer.txt");}}
         string Original(string id) {
@@ -212,7 +212,7 @@ namespace VoiceChanger {
             LabelAt(T("组件与更新","コンポーネントと更新","Components and updates"),24,20,433,40,17,true);
             launch=ButtonAt(T("打开 ","開く  ","Open ")+Install.Display(peer),478,19,176,()=>{if(OpenPeer() && !busy) Close();},true,false);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
-            targets.Items.AddRange(new[]{Install.Display(peer),Install.Display(app),"VCC · Legacy","Official RVC"});
+            targets.Items.AddRange(new[]{Install.Display(peer),Install.Display(app),"VCC · Legacy","Official RVC","Hybrid RVC"});
             targets.SetBounds(26,82,204,34);Controls.Add(targets);
             info=LabelAt("",246,82,408,32,11,true);
             detail=LabelAt("",26,124,626,47);
@@ -380,7 +380,7 @@ namespace VoiceChanger {
         void Prepare(string file) {
             var item=Available(Target);
             Catalog.Verify(file,item);
-            if(Target=="vcc" || Target=="rvc-official") {
+            if(Target=="vcc" || Target=="rvc-official" || Target=="rvc-hybrid") {
                 var folder=Destination(Target);
                 Directory.CreateDirectory(folder);
                 var dest=Install.Child(folder,item.name);

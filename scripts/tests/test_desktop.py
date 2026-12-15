@@ -107,7 +107,7 @@ class DesktopEntryTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         (self.root / "scripts").mkdir()
-        for name in ("Start.bat", "StartServer.bat", "StartServerGUI.bat", "StartClient.bat", "Build.bat", "scripts/desktop.ps1", "scripts/windows-launcher.ps1",
+        for name in ("Start.bat", "StartServer.bat", "StartClient.bat", "Build.bat", "scripts/desktop.ps1", "scripts/windows-launcher.ps1",
                      "scripts/runtime-versions.json"):
             shutil.copyfile(ROOT / name, self.root / name)
         (self.root / "scripts/windows.ps1").write_text(
@@ -117,25 +117,30 @@ class DesktopEntryTest(unittest.TestCase):
         return subprocess.run(["cmd.exe", "/d", "/c", *args], cwd=self.root, timeout=15,
                               text=True, capture_output=True, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
 
-    def test_gui_shortcut_forwards_to_server_without_opening_a_window(self):
-        (self.root / "StartServer.bat").write_text("@echo off\necho %*\nexit /b 0\n")
-        result = self.run_bat("StartServerGUI.bat")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.strip(), "-Gui")
+    def test_default_starts_both_native_panels(self):
+        (self.root / "StartServer.bat").write_text("@echo off\necho server\nexit /b 0\n")
+        (self.root / "StartClient.bat").write_text("@echo off\necho client %*\nexit /b 0\n")
+        result = self.run_bat("Start.bat")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["server", "client", "--local-server"])
+        result = self.run_bat("Start.bat", "-DryRun", "-Port", "21012")
+        self.assertIn("VoiceChangerServer.exe --port 21012", result.stdout)
+        self.assertIn("VoiceChangerNative.exe --port 21012", result.stdout)
 
     def test_gui_opens_native_even_without_a_python_environment(self):
-        (self.root / "StartServerNative.bat").write_text("@echo off\necho Native Server\nexit /b 0\n")
-        (self.root / "StartServerPython.bat").write_text("@echo off\necho Python Server\nexit /b 0\n")
-        for args in [("StartServerGUI.bat",), ("StartServer.bat", "-Gui")]:
+        launchers = self.root / "scripts/launchers"
+        launchers.mkdir()
+        (launchers / "StartServerNative.bat").write_text("@echo off\necho Native Server\nexit /b 0\n")
+        (launchers / "StartServerPython.bat").write_text("@echo off\necho Python Server %*\nexit /b 0\n")
+        for args in [("StartServer.bat",), ("StartServer.bat", "-Gui")]:
             result = self.run_bat(*args)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), "Native Server")
-        self.assertEqual(self.run_bat("StartServerPython.bat").stdout.strip(), "Python Server")
-        # The older all-in-one Python archive has no native executable.
+        self.assertEqual(self.run_bat("StartServer.bat", "-Python").stdout.strip(), "Python Server -Launcher")
         portable = self.root / ".runtime/portable/python.exe"
         portable.parent.mkdir(parents=True)
         portable.touch()
-        self.assertEqual(self.run_bat("StartServerGUI.bat").stdout.strip(), "Python Server")
+        self.assertEqual(self.run_bat("StartServer.bat").stdout.strip(), "Python Server")
 
     def test_missing_checkout_and_toolchain_explain_recovery(self):
         for action in ("Start.bat", "Build.bat"):
@@ -180,6 +185,14 @@ class DesktopEntryTest(unittest.TestCase):
         self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(), "[--port][23456][sample file.wav]")
 
+    def test_dedicated_server_uses_managed_engine_if_selected(self):
+        active = self.root / ".runtime/offline/state/active.json"
+        active.parent.mkdir(parents=True)
+        active.write_text(json.dumps({"current": {"engine_id": "rvc-hybrid"}}))
+        result = self.run_bat("StartServer.bat", "-Console", "-DryRun", "-Port", "23212")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("vcctl host run --port 23212", result.stdout)
+
     def test_dedicated_server_without_client(self):
         result = self.run_bat("StartServer.bat", "-Port", "23456", "-DataDir", "isolated data")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -217,7 +230,7 @@ class DesktopEntryTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("voice-changer-server-native-windows-x64.zip", result.stdout)
         self.assertIn(NATIVE_ZIP, result.stdout)
-        self.assertIn("NSIS", result.stdout)
+        self.assertNotIn("NSIS", result.stdout)
         self.assertFalse((self.root / "dist").exists())
         self.assertFalse((self.root / ".runtime").exists())
 
@@ -311,11 +324,11 @@ class DesktopEntryTest(unittest.TestCase):
         main.write_text("changed")
         future = exe.stat().st_mtime + 100
         os.utime(main, (future, future))
-        result = self.run_bat("Start.bat", "-Port", "18889")
+        result = self.run_bat("Start.bat", "-Tauri", "-Port", "18889")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Using existing Client", result.stdout)
         exe.unlink()
-        result = self.run_bat("Start.bat", "-Port", "18889")
+        result = self.run_bat("Start.bat", "-Tauri", "-Port", "18889")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Build.bat -ClientOnly", result.stdout)
 
@@ -341,7 +354,7 @@ class DesktopEntryTest(unittest.TestCase):
             'if not "%*"=="run desktop:build -- --ci" exit /b 1\n'
             'echo exe>"src-tauri/target/release/voice-changer-client.exe"\n'
             f'echo installer>"src-tauri/target/release/bundle/nsis/{nsis}"\nexit /b 0\n')
-        result = self.run_bat("Build.bat")
+        result = self.run_bat("Build.bat", "-WithTauri")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         output, = (self.root / "dist").iterdir()
         expected = {exe.name, nsis, NATIVE_ZIP, "voice-changer-server-native-windows-x64.zip"}

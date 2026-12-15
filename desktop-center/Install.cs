@@ -45,7 +45,8 @@ namespace VoiceChanger {
             if(app=="client") return name.StartsWith("licenses/VoiceChangerNative/",StringComparison.Ordinal);
             return new[]{"_support/","scripts/","host/","third_party/"}.Any(p=>name.StartsWith(p,StringComparison.Ordinal))
                || new[]{"LICENSE","LICENSE-CLA","LICENSE-NOTICE","Native-Notices.txt","StartServer.bat",
-                  "StartServerGUI.bat","vcctl.bat","server/requirements/windows-cuda.lock"}.Contains(name);
+                  "StartServerGUI.bat","vcctl.bat","server/requirements/windows-cuda.lock",
+                  "server/requirements/windows-hybrid.lock"}.Contains(name);
         }
         public static Receipt Read(string root,string app,bool verify) {
             var r=Catalog.Signed<Receipt>(Catalog.Manifest(Child(root,Meta)));

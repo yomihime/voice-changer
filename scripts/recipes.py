@@ -29,6 +29,7 @@ else:
 
 LOCK = offline.ROOT / offline.LOCK_FILE
 CATALOG = Path(__file__).with_name("windows-cuda-wheels.json")
+HYBRID_CATALOG = Path(__file__).with_name("windows-hybrid-wheels.json")
 TAGS = set(cpython_tags((3, 12), ["cp312"], ["win_amd64"]))
 TAGS.update(compatible_tags((3, 12), "cp312", ["win_amd64"]))
 ANTLR = ("antlr4-python3-runtime", "4.9.3")
@@ -87,9 +88,16 @@ def _pin(filename):
     return name, str(version)
 
 
-def _catalog(pins):
+def _recipe(manifest):
+    name = offline.lock_file(manifest["engine"])
+    if manifest["engine"] == "rvc-hybrid":
+        return name, offline.ROOT / name, HYBRID_CATALOG
+    return name, LOCK, CATALOG
+
+
+def _catalog(pins, catalog=None):
     result = {}
-    for row in json.loads(CATALOG.read_bytes()):
+    for row in json.loads((catalog or CATALOG).read_bytes()):
         if row.keys() != {"filename", "size", "sha256"}:
             raise ValueError("Unexpected wheel recipe fields")
         pin = _pin(row["filename"])
@@ -99,7 +107,7 @@ def _catalog(pins):
         downloads.Artifact(row["size"], row["sha256"], ())
         result[pin] = row
     if result.keys() != pins.keys():
-        raise ValueError("Incomplete Windows CUDA recipe")
+        raise ValueError("Incomplete Windows wheel recipe")
     return result
 
 
@@ -153,12 +161,13 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock):
     if not source.archive or manifest.get("kind") != "engine" or manifest["wheels"]:
         raise ValueError("Select an engine ZIP without bundled wheels")
     package = source.inspect()
-    raw = source.metadata("payload/" + offline.LOCK_FILE, 4 * 1024**2)
+    name, trusted_lock, catalog = _recipe(manifest)
+    raw = source.metadata("payload/" + name, 4 * 1024**2)
     if (sha256(raw).hexdigest() != manifest["runtime"]["lock_sha256"]
-            or raw.replace(b"\r\n", b"\n") != LOCK.read_bytes().replace(b"\r\n", b"\n")):
+            or raw.replace(b"\r\n", b"\n") != trusted_lock.read_bytes().replace(b"\r\n", b"\n")):
         raise ValueError("Engine lock differs from the launcher recipe")
-    pins = offline_tools.locked_hashes(LOCK)
-    registered = _catalog(pins)
+    pins = offline_tools.locked_hashes(trusted_lock)
+    registered = _catalog(pins, catalog)
     if ANTLR in registered:
         pins[ANTLR].add(registered[ANTLR]["sha256"])
     # A lock supplied explicitly by the operator only authorizes additional local files.
@@ -246,15 +255,16 @@ def _acquire(data, row, online, network, progress):
 def _metadata(source, wheels):
     # Keep the release lock identity for lightweight updates and the other engine.
     # A local override has a different trust root and must use a separate runtime.
-    trusted = _catalog(offline_tools.locked_hashes(LOCK))
+    name, trusted_lock, catalog = _recipe(source.manifest)
+    trusted = _catalog(offline_tools.locked_hashes(trusted_lock), catalog)
     if all(row["sha256"] == trusted[row["name"], row["version"]]["sha256"] for row in wheels):
-        lock = source.metadata("payload/" + offline.LOCK_FILE, 4 * 1024**2)
+        lock = source.metadata("payload/" + name, 4 * 1024**2)
     else:
         lock = "".join(f"{row['name']}=={row['version']} --hash=sha256:{row['sha256']}\n"
                        for row in wheels).encode("ascii")
     files = dict(source.files)
     digest = sha256(lock).hexdigest()
-    files[offline.LOCK_FILE] = dict(size=len(lock), sha256=digest)
+    files[name] = dict(size=len(lock), sha256=digest)
     for row in wheels:
         files["wheels/" + row["filename"]] = dict(size=row["size"], sha256=row["sha256"])
     index = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
@@ -278,18 +288,19 @@ def _copy(bundle, name, stream, expected, transfer):
 
 def _assemble(output, source, wheels, paths, transfer, metadata):
     lock, index, manifest = metadata
+    lock_name = offline.lock_file(manifest["engine"])
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         partial = Path(folder) / "engine.zip"
         with zipfile.ZipFile(partial, "x") as bundle:
             for name, record in source.files.items():
-                if name != offline.LOCK_FILE:
+                if name != lock_name:
                     with source.archive.open("payload/" + name) as reader:
                         _copy(bundle, name, reader, record, transfer)
             for row, path in zip(wheels, paths, strict=True):
                 with path.open("rb") as reader:
                     _copy(bundle, "wheels/" + row["filename"], reader, row, transfer)
-            bundle.writestr("payload/" + offline.LOCK_FILE, lock)
+            bundle.writestr("payload/" + lock_name, lock)
             bundle.writestr(offline.INDEX, index)
             bundle.writestr(offline.MANIFEST, json.dumps(manifest, sort_keys=True))
         transfer.check()

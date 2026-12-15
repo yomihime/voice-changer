@@ -80,7 +80,7 @@ namespace VoiceChanger {
                 throw new InvalidDataException("Expired or incompatible release catalog");
             foreach (var pair in index.components) {
                 var item=pair.Value;
-                if (!Regex.IsMatch(pair.Key,@"\A(client|server|vcc|rvc-official)\z") ||
+                if (!Regex.IsMatch(pair.Key,@"\A(client|server|vcc|rvc-official|rvc-hybrid)\z") ||
                     !Regex.IsMatch(item.name,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]*\.zip\z") ||
                     !Regex.IsMatch(item.sha256,@"\A[a-f0-9]{64}\z") ||
                     item.size<1 || item.size>268435456 || item.protocol!=1)

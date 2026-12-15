@@ -12,7 +12,8 @@ if __name__ == "__main__":
         report = traceback.format_exc()
         root = Path(__file__).resolve().parents[1]
         try:
-            if (root / "_runtime/python.exe").is_file():
+            from server_gui.runtime import is_launcher
+            if "--launcher" in sys.argv or is_launcher(root):
                 from vcctl import data_root
                 root = data_root(root)
             log = root / ".runtime/server-gui/gui-error.log"

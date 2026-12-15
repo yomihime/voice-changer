@@ -2,46 +2,43 @@
 
 ## 動作環境
 
-- Windows x64 / NVIDIA GPU
-- CUDA 13.0 に対応する NVIDIA ドライバー
-- 初回インストール時のインターネット接続
-- 空き容量の目安は 15 GB 以上。パッケージ作成には追加の作業領域が必要です。
+- Windows x64。対応する ONNX モデルを [Hybrid CPU 版](hybrid.md) で使う場合、NVIDIA GPU は不要です。
+- VCC / Official RVC の CUDA 13.0 環境には対応する NVIDIA ドライバーが必要です。Hybrid の CUDA 版は別途 CUDA と cuDNN を用意します。
+- オンラインで導入する場合はインターネット接続が必要です。[オフラインでの導入](#offline-launcher)には必要なファイルを事前に用意してください。
+- CUDA 環境の空き容量の目安は 15 GB 以上です。パッケージ作成には追加の作業領域が必要です。
 
 ## まず起動する
 
 > **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
 
-C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/native/README.md#リアルタイムモード)もご覧ください。
+C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md#リアルタイムモード)もご覧ください。
 
 ソース版では `git submodule update --init client/frontend` で独立したクライアントを取得します。
 **配布用のデスクトップ ZIP** では、展開先の `Start.bat` で C++ クライアントとサーバー管理画面を開きます。準備が済んだら管理画面からサービスを起動します。[アプリの追加と更新](desktop-updates.md)も参照してください。
 
-以下は **ソース版** の操作です。リポジトリ直下の **Start.bat** をダブルクリックすると、ローカル Host と VCC Worker を起動し、Tauri Client を開きます。
-変換開始は Client 側で行います。Client を閉じてもサーバーは動作を続けます。
-起動したコンソールで **Enter** を押すと、そのコンソールが起動した Host と Worker が終了します。
+ソース版は初回と更新時に両方のアプリを終了して **Build.bat** を実行します。次回から **Start.bat** で両方の画面を開けます。サーバー管理画面でサービスを開始し、クライアントで接続を確認してから変換を開始します。クライアントを閉じてもサービスは継続します。
 
 | コマンド | 用途 |
 | --- | --- |
-| `Start.bat` | Host + Worker と Tauri Client を起動 |
-| `StartServer.bat` | Host と Worker だけを起動 |
-| `StartClient.bat` | C++ クライアントだけを起動。先にサーバーを起動しておきます |
-| [StartServerGUI.bat](../StartServerGUI.bat) | サーバー管理画面で「启动服务」を押す。旧コマンド `StartServer.bat -Gui` も利用可能 |
-| `Start.bat -ServerOnly` | サーバーのみ。Client サブモジュールや Rust は不要 |
-| `Start.bat -ClientOnly` | Client のみ。既定の接続先は `http://127.0.0.1:18888/` |
+| `Start.bat` | サーバー管理画面と C++ クライアントを開く。保存済みのローカルポートを使用 |
+| `StartServer.bat` | サーバー管理画面だけを開く |
+| `StartClient.bat` | C++ クライアントだけを開く。ポートは `--port 18889` で指定可能 |
+| `StartServer.bat -Python` | Qt 版の管理画面を開く |
+| `StartServer.bat -Console` | 管理対象の Host を前面で起動。Enter で停止 |
+| `Start.bat -Tauri` | 従来のローカル Host と Tauri 版を起動 |
+| `Start.bat -ClientOnly` | Tauri 版のみ起動 |
 | `Start.bat -Port 18889` | ポートを指定して両方を起動 |
 | `Start.bat -Browser` | Host と上流互換 UI をブラウザーで開く |
 | `Start.bat -DryRun` | 起動先を表示。ダウンロードや起動は行わない |
-| `Build.bat` | サーバー ZIP、C++ 版 ZIP、Tauri 版の EXE とインストーラーをまとめて作成 |
-| `Build.bat -Desktop` | C++ 版のデスクトップ ZIP、単体 ZIP、エンジン、署名付き一覧、SHA-256 を作成 |
+| `Build.bat` または `Build.bat -Desktop` | C++ 版のデスクトップ ZIP、単体 ZIP、エンジン、署名付き一覧、SHA-256 を作成 |
+| `Build.bat -WithTauri` | Tauri 版の EXE とインストーラーも作成 |
 | `Build.bat -NativeOnly` | C++ クライアントの ZIP、署名付き一覧と SHA-256 を作成 |
 
-ポートに既存の Host または互換 VCC が応答する場合、識別後にそのまま利用します。既存サービスの停止操作は行いません。
-別のサービスが使用中の場合は終了コード 2 で停止します。Host は IPv4 ループバック専用です。
-Worker の状態は `http://127.0.0.1:18888/api/v1/status`、ログは `.runtime/launcher/host-18888.log` で確認できます。
+初期状態では `127.0.0.1:18888` で待ち受けます。別の PC から接続するには [LAN 接続](#native-lan) を有効にしてください。既存のサービスは元の起動元で停止します。
+Worker の状態は `http://127.0.0.1:18888/api/v1/status`、ログはデータディレクトリ内の `.runtime/launcher/host-18888.log` で確認できます。
 Worker が失敗しても診断できるよう Host は稼働を続けます。`ready` はモデルの準備完了や音声出力の確認を意味しません。
 
-**モデルと設定** は既定で `server/` にあります。Host 起動時はウェイトを自動取得しません。
-必要な共通ウェイトを `server/pretrain/` に用意してから、Client でモデルを登録してください。代表的な構成は以下です。
+管理画面から起動する場合、モデルと設定はデータディレクトリの `server/`、共通ウェイトは `resources/pretrain/` にあります。ソース版のデータディレクトリは `.runtime/offline/` です。従来の `-Tauri` モードでは `server/` と `server/pretrain/` を使います。起動時にウェイトは取得しません。
 
 | 用途 | `pretrain/` 以下のファイル |
 | --- | --- |
@@ -72,7 +69,7 @@ Start.bat -Port 18889 -DataDir "D:\VC Test\server" -ProfileDir "D:\VC Test\clien
 推論環境をダウンロードして準備するには `scripts\windows\install-windows.bat` を実行してください。
 初回はダウンロードと CUDA 検証に時間がかかります。インターネット接続のない環境では、依存関係を含む配布用 ZIP を利用してください。
 
-**C++ 版** には Visual Studio C++ Build Tools（x64）、Windows SDK、CMake 3.24 以上、Ninja、テスト用の Python 3.10 以上が必要です。`StartClient.bat` はビルド済み EXE を開きます。初回とソース更新後はクライアントを終了してから `client\frontend\native\Build.bat` を実行してください。開発用の出力先は `client/frontend/build/native-x64/` です。配布用の `Build.bat -NativeOnly` は `.runtime/native-release-x64/` で別途ビルドし、CTest に合格した Release 版を ZIP にまとめます。Node.js、Rust、CUDA は不要です。
+**C++ 版** には Visual Studio C++ Build Tools（x64）、Windows SDK、CMake 3.24 以上、Ninja、テスト用の Python 3.10 以上が必要です。`StartClient.bat` はビルド済み EXE を開きます。`Build.bat` は両方のアプリを更新します。クライアント単体を開発する場合は、クライアントを終了してから `client\frontend\native\Build.bat` を実行してください。開発用の出力先は `client/frontend/build/native-x64/` です。配布用の `Build.bat -NativeOnly` は `.runtime/native-release-x64/` で別途ビルドし、CTest に合格した Release 版を ZIP にまとめます。Node.js、Rust、CUDA は不要です。
 
 **Tauri 版** の初回ビルドには Node.js 24.20 以降の 24.x、npm 11、Rust 1.94 以降 (MSVC x64)、
 Visual Studio C++ Build Tools と Windows SDK が必要です。
@@ -109,15 +106,19 @@ npm run dev
 ```
 
 接続設定と必要な Node 環境は新リポジトリの README を参照してください。
-ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/6bd097ec25dc793af737a8b62fa255a5ab3a9b8c/TAURI.md) を参照してください。
+ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/TAURI.md) を参照してください。
 
 ## Voice Changer Server GUI
 
-Windows では [StartServerGUI.bat](../StartServerGUI.bat) から C++ 版を開きます。ソース版の初回は `Build.bat -NativeServer` を実行してください。モデルと設定の保存先は `.runtime/offline/server/`、共通ウェイトは `.runtime/offline/resources/pretrain/` です。従来のソース版とは独立しています。初回は[エンジンを導入](#offline-launcher)し、サーバーを起動したら `StartClient.bat` で接続します。
+Windows では [StartServer.bat](../StartServer.bat) から C++ 版を開きます。ソース版の初回は `Build.bat -NativeServer` を実行してください。モデルと設定の保存先は `.runtime/offline/server/`、共通ウェイトは `.runtime/offline/resources/pretrain/` です。従来のソース版とは独立しています。初回は[エンジンを導入](#offline-launcher)し、サーバーを起動したら `StartClient.bat` で接続します。
+
+右上の「中 / JA / EN」または「設定」から、簡体字中国語・日本語・英語を切り替えられます。表示言語、テーマ、ウィンドウを閉じるときの動作は選択時に自動保存されます。ダウンロード元やプロキシの変更は「取得設定を保存」で確定します。
+
+起動時からタスクトレイにアイコンが表示されます。「×」を押すと、トレイに格納するか終了するかを選べます。格納するとサービスは継続し、終了するとこの画面から起動したサービスだけが停止します。「次回から確認しない」を選んだ後も、「設定」またはトレイの右クリックメニューで「毎回確認」に戻せます。
 
 ### Python / Qt 版を手動で使う
 
-[StartServerPython.bat](../StartServerPython.bat) は従来の Python 版を開きます。以下は Qt 版の操作です。
+`StartServer.bat -Python` で Qt 版を開きます。以下は Qt 版の操作です。
 初期表示は簡体字中国語です。「启动设置」→「使用偏好」→「界面语言」で「日本語」を選ぶと、サービスを停止せずに表示が切り替わります。英語も選べます。日本語表示では「起動設定」→「環境設定」から「表示言語」と「テーマ」を変更できます。ログやライセンス本文は原文で表示します。
 
 以下では初期表示のボタン名を使います。「启动服务」を押すとローカル Host と推論プロセスが起動します。準備ができたら「打开 C++ 客户端」または「网页版」を選択します。「启动设置」で準備完了時の自動起動を選べます。初期設定ではどちらも自動で開きません。
@@ -139,8 +140,8 @@ C++ 版には現在のポートを渡します。初回は `client\frontend\nati
 UI は PyQt6 / qfluentwidgets のコミュニティ版を使用し、設定、プロセス管理、
 トレイ、ログ表示を提供します。新 Tauri Client とは別のサービス管理アプリです。
 
-依存関係は `server/requirements/windows-gui.lock` で固定しています。
-ソース版で Python や GUI ライブラリが不足する場合、確認画面で同意したときだけ Python、uv と GUI の依存パッケージを取得します。サーバーの起動操作では推論環境を導入しません。
+Qt の依存関係は `server/requirements/windows-gui.lock`、Host は `host/requirements.txt` と `server/requirements/windows-cuda.lock` 内の該当項目で固定しています。
+ソース版で Python や GUI ライブラリが不足する場合、確認画面で同意したときだけ Python、uv、Host と GUI の依存パッケージを取得します。サーバーの起動操作では推論環境を導入しません。
 ポータブル版には Qt ランタイム、plugins と依存ライセンスを含みます。
 GPLv3 / 商用ライセンスの条件と構成の詳細は [Server GUI](server-gui.md) を参照してください。
 
@@ -151,10 +152,8 @@ GPLv3 / 商用ライセンスの条件と構成の詳細は [Server GUI](server-
 
 この確認は UI のみを実行し、推論サービス、モデル、音声入力は起動しません。
 旧 `scripts/server-gui.ps1 -SelfTest` 入口も Python の確認へ転送します。
-設定は引き続き `.runtime/server-gui/settings.json` を使用します。
-ローカルモードでは `StartServer.bat` と同様に Host と Worker を起動します。既存のローカルサービスを検出した場合は再利用し、停止操作の対象にはしません。モデルと共通ウェイトはあらかじめ用意してください。起動時の自動ダウンロードは行いません。
-
-LAN モードでは従来の `scripts/windows.ps1 -Action start` で互換サーバーを直接起動します。このモードでもローカルのファイルのみを使います。LAN 接続では従来の HTTPS と allowed-origins の設定を使用してください。C++ 版を別の PC から接続する場合は、下記の専用入口を使ってください。
+表示設定は `.runtime/server-gui/settings.json`、管理画面と CLI で共有するポートと LAN 設定はデータディレクトリの `state/listener.json` に保存します。
+管理画面は既に動作中のサービスを検出した場合、そのサービスの停止や再起動を行いません。LAN の設定を変更するには、先に起動元からサービスを停止してください。
 
 `.venv` は単独で移動しないでください。ソースディレクトリを移動した場合は環境を作り直すか、下記のポータブルパッケージを使用してください。
 
@@ -163,11 +162,11 @@ LAN モードでは従来の `scripts/windows.ps1 -Action start` で互換サー
 
 同じ信頼できる LAN 内の 2 台を使用します。サーバーの Python 環境、モデルとウェイトは先に用意してください。既に同じポートで動作中のサービスがあれば、そちらの起動元で停止するか、別のポートを選びます。
 
-1. サーバー PC で [StartServerLAN.bat](../StartServerLAN.bat) を開き、その PC のプライベート IPv4 アドレスを指定します。例は `StartServerLAN.bat --lan-ip 192.168.1.10 --port 18888` です。この IP では HTTPS、同じ PC の `127.0.0.1` では従来の HTTP が利用できます。GUI の LAN 設定は従来の互換サーバー専用です。
-2. クライアント PC の Windows が信頼するサーバー証明書が必要です。既存の証明書を使う場合は `--tls-cert server.pem --tls-key server.key` を追加し、証明書の IP SAN に手順 1 の IP を含めます。指定を省くと Windows の現在のユーザー用に自己署名証明書を生成します。
+1. [StartServer.bat](../StartServer.bat) を開き、「ネットワーク」で「LAN 接続を許可」を有効にします。サーバー PC のプライベート IPv4 とポートを選び、保存します。Qt 版では「起動設定」で指定します。通常はクライアントのマイクと出力を使います。サーバー側の実機も操作する場合だけ Server Device の遠隔操作を許可します。
+2. 管理画面からサービスを開始し、接続先と証明書を確認します。選択した IP は HTTPS、同じ PC の `127.0.0.1` は HTTP です。保存した IP が使えない場合はアドレスを選び直してください。
 3. 自己署名の場合は、表示された `server.cer` **だけ**をクライアント PC に渡します。`Get-FileHash .\server.cer -Algorithm SHA256` の値とサーバー画面の指紋を別経路で照合し、発行元と用途を確認した場合だけ Windows の現在のユーザーの信頼済みルートに登録します。信頼設定は自動変更しません。秘密鍵と `password.dpapi` は渡さないでください。不要になった証明書は同じ指紋を確認して信頼を解除します。
-4. サーバーのコンソールに表示された `IP:ポート 接続コード` の行を信頼できる経路で渡します。C++ 版の右上のポート番号または歯車 →「サーバー接続と音声デバイス」→「LAN 接続コードを貼り付け」を押します。接続先を確認してモデルを選択します。接続コードはクライアント設定に保存しません。サーバー再起動後は新しいコードが必要です。
-5. 通常の変声ではクライアント側のマイクと出力を使います。サーバー PC の実機入出力の制御も許可する場合に限り、手順 1 で `--lan-server-device` を追加します。終了するにはサーバーのコンソールで Ctrl+C を押します。
+4. 「ペアコードをコピー」で `IP:ポート 接続コード` をコピーし、信頼できる経路で渡します。C++ 版の右上のポート番号または歯車 →「サーバー接続と音声デバイス」→「LAN 接続コードを貼り付け」を押し、接続先を確認します。コードはクライアント設定に保存されません。
+5. 接続コードの再発行、ペアリングの解除、サービスの再起動で以前のコードは無効になります。サーバー側で実行中の音声処理は別途停止してください。次回からローカルだけに戻す場合はサービスを停止し、LAN を無効にして保存します。
 
 接続コードを持つユーザーは音声の変換、モデルの選択とパラメーターの変更ができ、モデル名・設定・パス情報・デバイス名を参照できます。コードをログやスクリーンショットで公開しないでください。モデルの登録・削除・ダウンロード、Worker の再起動は LAN から行えません。自動生成した証明書の有効期間は 365 日です。再発行時はサービスを停止し、`%LOCALAPPDATA%\VoiceChanger\LAN\<IP>` の対象フォルダーを退避してから再起動し、新しい指紋を照合してください。
 
@@ -187,22 +186,35 @@ Windows x64 では、次のどちらか一方を短い書き込み可能なパ�
 | 管理画面 | 最初に開くファイル | Host 用 Python |
 | --- | --- | --- |
 | `voice-changer-server-native-windows-x64.zip` | `VoiceChangerServer.exe` | 画面を開いた後、取得方法を選択 |
-| `voice-changer-launcher-windows-x64.zip` | `StartServerGUI.bat` | 同梱 |
+| `voice-changer-launcher-windows-x64.zip` | `StartServer.bat` | 同梱 |
 
 ネイティブ版は Python がなくても開けます。コンポーネント画面で CPython 3.12.14 x64 のダウンロード、指定の `install_only_stripped.tar.gz` の読み込み、または既存の `python.exe` の利用を選んでください。既存の Python を使う場合、専用の仮想環境がその場所を参照します。元の Python を移動しないでください。修復もこの画面から行えます。
 
-1. 信頼できる `vcc-engine-…zip` または `rvc-official-engine-…zip` を用意します。実行コードを含むため、配布元の `SHA256SUMS` と照合してください。
+1. 信頼できる `vcc-engine-…zip`、`rvc-official-engine-…zip`、`rvc-hybrid-engine-…zip` のいずれかを用意します。実行コードを含むため、配布元の `SHA256SUMS` と照合してください。
 2. 対応する実行環境 ZIP がある場合は、エンジン ZIP と一緒に `packages\` に置いてエンジンをインストールします。既に一致する環境があればそれを再利用します。
 3. 実行環境がない場合は、先に uv を用意します。管理画面でエンジン ZIP を選び、依存パッケージの件数、取得先、必要なダウンロード量を確認します。取得を開始し、生成された wheel 入り ZIP を別途インストールしてください。起動、スキャン、インストール、モデル変更の際に不足ファイルを自動取得することはありません。
 4. ウェイトを個別に取得するか `resources\pretrain\` に置き、サーバーを起動します。クライアントでモデルを登録してください。
 
-VCC の標準構成は `hubert_base.pt` と `rmvpe.onnx` を使います。独立版 Official RVC は RVC の PTH モデルに対応し、`rmvpe.pt` と `rvc-upstream-hubert-base\` 配下の `config.json`、`preprocessor_config.json`、`pytorch_model.bin` を使用します。両エンジンは同時にインストールできます。サーバーを停止してから、使用するエンジンを一つ選びます。切り替え時は新しい Worker の応答を確認します。モデルは共通で、設定は VCC の `stored_setting.json` と Official の `stored_setting.rvc-official.json` に分かれます。
+VCC の標準構成は `hubert_base.pt` と `rmvpe.onnx` を使います。独立版 Official RVC は RVC の PTH モデルに対応し、`rmvpe.pt` と `rvc-upstream-hubert-base\` 配下の `config.json`、`preprocessor_config.json`、`pytorch_model.bin` を使用します。[Hybrid](hybrid.md) は 48 kHz の RVC v2 F0 ONNX に対応し、`content_vec_500.onnx` と `rmvpe.onnx` を使います。3 種類のエンジンを同時にインストールできます。サーバーを停止してから、使用するエンジンを一つ選びます。切り替え時は新しい Worker の応答を確認します。モデルは共通で、設定は VCC の `stored_setting.json` 、Official の `stored_setting.rvc-official.json`、Hybrid の `stored_setting.rvc-hybrid.json` に分かれます。
 
 データ保存先は通常、起動用 ZIP の展開先です。モデルは `server\model_dir\`、サーバー設定は `server\stored_setting.json` に保存されます。更新はサーバーを停止してから「更新…」を選びます。Python のバージョン、依存関係のロックと環境のリビジョンが一致すれば、エンジンの ZIP だけで更新できます。起動確認に失敗すると現在の版が残ります。「前の版に戻す…」では環境と更新前の設定も復元されます。モデルと共通ウェイトはそのまま残ります。旧形式の環境一体型プラグインも利用できます。
 
 ### コマンドライン
 
-展開先で `StartServer.bat` を実行すると、Enter キーで停止できます。スクリプトから操作する場合は、以下のように PowerShell で実行します。計画ファイルには新しい名前を指定してください。
+配布版のサーバーフォルダーで `StartServer.bat -Console` を実行すると、Enter キーで停止できます。自動化には `vcctl.bat` を使います。ソース版では `.venv\Scripts\python.exe scripts\vcctl.py` に読み替えてください。
+
+LAN を管理する場合は、サービスを停止してからアドレスを設定します。次の例では `192.168.1.10` を実際のアドレスに置き換えてください。接続コードを含む出力はログに残さないでください。
+
+```powershell
+.\vcctl.bat lan get
+.\vcctl.bat lan set --ip 192.168.1.10 --port 18888 --server-device off
+.\vcctl.bat host start
+.\vcctl.bat lan pair
+```
+
+再発行は `lan rotate`、解除は `lan disconnect` です。終了時は `host stop`、次回以降もローカル専用にするには `lan set --ip off` を実行します。設定を保存せず一度だけローカル専用で起動するには `host run --local-only` を使います。
+
+コンポーネントの準備は以下のように PowerShell で実行します。計画ファイルには新しい名前を指定してください。
 
 ```powershell
 .\vcctl.bat doctor --offline --no-input --json
@@ -244,6 +256,10 @@ $engine = "packages\vcc-engine-1.0.0-windows-x64-cuda.zip"
 .\vcctl.bat bundle import --package D:\transfer\engine.zip --sha256 <SHA-256> --offline
 ```
 
+### Hybrid のオフライン導入
+
+CPU 版は `Build.bat -HybridOnly -WheelDir <フォルダー>`、CUDA 版は `Build.bat -HybridCudaOnly -WheelDir <フォルダー>` で作成します。それぞれ `server/requirements/windows-hybrid.lock`、`windows-hybrid-cuda.lock` に対応する wheel 一式を用意してください。CUDA 版の依存関係の取得はローカルで行います。GPU ドライバーや CUDA、cuDNN は同梱されません。
+
 ### 軽量版をビルドする
 
 ソース版の Windows CUDA と GUI の依存関係を用意し、用途に応じてビルドします。生成先は `dist\` です。ネイティブ版には Visual Studio の x64 C++、CMake、Ninja と `.runtime/native-deps/json/nlohmann/json.hpp`（nlohmann/json 3.12.0 の単一ヘッダー）が必要です。
@@ -251,12 +267,12 @@ $engine = "packages\vcc-engine-1.0.0-windows-x64-cuda.zip"
 | 用途 | コマンド | 出力 |
 | --- | --- | --- |
 | Windows ネイティブ版 | `Build.bat -NativeServer` | 起動用 ZIP（Python・Qt なし） |
-| 軽量版と両エンジン | `Build.bat -Lightweight` | ネイティブ版の起動用 ZIP とエンジン ZIP 2 個 |
+| 軽量版と 3 種類のエンジン | `Build.bat -Lightweight` | ネイティブ版の起動用 ZIP とエンジン ZIP 3 個 |
 | Python / Qt 版のみ | `Build.bat -PythonLauncher` | Python と Qt を含む起動用 ZIP |
-| ローカルのオフライン導入用 | `Build.bat -Offline` | Host 用 Python を含むネイティブ版、両エンジン、実行環境の ZIP |
+| ローカルのオフライン導入用 | `Build.bat -Offline` | Host 用 Python を含むネイティブ版、VCC、Official、実行環境の ZIP。`-HybridWheelDir <フォルダー>` を付けると Hybrid CPU 版と uv も同梱 |
 | インストール済み環境から移行 | `Build.bat -Bundle -DataDir C:\VC` | 現在のエンジンと実行環境をまとめた ZIP |
 
-Qt 版の起動用 ZIP には Qt の管理画面と Host を動かす専用の Python が含まれます。PythonWin、IDLE、Tcl/Tk は省いています。初回の音声変換には別途、対応する推論環境が必要です。実行環境の ZIP や wheel を同梱したパッケージはローカルで作成し、GitHub Releases には掲載しません。個別に作成する場合は `-LauncherOnly`（ネイティブ版）、`-PluginOnly`（VCC）、`-OfficialOnly`（Official RVC）、`-RuntimeOnly` を指定します。
+Qt 版の起動用 ZIP には Qt の管理画面と Host を動かす専用の Python が含まれます。PythonWin、IDLE、Tcl/Tk は省いています。初回の音声変換には別途、対応する推論環境が必要です。実行環境の ZIP や wheel を同梱したパッケージはローカルで作成し、GitHub Releases には掲載しません。個別に作成する場合は `-LauncherOnly`（ネイティブ版）、`-PluginOnly`（VCC）、`-OfficialOnly`（Official RVC）、`-HybridOnly`（Hybrid CPU 版）、`-RuntimeOnly` を指定します。
 
 ### ローカルの wheel から環境を作る場合
 
@@ -318,10 +334,10 @@ CLI では `resources plan` で配布元、サイズ、SHA-256、キャッシュ
 | `voice-changer-desktop-windows-x64.zip` | C++ クライアントとサーバー管理画面、共通の起動用 BAT |
 | `desktop.json` | 単体 ZIP とエンジンを取得・検証するための署名付き一覧 |
 | `voice-changer-server-native-windows-x64.zip` | C++ 版の管理画面、Host、管理ツール |
-| `vcc-engine-…zip`、`rvc-official-engine-…zip` | 各エンジンのコードと依存関係の定義 |
+| `vcc-engine-…zip`、`rvc-official-engine-…zip`、`rvc-hybrid-engine-…zip` | 各エンジンのコードと依存関係の定義 |
 | `voice-changer-native-windows-x64.zip` | C++ 版の `VoiceChangerNative.exe` と `licenses/VoiceChangerNative/` 内のライセンス・第三者表記 |
-| `voice-changer-client.exe` | 独立した Tauri Client |
-| `Voice Changer Client_*_x64-setup.exe` | Client の NSIS インストーラー |
+| `voice-changer-client.exe` | Tauri 版（`-WithTauri` または `-ClientOnly`） |
+| `Voice Changer Client_*_x64-setup.exe` | Tauri 版の NSIS インストーラー（同上） |
 | `SHA256SUMS` | 生成ファイルの SHA-256 |
 
 各 ZIP の作成後にファイル名と SHA-256 を照合します。サーバー用の配布ファイルにユーザーモデル、設定、録音、共通ウェイト、CUDA 環境は含まれません。

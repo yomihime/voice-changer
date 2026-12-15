@@ -60,6 +60,16 @@ class LanTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(client.aclose)
         return client
 
+    async def test_default_http_port_still_checks_authority(self):
+        self.worker.config.port = 80
+        app = Gateway(self.worker, self.gateway.client)
+        async with httpx.AsyncClient(base_url="http://127.0.0.1",
+                                     transport=httpx.ASGITransport(app=app)) as client:
+            for name in ("127.0.0.1", "localhost", "127.0.0.1:80"):
+                self.assertEqual((await client.get("/api/v1/status", headers={"host": name})).status_code, 200)
+            for name in ("127.0.0.1:80.example.org", "localhost:8080", IP):
+                self.assertEqual((await client.get("/api/v1/status", headers={"host": name})).status_code, 400)
+
     def test_addresses(self):
         for ip in (IP, "172.16.0.1", "172.31.255.5", "10.0.0.1"):
             self.assertEqual(private_ipv4(ip), ip)
@@ -212,6 +222,13 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
                 tls_context("10.0.0.1", public, private)
 
     async def test_both_listeners_loopback(self):
+        await self.exercise_listeners(False)
+
+    async def test_managed_pair_rotate_disconnect_loopback(self):
+        await self.exercise_listeners(True)
+
+    async def exercise_listeners(self, managed):
+        from host.lan_admin import command, PATH
         # Substitute only loopback IPs and an isolated temporary identity.
         # Never add the certificate to a system or user trust store.
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, LOCALAPPDATA=temp):
@@ -220,12 +237,14 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
                 port = sock.getsockname()[1]
             shutil.copyfile(ROOT / "server/worker.json", Path(temp) / "worker.json")
             shutil.copyfile(Path(__file__).with_name("fixture_worker.py"), Path(temp) / "vcc_worker.py")
-            with patch.object(sys, "argv", ["host", "--plugin-dir", temp, "--port", str(port), "--data-dir", temp]):
+            with patch.object(sys, "argv", ["host", "--plugin-dir", temp, "--port", str(port),
+                                             "--data-dir", str(Path(temp) / "server")]):
                 settings, args = parse_args()
             self.assertIsNone(args.lan_ip)
             args.lan_ip = "127.0.0.2"
+            args.managed_lan = managed
             output = io.StringIO()
-            output.isatty = lambda: True
+            output.isatty = lambda: not managed
             servers = []
             original = uvicorn.Server.serve
 
@@ -238,7 +257,8 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
                 host = asyncio.create_task(serve(settings, args))
                 try:
                     async with asyncio.timeout(20):
-                        while not any(line.startswith(args.lan_ip) for line in output.getvalue().splitlines()):
+                        while not (len(servers) == 2 and all(s.started for s in servers) if managed else
+                                   any(line.startswith(args.lan_ip) for line in output.getvalue().splitlines())):
                             if host.done():
                                 await host
                                 self.fail("Host exited before startup")
@@ -252,7 +272,14 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
                     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
                     context.load_verify_locations(cadata=original_cert)
                     url = f"https://{args.lan_ip}:{port}/api/v1/status"
-                    pairing = next(line for line in output.getvalue().splitlines() if line.startswith(args.lan_ip))
+                    async def admin(action):
+                        return await asyncio.to_thread(command, Path(temp), action, port, settings.instance_id)
+
+                    if managed:
+                        pairing = (await admin("pair"))["pairing_code"]
+                        self.assertTrue((await admin("pair"))["pairing_code"] == pairing)
+                    else:
+                        pairing = next(line for line in output.getvalue().splitlines() if line.startswith(args.lan_ip))
                     address, token = pairing.split()
                     self.assertEqual(address, f"{args.lan_ip}:{port}")
                     self.assertRegex(token, "^[0-9a-f]{64}$")
@@ -260,6 +287,11 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
                         local = await client.get(f"http://127.0.0.1:{port}/api/v1/status")
                         self.assertEqual((await client.get(url)).status_code, 401)
                         lan = await client.get(url, headers={"authorization": "Bearer " + token})
+                        # Both listeners can be reachable before the worker finishes its handshake.
+                        async with asyncio.timeout(15):
+                            while lan.json()["worker"]["state"] == "starting":
+                                await asyncio.sleep(.05)
+                                lan = await client.get(url, headers={"authorization": "Bearer " + token})
                         self.assertEqual(lan.json()["instance_id"], local.json()["instance_id"])
                         self.assertNotIn(token, lan.text)
                         self.assertIn("lan", lan.json())
@@ -274,8 +306,27 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
                         del client.headers["Authorization"]
                         local = await client.get(f"http://127.0.0.1:{port}/api/v1/status")
                         self.assertTrue(local.json()["audio_session"]["busy"])
+                        if managed:
+                            self.assertTrue(local.json()["lan"]["paired"])
+                            self.assertTrue(local.json()["lan"]["certificate_sha256"])
+                            self.assertNotIn("certificate_path", lan.json()["lan"])
+                            self.assertNotIn(token, output.getvalue() + local.text)
+                            self.assertNotEqual((await client.post(f"http://127.0.0.1:{port}" + PATH, json={})).status_code, 200)
+                            new = (await admin("rotate"))["pairing_code"].split()[1]
+                            self.assertNotEqual(new, token)
+                            self.assertEqual((await client.get(url, headers=AUTH)).status_code, 401)
+                            self.assertEqual((await client.get(url, headers={"authorization": "Bearer " + token})).status_code, 401)
+                            good = {"authorization": "Bearer " + new}
+                            self.assertEqual((await client.get(url, headers=good)).status_code, 200)
+                            self.assertEqual((await client.post(base + PATH, headers=good, json={})).status_code, 404)
+                            local_url = f"http://127.0.0.1:{port}/api/v1/status"
+                            self.assertFalse((await client.get(local_url)).json()["audio_session"]["busy"])
+                            await admin("disconnect")
+                            self.assertEqual((await client.get(url, headers=good)).status_code, 401)
+                            self.assertFalse((await client.get(local_url)).json()["lan"]["paired"])
                 finally:
                     for server in servers:
                         if type(server) is uvicorn.Server:
                             server.should_exit = True
                     await asyncio.wait_for(host, timeout=10)
+                self.assertFalse(list((Path(temp) / "state").glob("control-*.bin")))

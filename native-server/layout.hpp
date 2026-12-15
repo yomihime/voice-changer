@@ -12,13 +12,16 @@ inline void App::draw(Surface s, int width, int height) {
     int x = 211, w = width - x - 27;
     s.box(0,0,width,height,p.bg);
     s.box(0,0,184,height,p.nav);
-    s.box(19,24,38,38,0x1c515f,11);
-    s.glyph(28,33,5,0x7ceaf2);
+    if (!largeIcon || !DrawIconEx(s.dc,s.px(15),s.px(19),largeIcon,s.px(48),s.px(48),0,nullptr,DI_NORMAL)) {
+        s.box(19,24,38,38,0x1c515f,11);
+        s.glyph(28,33,6,0x7ceaf2);
+    }
     s.label(68,19,105,28,L"Voice",0xffffff,19,650);
     s.label(68,40,105,25,L"Changer",0xffffff,19,650);
     s.label(22,79,145,22,L"S E R V E R",0x9bbaca,12,600);
-    for (int i = Panel; i <= About; ++i)
-        button(i,11,118+(i-1)*53,162,page == i ? Active : Nav,true,{},46);
+    int index=0;
+    for (int i : {Panel,Lan,Components,Logs,Settings,About})
+        button(i,11,118+index++*53,162,page == i ? Active : Nav,true,{},46);
     bool live = online();
     bool own = host.owns(state);
     Text address = L"127.0.0.1:" + std::to_wstring(port);
@@ -30,10 +33,14 @@ inline void App::draw(Surface s, int width, int height) {
     s.box(22,height-70,10,10,live ? 0x67e6bc : 0x97acbc,5);
     s.label(41,height-80,140,29,status,0xe5f5fc,14,600);
     s.label(22,height-54,155,29,address,0xa6c5d7,14);
-    s.label(x,20,w-401,48,name(page),p.ink,27,650);
-    s.label(x+w-401,27,210,36,events ? L"API v1   /   WebSocket" :
-        tr(L"本机服务",L"ローカルサーバー",L"Local server"),p.muted,14,500,DT_RIGHT);
-    button(OpenClient,x+w-174,24,174,Soft);
+    s.label(x,20,w-490,48,name(page),p.ink,27,650);
+    s.label(x+w-490,27,124,36,get(state,"lan").is_object()?L"HTTPS   /   LAN":
+        !live && !field(lan,"ip").empty()?tr(L"下次启动 · LAN",L"次回起動 · LAN",L"Next start · LAN"):
+        events ? L"API v1   /   WS" : tr(L"本机服务",L"ローカル",L"Local server"),p.muted,14,500,DT_RIGHT);
+    button(QuickLanguage,x+w-352,24,38,HeaderAction,true,language==0?L"中":language==1?L"JA":L"EN");
+    button(OpenClient,x+w-306,24,164,HeaderAction);
+    for (int i=0;i<3;++i)
+        button(MinimizeWindow+i,x+w-121+i*42,24,40,i==1 && IsZoomed(win) ? CaptionRestore : Style(CaptionMin+i),true,{},40);
     int bottom = height - 64;
     auto card = [&](int y, int h) { s.box(x,y,w,h,p.paper,16,p.line); };
     auto heading = [&](int y,const Text& value,int span = 0) {
@@ -43,6 +50,7 @@ inline void App::draw(Surface s, int width, int height) {
         s.label(x+22,y,span ? span : w-44,26,value,p.muted);
     };
     auto& comp = get(doctor,"component");
+    bool hybrid = get(component(),"engine_id") == "rvc-hybrid";
     Text engine = field(comp,"version").empty() ? tr(L"尚未安装引擎",L"未インストール",L"No engine installed") :
         field(comp,"engine_id") + L"   " + field(comp,"version");
     bool available = ready && !locked();
@@ -59,6 +67,10 @@ inline void App::draw(Surface s, int width, int height) {
         desc(190,live && !own ? tr(L"此窗口无法控制外部实例。",L"外部のサーバーは操作できません。",L"This window can only observe an external server.") :
              !ready ? tr(L"在组件页配置 Python 环境。",L"「構成」で Python を設定してください。",L"Set up Python in Components.") :
              !hostReady ? tr(L"服务检查失败，请在组件页修复引擎。",L"「構成」でエンジンを修復してください。",L"Server check failed. Repair the engine in Components.") :
+             !live && !field(lan,"ip").empty() ? tr(L"启动时允许局域网连接",L"次回起動時の LAN 接続先",L"LAN address on start")+
+                 L"   ·   https://"+field(lan,"ip")+L":"+std::to_wstring(port) +
+                 (get(lan,"server_device")==true ? L"   /   Server Device" : L"") :
+             hybrid ? hybridNote() :
              tr(L"在客户端选择模型、设备和音频路由。",L"モデルと音声デバイスはクライアントで選択します。",L"Choose models and audio devices in the client."));
         card(247,161);
         auto& worker = get(state,"worker");
@@ -87,7 +99,7 @@ inline void App::draw(Surface s, int width, int height) {
         cell(2,tr(L"音频会话",L"音声セッション",L"Audio session"),
              live ? (audio() ? tr(L"占用中",L"使用中",L"Busy") : tr(L"空闲",L"待機中",L"Idle")) : L"—");
         card(424,bottom-424);
-        heading(440,engine,w-210);
+        heading(440,hybrid ? engine + L"   ·   " + field(component(),"hybrid_profile",L"cpu") : engine,w-210);
         desc(477,!field(worker,"error").empty() ? field(worker,"error") :
             ready ? L"Python " + runtime + L"    /    " + field(comp,"runtime_id",L"Host") :
             tr(L"未完成本机检查",L"ローカル確認待ち",L"Local checks pending"),w-210);
@@ -114,7 +126,7 @@ inline void App::draw(Surface s, int width, int height) {
         heading(243,engine,w-365);
         button(Install,x+w-327,244,148,Outline,available);
         button(GetEngine,x+w-169,244,148,Primary);
-        desc(276,rows(engines).empty() ? tr(L"可先启动 Host，再安装本地引擎包。",L"エンジンなしで Host を起動できます。",L"Host can start without an engine.") : rows(engines),w-205);
+        desc(276,rows(engines).empty() ? tr(L"可先启动 Host，再安装本地引擎包。",L"エンジンなしで Host を起動できます。",L"Host can start without an engine.") : rows(engines));
         int bw = (w-71)/4;
         button(SelectEngine,x+20,312,bw,Outline,available && engines.size() > 1);
         button(Rollback,x+30+bw,312,bw,Outline,available && get(comp,"can_rollback")==true);
@@ -123,7 +135,11 @@ inline void App::draw(Surface s, int width, int height) {
         desc(366,live || host.alive() ? tr(L"停止服务后可修改组件。",L"構成を変更するには停止してください。",L"Stop the server to make changes.") :
              tr(L"本地组件包",L"ローカルパッケージ",L"Local packages") + L"   " + std::to_wstring(packages.size()) +
              L"    /    " + tr(L"缺少的权重",L"不足している重み",L"Missing weights") + L"   " +
-             (get(doctor,"missing_resources").empty() ? L"—" : rows(get(doctor,"missing_resources"))));
+             (get(doctor,"missing_resources").empty() ? L"—" : rows(get(doctor,"missing_resources"))),
+             hybrid ? w-263 : 0);
+        if (hybrid)
+            button(HybridProfile,x+w-230,359,209,Soft,available && !profiles().empty(),
+                   name(HybridProfile) + L"   ·   " + field(component(),"hybrid_profile",L"cpu"));
         card(424,bottom-424);
         heading(436,tr(L"权重与离线迁移",L"重みとオフライン移行",L"Weights and offline transfer"));
         button(Weight,x+20,475,149,Outline,available && !get(comp,"resources").empty());
@@ -131,28 +147,77 @@ inline void App::draw(Surface s, int width, int height) {
         button(Export,x+w-169,475,148,Outline,available && !engines.empty());
         if (bottom >= 560) desc(524,tr(L"离线包不包含个人模型和设置。",L"個人のモデルと設定は含まれません。",L"Bundles exclude personal models and settings."));
     }
+    if (page == Lan) {
+        auto& running=get(state,"lan");
+        const bool active=live && running.is_object();
+        const auto choices=addresses();
+        const bool edit=available && lan.is_object();
+        const bool enabled=live ? active : !lanIp.empty();
+        const bool device=live ? get(running,"server_device")==true : remoteDevice;
+        const bool changed=lanChanged();
+        const auto on=tr(L"已开启",L"オン",L"On"), off=tr(L"已关闭",L"オフ",L"Off");
+        card(84,232);
+        heading(99,tr(L"允许局域网连接",L"LAN 接続を許可",L"Allow LAN connections"));
+        button(LanMode,x+w-204,97,182,enabled?ToggleOn:ToggleOff,edit && (enabled || !choices.empty()),
+               enabled?on:tr(L"仅本机",L"ローカルのみ",L"Local only"));
+        desc(141,live && !own ? tr(L"外部实例，仅可查看状态。",L"外部サーバーは読み取り専用です。",L"External server. Read only.") :
+            live || host.alive() ? tr(L"请先停止服务再更改网络设置。",L"設定を変更するにはサーバーを停止してください。",L"Stop the server to edit network settings.") :
+            !lan.is_object() ? tr(L"请在组件页检查 Python 与服务环境。",L"「構成」で Python とサーバーを確認してください。",L"Check Python and server setup in Components.") :
+            get(lan,"invalid")==true ? tr(L"网络配置损坏。请核对并重新保存。",L"ネットワーク設定が破損しています。確認して保存してください。",L"Network settings are invalid. Review and save them again.") :
+            choices.empty() ? tr(L"没有可用的私网地址。联网后请刷新。",L"プライベート IP がありません。接続後に更新してください。",L"No private addresses found. Refresh after connecting.") :
+            tr(L"仅在可信网络上开启。更改将在下次启动服务时生效。",L"信頼できるネットワークでのみ有効にしてください。次回起動時に反映されます。",L"Only enable on trusted networks. Changes apply at next start."));
+        desc(179,tr(L"端口",L"ポート",L"Port"),111);
+        s.box(x+22,206,107,40,p.paper,9,GetFocus()==portBox?p.accent:p.line);
+        s.label(x+149,179,207,26,tr(L"私网 IPv4 地址",L"プライベート IPv4",L"Private IPv4"),p.muted);
+        button(LanIp,x+148,206,208,Outline,edit && enabled && !choices.empty(),
+               enabled ? (live?field(running,"ip"):lanIp) + L"    ▾" : L"127.0.0.1");
+        s.label(x+376,179,w-398,26,tr(L"远程控制服务器音频",L"音声デバイスの遠隔操作",L"Remote server audio"),p.muted);
+        button(DeviceAccess,x+375,206,w-397,device?ToggleOn:ToggleOff,edit && enabled && supportsDevice(),
+               !live && lan.is_object() && !supportsDevice() ? tr(L"引擎不支持",L"エンジン非対応",L"Unsupported engine") :
+               L"Server Device   ·   "+(device?on:off));
+        button(Refresh,x+21,261,132,Outline,!locked() && !changed,tr(L"刷新地址",L"再読み込み",L"Refresh"));
+        button(RevertLan,x+w-297,261,116,Outline,changed && edit);
+        button(SaveLan,x+w-171,261,149,Primary,edit);
+        card(331,bottom-331);
+        heading(345,tr(L"客户端配对",L"ペアリング",L"Client pairing"),w-214);
+        s.label(x+w-210,345,188,32,active ? (get(running,"paired")==true ?
+            tr(L"配对码有效",L"コード有効",L"Code active") : tr(L"未发放配对码",L"コード未発行",L"No active code")) :
+            tr(L"未监听",L"待ち受け停止",L"Not listening"),active?p.green:p.muted,15,600,DT_RIGHT);
+        s.label(x+22,383,w-209,38,active ? addressOf(running) :
+            tr(L"开启局域网并启动服务后显示连接地址。",L"LAN を有効にして起動すると接続先が表示されます。",L"Enable LAN and start the server to see its address."),
+            active?p.accent:p.muted,active?18:15,active?600:400);
+        button(CopyAddress,x+w-171,382,149,Outline,canPair());
+        desc(427,tr(L"请核对证书指纹，并只与可信客户端分享配对码。",L"証明書の指紋を照合し、信頼できる端末にのみコードを渡してください。",
+                    L"Verify the certificate fingerprint. Share the code only with trusted clients."));
+        int unit=(w-74)/4;
+        button(Certificate,x+22,469,unit,Outline,canPair() && !field(running,"certificate_path").empty());
+        button(CopyPair,x+32+unit,469,unit,Primary,canPair());
+        button(RotatePair,x+42+2*unit,469,unit,Outline,canPair());
+        button(DisconnectLan,x+52+3*unit,469,unit,Danger,canPair());
+    }
     if (page == Settings) {
         card(84,145);
-        heading(95,tr(L"窗口与服务",L"アプリとサーバー",L"Window and server"));
-        button(Language,x+20,139,140,Outline,true,Args{L"简体中文",L"日本語",L"English"}[language]);
-        button(Theme,x+171,139,149,Outline,true,Args{tr(L"跟随系统",L"システム",L"System theme"),
-            tr(L"浅色",L"ライト",L"Light"),tr(L"深色",L"ダーク",L"Dark")}[theme]);
-        button(CloseMode,x+331,139,w-352,Outline,true,tray ?
-            tr(L"关闭时最小化到托盘",L"閉じたらトレイに格納",L"Close to tray") :
-            tr(L"关闭时退出",L"閉じたら終了",L"Quit on close"));
-        desc(188,tr(L"端口",L"ポート",L"Port"),87);
-        s.label(x+235,187,w-260,28,L"127.0.0.1   /   " + tr(L"仅本机",L"ローカルのみ",L"Loopback only"),p.muted,14);
+        heading(91,tr(L"窗口偏好",L"ウィンドウ設定",L"Window preferences"));
+        s.label(x+w-300,93,278,28,tr(L"更改自动保存",L"変更は自動保存されます",L"Changes save automatically"),p.muted,13,400,DT_RIGHT);
+        s.label(x+23,120,140,22,tr(L"界面语言",L"表示言語",L"Language"),p.muted,13);
+        s.label(x+174,120,149,22,tr(L"主题",L"テーマ",L"Theme"),p.muted,13);
+        s.label(x+334,120,w-355,22,tr(L"关闭窗口时",L"ウィンドウを閉じたとき",L"When closing the window"),p.muted,13);
+        button(Language,x+20,144,140,Selector,true,languages[language],36);
+        button(Theme,x+171,144,149,Selector,true,themes()[theme],36);
+        button(CloseMode,x+331,144,w-352,Selector,true,closeChoices()[int(closeAction)],36);
+        desc(190,address,w-212);
+        button(GoLan,x+w-170,185,148,Soft,true,name(Lan),34);
         card(244,bottom-244);
         heading(258,tr(L"下载来源与代理",L"ダウンロード元とプロキシ",L"Sources and proxy"));
         int bw = (w-64)/3;
         for (int i=0; i<3; ++i) {
             const char* key = i == 0 ? "python" : i == 1 ? "uv" : "pypi";
             s.label(x+22+i*(bw+11),301,bw,25,i==0 ? L"Python" : i==1 ? L"uv" : L"PyPI",p.muted,14);
-            button(PythonSource+i,x+20+i*(bw+11),330,bw,Outline,!busy(),field(scratch,key));
+            button(PythonSource+i,x+20+i*(bw+11),330,bw,Selector,!busy(),downloadLabel(field(scratch,key)));
         }
         Text mode = field(scratch,"mode");
-        button(Mode,x+20,386,163,Outline,!busy(),mode == L"proxy" ? tr(L"仅代理",L"プロキシのみ",L"Proxy only") :
-               mode == L"direct" ? tr(L"直连",L"直接接続",L"Direct") : tr(L"系统代理",L"システム",L"System proxy"));
+        button(Mode,x+20,386,163,Selector,!busy(),downloadLabel(mode));
+        s.box(405,386,width-455,40,p.paper,9,GetFocus()==proxyBox?p.accent:p.line);
         desc(455,tr(L"仅在手动确认后下载。",L"確認後にのみ取得します。",L"Downloads require confirmation."),w-210);
         button(Save,x+w-170,449,148,Primary,!busy());
         if (bottom >= 545) desc(501,field(doctor,"data_dir",cli.root.native()));
@@ -177,13 +242,12 @@ inline void App::draw(Surface s, int width, int height) {
     if (cancelable) button(Cancel,x+w-100,height-54,100,Danger);
 }
 inline void App::layout(Surface s,int width,int height,bool capture) {
+    auto previous=std::move(buttons);
     draw(s,width,height);
     if (capture) {
         for (auto& item : buttons) s.button(item.second,false,false,false);
-        if (page == Settings) {
-            s.label(330,188,105,26,content(portBox),s.p.ink);
-            s.label(415,388,width-461,33,content(proxyBox),s.p.ink);
-        }
+        if (page == Lan) s.label(245,206,83,40,content(portBox),s.p.ink);
+        if (page == Settings) s.label(415,386,width-475,40,content(proxyBox),s.p.ink);
         return;
     }
     auto place = [&](HWND child,int x,int y,int w,int h,bool show) {
@@ -200,16 +264,24 @@ inline void App::layout(Surface s,int width,int height,bool capture) {
         if (!buttons.count(id)) ShowWindow(hwnd,SW_HIDE);
     for (auto& [id,b] : buttons) {
         auto& child = controls[id];
-        if (!child) child = CreateWindowExW(0,L"BUTTON",L"",WS_CHILD | WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY,
-            0,0,0,0,win,HMENU(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
-        change(child,b.label);
-        EnableWindow(child,b.enabled);
+        if (!child) {
+            child = CreateWindowExW(0,L"BUTTON",L"",WS_CHILD | WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY,
+                0,0,0,0,win,HMENU(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+            SetWindowSubclass(child,hoverButton,1,0);
+        }
+        const auto old=previous.find(id);
+        if (old==previous.end() || old->second.label!=b.label ||
+            old->second.enabled!=b.enabled || old->second.style!=b.style) {
+            change(child,b.label);
+            EnableWindow(child,b.enabled);
+            InvalidateRect(child,nullptr,FALSE);
+        }
+        // Physical bounds can change on a DPI transition even with the same logical layout.
         place(child,b.x,b.y,b.w,b.h,true);
-        InvalidateRect(child,nullptr,FALSE);
     }
-    place(portBox,320,185,108,33,page==Settings);
-    place(proxyBox,408,390,width-457,33,page==Settings);
-    EnableWindow(portBox,!host.alive() && !busy());
+    place(portBox,245,216,83,22,page==Lan);
+    place(proxyBox,415,396,width-475,22,page==Settings);
+    EnableWindow(portBox,ready && !locked() && lan.is_object());
     EnableWindow(proxyBox,!busy() && get(scratch,"mode")=="proxy");
     int y = page==Logs ? 158 : 228;
     place(memo,233,y,width-282,height-y-84,page==Logs || page==About);
