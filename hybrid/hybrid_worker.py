@@ -11,6 +11,11 @@ import threading
 import time
 from uuid import uuid4
 
+if __package__:
+    from .policy import Policy, RUNTIMES, uses_precision
+else:
+    from policy import Policy, RUNTIMES, uses_precision
+
 
 def join_job(name):
     # Assign the actual interpreter, which can differ from the Windows venv launcher.
@@ -47,20 +52,35 @@ def _close(engine):
 
 
 class Runtime:
-    """All model operations are serialized by the transport. Reads use snapshots."""
+    """One stream per instance. Only the base instance owns model selection and storage."""
 
-    def __init__(self, data, pretrain, profile, requested, engine_type, options_type):
+    max_lanes = 5
+
+    def __init__(self, data, pretrain, profile, requested, engine_type, options_type, *,
+                 shared_from=None, lane=0, route_base=None):
         if __package__:
             from . import catalog, library
         else:
             import catalog, library
         self.catalog = catalog
-        self.capabilities = {"audioEpoch": True, "modelFormats": {"RVC": ["onnx"] if library.CAN_IMPORT else []},
-                             "coverUpload": library.CAN_UPLOAD_ICON}
+        self.shared = shared_from is not None
+        self.parent = shared_from
+        self.root_runtime = (shared_from.root_runtime if shared_from else route_base or self)
+        self.policy = self.root_runtime.policy if self.root_runtime is not self else Policy(profile)
+        self.routes = {}
+        self.prepare_needed = False
+        self.rollback = None
+        self.switch_state = ""
+        self.warmed = {}
+        self.capabilities = {
+            "audioEpoch": True,
+            "modelFormats": {"RVC": ["onnx"] if library.CAN_IMPORT else []},
+            "coverUpload": library.CAN_UPLOAD_ICON and not self.shared,
+        }
         self.root = data / "model_dir"
-        self.refresh_catalog()
         self.pretrain = pretrain
-        self.profile = profile
+        self.profile = self.policy.initial if self.root_runtime is self else profile
+        self.precision_supported = False
         self.engine_type = engine_type
         self.options_type = options_type
         self.engine = None
@@ -74,7 +94,28 @@ class Runtime:
         self.epoch = uuid4().hex
         self.times = deque(maxlen=100)
         self.count = self.failures = 0
-        if requested is not None or self.slots:
+        if self.shared:
+            # Model library mutations are fenced until the final lane retires.
+            self.occupied, self.slots = shared_from.occupied, shared_from.slots
+            self.chunk, self.slot = shared_from.chunk, requested
+            if self.slot == shared_from.slot:
+                self.options = replace(self.root_runtime.options)
+                if lane and shared_from.parallel == "streams":
+                    self.engine = shared_from.engine.fork(separate_cuda=True)
+                else:
+                    self.engine = shared_from.engine.fork()
+            else:
+                slot = self.slots[self.slot]
+                self.engine = shared_from.engine.fork(slot.model, slot.index)
+            self.error = None
+        elif route_base:
+            self.occupied, self.slots = route_base.occupied, route_base.slots
+            self.chunk = route_base.chunk
+            self.options = replace(route_base.options)
+            self.select(route_base.slot, chunk=self.chunk)
+        else:
+            self.refresh_catalog()
+        if not self.shared and not route_base and (requested is not None or self.slots):
             try:
                 self.select(int(requested) if requested is not None else catalog.preferred_slot(data, self.slots))
             except Exception as exc:
@@ -83,7 +124,47 @@ class Runtime:
                       file=sys.stderr)
         self.publish()
 
+    @property
+    def parallel(self):
+        return self.info["pipelineInfo"].get("parallelMode")
+
+    def fork(self, slot=None, *, lane=0):
+        number = self.slot if slot is None else slot
+        if (self.shared or not self.status.get("shared_capacity") or type(number) is not int
+                or (self.parallel == "streams" and number != self.slot)
+                or number not in self.slots or self.catalog.read_slot(self.root, number) != self.slots[number]):
+            raise ValueError("Shared model unavailable")
+        child = Runtime(self.root.parent, self.pretrain, self.profile, number,
+                        self.engine_type, self.options_type, shared_from=self, lane=lane)
+        try:
+            if self.catalog.read_slot(self.root, number) != self.slots[number]:
+                raise ValueError("Slot changed during admission")
+        except Exception:
+            child.close()
+            raise
+        return child
+
+    def clear_routes(self):
+        for route in self.routes.values():
+            route.close()
+        self.routes.clear()
+
+    def create_route(self, profile):
+        if self.root_runtime is not self or not self.policy.enabled or not self.policy.permits(self, profile):
+            raise ValueError("Profile not permitted")
+        route = Runtime(self.root.parent, self.pretrain, profile, None, self.engine_type,
+                        self.options_type, route_base=self)
+        if not route.status.get("shared_capacity"):
+            route.close()
+            raise ValueError("Profile is not shareable")
+        self.routes[profile] = route
+        self.publish()
+        return route
+
     def refresh_catalog(self):
+        self.clear_routes()
+        self.warmed.clear()
+        self.prepare_needed = True
         self.occupied = self.catalog.occupied(self.root)
         self.slots = self.catalog.discover(self.root, self.occupied)
 
@@ -124,17 +205,38 @@ class Runtime:
         except RuntimeError:
             self._take_standby()
 
-    def select(self, number, *, chunk=None):
+    def select(self, number, *, chunk=None, profile=None):
         slot = self.slots[number]
         if self.catalog.read_slot(self.root, number) != slot:
             raise ValueError("Slot changed on disk")
         # A shape change recompiles the sessions. Keep the last working engine
         # intact until the replacement has run a complete block.
         options = self.options if chunk else self.options_type()
-        candidate = self.engine_type(model=slot.model, pretrain=self.pretrain, profile=self.profile, index=slot.index)
+        candidate = self.engine_type(model=slot.model, pretrain=self.pretrain,
+                                     profile=profile or self.profile, index=slot.index)
         previous = self.engine
         reusable = previous is not None and not self.error
         try:
+            # Probe only on model changes, never from a telemetry/audio callback.
+            supported = False
+            if self.policy.mixed_precision or uses_precision(profile or self.profile):
+                if self.root_runtime is not self:
+                    supported = self.root_runtime.precision_supported
+                elif reusable and number == self.slot:
+                    supported = self.precision_supported
+                else:
+                    if __package__:
+                        from .precision import supports_decoder
+                    else:
+                        from precision import supports_decoder
+                    supported = supports_decoder(slot.model)
+                if uses_precision(profile or self.profile) and not supported:
+                    raise ValueError("Unsupported decoder for the selected precision")
+            if self.policy.enabled:
+                root = self.root_runtime
+                for source in (root, *root.routes.values()):
+                    if source is not self and source.engine and not source.error:
+                        candidate.reuse_from(source.engine, None)
             if reusable:
                 candidate.reuse_from(previous, self._take_standby(number, chunk or self.chunk))
             else:
@@ -143,14 +245,20 @@ class Runtime:
             candidate.reset()
             if self.catalog.read_slot(self.root, number) != slot:
                 raise ValueError("Slot changed during warmup")
-            if not candidate.info()["device"]:
+            if not candidate.info()["device"] or (self.policy.enabled and candidate.info().get("fallback")):
                 raise ValueError("Unknown model device")
         except Exception:
             _close(candidate)
             raise
-        if reusable and (number != self.slot or chunk):
+        if reusable and not self.parallel and not profile and (number != self.slot or chunk):
             self._remember(previous.decoder())
+        self.clear_routes()
+        if profile:
+            self.profile = profile
+        self.warmed.clear()
+        self.prepare_needed = True
         self.engine, self.options, self.slot = candidate, options, number
+        self.precision_supported = supported
         self.error = None
         if chunk:
             self.chunk = chunk
@@ -164,7 +272,66 @@ class Runtime:
             print(info["fallback"], file=sys.stderr)
         print(f"Hybrid ready | slot {number} | {info['device']} | {self.frames // 48} ms", file=sys.stderr)
 
+    def _restore(self):
+        candidate = self.engine
+        self.engine, self.options, self.slot = self.rollback
+        self.rollback = None
+        self.error = None
+        _close(candidate)
+
+    def _switch_shared(self, number):
+        """Called under the lane lock and the shared decoder admission lock."""
+        if number == self.slot:
+            return
+        if self.parallel == "streams" or number not in self.slots:
+            raise ValueError("Unsupported shared slot")
+        if self.rollback:
+            # Until a real block succeeds only the original slot is known good.
+            self._restore()
+            if number == self.slot:
+                self.switch_state = "ok"
+                self.publish()
+                return
+        options = self.options_type(pitch=self.options.pitch, rms_mix=self.options.rms_mix)
+        try:
+            child = self.parent.fork(number)
+            try:
+                child.engine.warmup(self.frames, options)
+                if self.catalog.read_slot(self.root, number) != self.slots[number]:
+                    raise ValueError("Slot changed during warmup")
+                self.engine.reset()
+            except Exception:
+                child.close()
+                raise
+        except Exception as exc:
+            self.switch_state = "failed"
+            self.publish()
+            raise RuntimeError("Shared model preparation failed") from exc
+        self.rollback = self.engine, self.options, self.slot
+        self.engine, self.options, self.slot = child.engine, options, number
+        child.engine = None
+        self.switch_state, self.error = "pending", None
+        self.publish()
+
     def update(self, key, value):
+        if key == "hybridProfile":
+            if (self.shared or not self.policy.enabled or not self.policy.permits(self, value)
+                    or self.engine is None):
+                raise ValueError("Profile not permitted")
+            if value != self.profile:
+                self.select(self.slot, chunk=self.chunk, profile=value)
+                self.epoch = uuid4().hex
+                self.count = self.failures = 0
+                self.times.clear()
+                self.publish()
+            return
+        if self.shared and key == "modelSlotIndex":
+            self._switch_shared(int(value))
+            return
+        if self.shared and key == "serverReadChunkSize":
+            if int(value) != self.info[key]:
+                raise ValueError("Shared streams require the loaded block size")
+            return
         if key == "modelSlotIndex":
             self.select(int(value))
             self.catalog.remember_slot(self.root.parent, self.slot)
@@ -215,14 +382,22 @@ class Runtime:
                 raise ValueError("Invalid engine output")
             audio = output.tobytes()
             self.error = None
+            if self.rollback:
+                previous, self.rollback = self.rollback, None
+                self.switch_state = "ok"
+                _close(previous[0])
         except Exception:
             self.failures += 1
             self.error = "inference_failed"
             audio = bytes(pcm.nbytes)
-            try:
-                self.engine.reset()
-            except Exception:
-                self.close()
+            if self.rollback:
+                self._restore()
+                self.switch_state = "failed"
+            else:
+                try:
+                    self.engine.reset()
+                except Exception:
+                    self.close()
         self.times.append((time.perf_counter() - started) * 1000)
         self.publish()
         return audio
@@ -247,9 +422,11 @@ class Runtime:
             "p50InferenceMs": durations[len(durations) // 2] if durations else None,
             "p95InferenceMs": durations[(len(durations) * 95 - 1) // 100] if durations else None,
         }
+        capacity = self.max_lanes if ready and self.engine.can_share else 0
         self.status = {
             "engine_id": ENGINE_ID, "ipc_version": 1, "pid": os.getpid(), "capabilities": CAPABILITIES,
-            "model_management": {"version": 1},
+            "model_management": None if self.shared else {"version": 1},
+            **({"shared_capacity": capacity} if capacity else {}),
             "model": {"ready": ready, "slot": self.slot, "backend": "hybrid", "device": device, "error": self.error},
             "server_device": STOPPED, "metrics": metrics,
         }
@@ -257,7 +434,11 @@ class Runtime:
             "status": "OK", "clientCapabilities": self.capabilities, "occupiedModelSlots": self.occupied,
             "modelSlots": [slot.metadata for slot in self.slots.values()], "modelSlotIndex": self.slot,
             "rvcBackend": "hybrid", "backendError": self.error,
-            "pipelineInfo": {**info, **metrics, "backend": "hybrid", "ready": ready, "device": device},
+            "pipelineInfo": {**info, **metrics, "backend": "hybrid", "ready": ready, "device": device,
+                             "inference": self.policy.describe(self.root_runtime, capacity),
+                             "warmSlots": sorted((self.parent or self).warmed),
+                             "sharedSwitch": bool(capacity and info.get("parallelMode") != "streams"),
+                             "switchState": self.switch_state},
             "hostRuntimeInfo": {"metricsEpoch": self.epoch},
             "serverDeviceRuntimeInfo": STOPPED, "enableServerAudio": 0, "serverAudioStated": 0,
             "recordIO": 0, "passThrough": False, "inputSampleRate": 48000, "outputSampleRate": 48000,
@@ -268,7 +449,12 @@ class Runtime:
         }
 
     def close(self):
+        self.clear_routes()
+        self.warmed.clear()
         self._take_standby()
+        if self.rollback:
+            _close(self.rollback[0])
+            self.rollback = None
         _close(self.engine)
         self.engine = None
 
@@ -292,11 +478,13 @@ def main():
         # Probe the managed installation on an empty data directory. Import
         # native extensions without constructing a model or opening a device.
         from importlib import import_module
-        for name in ("runtime", "openvino", "onnxruntime", "faiss", "PIL.Image", "voice_changer.RVC.onnx_tools",
+        required = RUNTIMES[os.environ.get("VC_HYBRID_VARIANT", "cuda")]
+        for name in ("runtime", *required, "faiss", "PIL.Image", "voice_changer.RVC.onnx_tools",
                      "voice_changer.RVC.int8_graph"):
             import_module(name)
 
-    factory = partial(Engine, fallback="cpu") if os.environ.get("VC_HYBRID_FALLBACK") == "cpu" else Engine
+    fallback = os.environ.get("VC_HYBRID_FALLBACK") == "cpu" and "VC_HYBRID_POLICY" not in os.environ
+    factory = partial(Engine, fallback="cpu") if fallback else Engine
     runtime = Runtime(Path.cwd(), Path(config["pretrain_dir"]), os.environ.get("VC_HYBRID_PROFILE", "cpu"),
                       os.environ.get("VC_HYBRID_SLOT"), factory, Options)
     transport = Transport(runtime, config["token"])
@@ -319,8 +507,7 @@ def main():
                                   "port": listener.getsockname()[1]}), file=reply)
             server.run(sockets=[listener])
     finally:
-        runtime.close()
-        transport.library.discard()
+        transport.close()
 
 
 if __name__ == "__main__":

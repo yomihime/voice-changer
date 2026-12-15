@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 from time import perf_counter, process_time
 import wave
@@ -9,6 +10,7 @@ import wave
 import numpy as np
 
 from .engine import Engine, Options
+from .policy import PRECISION
 from .runtime import PROFILES, model_paths
 from .stream import DELAY, OVERLAP, SEARCH
 
@@ -71,6 +73,13 @@ def main():
     p.add_argument("--rms-mix", type=float, default=Options.rms_mix)
     p.add_argument("--report", type=Path)
     args = p.parse_args()
+    if args.profile in PRECISION:
+        if args.fallback_cpu:
+            p.error("CUDA precision profiles do not support CPU fallback")
+        from .precision import supports_decoder
+        if not supports_decoder(args.model):
+            p.error("Unsupported decoder for the selected precision")
+        os.environ["VC_HYBRID_ACCEL"] = "graph"
     if args.destination.exists() or (args.report and (args.report.exists() or
             args.report.resolve() == args.destination.resolve())):
         p.error("Use new, distinct output paths")

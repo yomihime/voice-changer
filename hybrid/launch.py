@@ -8,6 +8,7 @@ import sys
 from uuid import uuid4
 
 from .catalog import discover, preferred_slot
+from .policy import PRECISION
 from .runtime import PROFILES, model_paths
 
 
@@ -25,6 +26,10 @@ def main():
     p.add_argument("--watch-stdin", action="store_true")
     p.add_argument("--check", action="store_true", help="Check local files and modules without running inference")
     args = p.parse_args()
+    if args.profile in PRECISION:
+        if args.fallback_cpu:
+            p.error("CUDA precision profiles do not support CPU fallback")
+        os.environ["VC_HYBRID_ACCEL"] = "graph"
     if not 1 <= args.port <= 65535:
         p.error("Port must be between 1 and 65535")
     data = args.data_dir.resolve()
@@ -37,12 +42,20 @@ def main():
         for path in model_paths(slots[number].model, pretrain).values():
             if not path.is_file():
                 p.error(f"Missing local file: {path.name}")
-    required = ["httpx", "starlette", "uvicorn", "websockets", "openvino"]
+    required = ["httpx", "starlette", "uvicorn", "websockets"]
+    if args.fallback_cpu or any(x not in ("ORT", "CUDA") for x in PROFILES[args.profile]):
+        required.append("openvino")
+    if args.profile in PRECISION:
+        required.append("onnx")
     if not args.fallback_cpu and {"ORT", "CUDA"}.intersection(PROFILES[args.profile]):
         required.append("onnxruntime")
     for name in required:
         if find_spec(name) is None:
             p.error(f"Missing Python module: {name}")
+    if args.check and args.profile in PRECISION:
+        from .precision import supports_decoder
+        if not supports_decoder(slots[number].model):
+            p.error("Unsupported decoder for the selected precision")
     if "NPU" in PROFILES[args.profile] and not args.fallback_cpu:
         import openvino as ov
         if not any(d.split(".")[0] == "NPU" for d in ov.Core().available_devices):

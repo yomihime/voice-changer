@@ -118,7 +118,7 @@ def launch(options, stop=None):
     requested = os.environ.pop("VC_PANEL_INSTANCE", "") if stop is not None else ""
     instance_id = str(uuid.UUID(requested)) if requested else str(uuid.uuid4())
     command = [sys.executable, "-m", "host", "--port", str(port), "--instance-id", instance_id,
-               "--watch-stdin", "--worker-python", sys.executable,
+               "--watch-stdin", "--plugin-dir", str(manage.ROOT / "server"), "--worker-python", sys.executable,
                "--data-dir", str(data_dir),
                "--frontend-dir", str(manage.RUNTIME / "frontend")]
     if options.data_dir:

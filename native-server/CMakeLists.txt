@@ -17,7 +17,8 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
 add_executable(VoiceChangerServer WIN32 main.cpp)
 set_property(SOURCE main.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/desktop.hpp;${CMAKE_CURRENT_SOURCE_DIR}/actions.hpp;${CMAKE_CURRENT_SOURCE_DIR}/layout.hpp;${CMAKE_CURRENT_SOURCE_DIR}/panel.hpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/lan.hpp;${CMAKE_CURRENT_SOURCE_DIR}/popup.hpp;${CMAKE_CURRENT_SOURCE_DIR}/view.hpp;${CMAKE_CURRENT_SOURCE_DIR}/control.hpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/lan.hpp;${CMAKE_CURRENT_SOURCE_DIR}/popup.hpp;${CMAKE_CURRENT_SOURCE_DIR}/view.hpp;${CMAKE_CURRENT_SOURCE_DIR}/control.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/sharing.hpp;${CMAKE_CURRENT_SOURCE_DIR}/policy.hpp;${CMAKE_CURRENT_SOURCE_DIR}/recipes.hpp")
 add_executable(server_host_check EXCLUDE_FROM_ALL tests/host.cpp)
 add_executable(desktop_test tests/desktop.cpp)
 target_compile_options(desktop_test PRIVATE /UNDEBUG)

@@ -94,6 +94,7 @@ async def serve(config, args):
 
             if args.watch_stdin:
                 threading.Thread(target=watch_launcher, daemon=True).start()
+            reaper = asyncio.create_task(gateway.reap_idle())
             try:
                 if not args.no_worker:
                     await supervisor.control("start")
@@ -107,6 +108,8 @@ async def serve(config, args):
                 else:
                     await server.serve(sockets=[listener])
             finally:
+                reaper.cancel()
+                await asyncio.gather(reaper, return_exceptions=True)
                 await supervisor.control("stop")
 
 

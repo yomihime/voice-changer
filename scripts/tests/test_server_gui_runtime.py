@@ -110,11 +110,13 @@ class SettingsTests(unittest.TestCase):
             root = Path(directory)
             path = root / ".runtime/server-gui/settings.json"
             path.parent.mkdir(parents=True)
-            path.write_text('{"nativeTray":false,"nativeCloseAction":"ask","skipDownloads":false}', encoding="utf-8-sig")
+            path.write_text('{"nativeTray":false,"nativeCloseAction":"ask","skipDownloads":false,'
+                            '"hybridPolicy":{"policy":"111","graph":false}}', encoding="utf-8-sig")
             runtime.save_settings(root, runtime.Settings(language=2))
             saved = json.loads(path.read_bytes())
             self.assertIs(saved["nativeTray"], False)
             self.assertEqual(saved["nativeCloseAction"], "ask")
+            self.assertEqual(saved["hybridPolicy"], {"policy": "111", "graph": False})
             self.assertIs(saved["skipDownloads"], True)
             self.assertEqual(saved["language"], 2)
 

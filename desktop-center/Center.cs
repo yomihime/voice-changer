@@ -112,7 +112,24 @@ namespace VoiceChanger {
         bool busy;
         string T(string zh,string ja,string en) {return lang=="zh"?zh:lang=="ja"?ja:en;}
         static string Option(Dictionary<string,string> opts,string k,string def="") {return opts.ContainsKey(k)?opts[k]:def;}
-        string Target {get{return new[]{peer,app,"vcc","rvc-official","rvc-hybrid"}[targets.SelectedIndex];}}
+        string[] componentIds;
+        string Target {get{return componentIds[targets.SelectedIndex];}}
+        sealed class Registry { public Engine current {get;set;} }
+        sealed class Engine { public string engine_id {get;set;} }
+        int EngineIndex() {
+            // Suggest an update to the active engine. Older VCC receipts omit engine_id.
+            try {
+                var path=Install.Child(Data,"state/active.json");
+                if(File.Exists(path)) {
+                    var saved=Catalog.Json.Deserialize<Registry>(Encoding.UTF8.GetString(Catalog.Manifest(path)));
+                    if(saved!=null && saved.current!=null) {
+                        int index=Array.IndexOf(componentIds,saved.current.engine_id??"vcc",2);
+                        if(index>=2)return index;
+                    }
+                }
+            } catch(Exception) { /* A broken receipt must not prevent obtaining a repair package. */ }
+            return Array.IndexOf(componentIds,"rvc-hybrid");
+        }
         string Data {get{return dataDir!=""?dataDir:source==""?root:Path.Combine(source,".runtime","offline");}}
         string Remember {get{return Install.Child(root,".desktop/peer.txt");}}
         string Original(string id) {
@@ -212,7 +229,8 @@ namespace VoiceChanger {
             LabelAt(T("组件与更新","コンポーネントと更新","Components and updates"),24,20,433,40,17,true);
             launch=ButtonAt(T("打开 ","開く  ","Open ")+Install.Display(peer),478,19,176,()=>{if(OpenPeer() && !busy) Close();},true,false);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
-            targets.Items.AddRange(new[]{Install.Display(peer),Install.Display(app),"VCC · Legacy","Official RVC","Hybrid RVC"});
+            componentIds=new[]{peer,app,"rvc-hybrid","vcc","rvc-official"};
+            targets.Items.AddRange(new[]{Install.Display(peer),Install.Display(app),"RVC Hybrid","VCC · Legacy","RVC Official"});
             targets.SetBounds(26,82,204,34);Controls.Add(targets);
             info=LabelAt("",246,82,408,32,11,true);
             detail=LabelAt("",26,124,626,47);
@@ -234,7 +252,7 @@ namespace VoiceChanger {
             stop=ButtonAt(T("取消下载","取得を中止","Cancel transfer"),494,286,160,()=>{if(cancel!=null)cancel.Cancel();},false,false);
             progress.SetBounds(26,346,628,5);Controls.Add(progress);
             status=LabelAt("",26,364,628,102);
-            targets.SelectedIndex=action=="engines"?2:action=="check" || action=="manage"?1:0;
+            targets.SelectedIndex=action=="engines"?EngineIndex():action=="check" || action=="manage"?1:0;
             targets.SelectedIndexChanged+=delegate{RefreshState();};
             FormClosing+=delegate(object sender,FormClosingEventArgs e) {
                 if(busy){if(cancel!=null)cancel.Cancel();e.Cancel=true;}

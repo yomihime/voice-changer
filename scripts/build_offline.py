@@ -21,14 +21,14 @@ else:
 
 
 ROOT = manage.ROOT
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 RUNTIME_VERSION = "1.0.0"
 RUNTIME_REVISION = "1"
 LOCK = offline.LOCK_FILE
 PLUGIN = f"vcc-engine-{VERSION}-windows-x64-cuda.zip"
-OFFICIAL_VERSION = "1.0.0"
+OFFICIAL_VERSION = "1.1.0"
 OFFICIAL = f"rvc-official-engine-{OFFICIAL_VERSION}-windows-x64-cuda.zip"
-HYBRID_VERSION = "1.0.0"
+HYBRID_VERSION = "1.6.0"
 HYBRID = f"rvc-hybrid-engine-{HYBRID_VERSION}-windows-x64-cpu.zip"
 HYBRID_CUDA = f"rvc-hybrid-engine-{HYBRID_VERSION}-windows-x64-cuda.zip"
 RUNTIME = f"vcc-runtime-{RUNTIME_VERSION}-windows-x64-cuda.zip"
@@ -183,7 +183,7 @@ def plugin_files(wheel_dir=None, lock=None, lock_digest=None, *, official=False)
 
 
 def hybrid_files(wheel_dir=None, *, cuda=False):
-    lock = ROOT / ("server/requirements/windows-hybrid-cuda.lock" if cuda else offline.HYBRID_LOCK)
+    lock = ROOT / (offline.HYBRID_CUDA_LOCK if cuda else offline.HYBRID_LOCK)
     digest = manage.file_hash(lock)
     if wheel_dir:
         yield from wheel_files(wheel_dir, lock)
@@ -217,8 +217,11 @@ def include_launcher_runtime(name):
 
 
 def launcher_files(*, native=False):
+    # Desktop Center manages the launcher's recipes under scripts/.
+    yield "scripts/windows-hybrid-cuda.lock", ROOT / offline.HYBRID_CUDA_LOCK, None
     for name in (*LICENSES, "third_party/rvc/LICENSE", "scripts/offline.py", "scripts/offline_tools.py", "scripts/vcctl.py",
-                 LOCK, offline.HYBRID_LOCK, "scripts/hybrid_profiles.py", "scripts/windows-hybrid-wheels.json",
+                 LOCK, offline.HYBRID_LOCK,
+                 "scripts/hybrid_profiles.py", "scripts/windows-hybrid-wheels.json",
                  "scripts/engines.py", "scripts/recipes.py", "scripts/windows-cuda-wheels.json", "scripts/bundle.py",
                  "scripts/downloads.py", "scripts/download_sources.py", "scripts/runtime-versions.json", "scripts/lan_control.py",
                  "scripts/server_gui.py", "scripts/server_gui/__init__.py", "scripts/server_gui/app.py",

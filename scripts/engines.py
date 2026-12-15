@@ -6,6 +6,40 @@ else:
     import offline
 
 
+def package_priority(package, active=""):
+    """Keep a chosen engine first. A fresh launcher recommends Hybrid without installing it."""
+    kind = package.get("kind", "legacy")
+    if package.get("error") or kind == "runtime":
+        return (2, 0)
+    # Prefer local dependencies over fetching wheels, even if Python or uv still needs setup.
+    local = kind == "legacy" or package.get("runtime_state") in ("available", "reused", "wheels")
+    return (int(package.get("engine_id", "vcc") != (active or "rvc-hybrid")),
+            int(bool(package.get("missing_tools"))) if local else 2)
+
+
+def _stable_version(package):
+    version = package.get("version", "")
+    if not offline._matches(offline.VERSION, version) or len(version) > 100:
+        return ()
+    release = version.partition("+")[0]
+    return () if "-" in release else tuple(map(int, release.split(".")))
+
+
+def ordered_packages(packages, active=""):
+    """Break ties by stable release within an engine, keeping other engines in their slots."""
+    ordered = sorted(packages, key=lambda item: package_priority(item, active))
+    slots = {}
+    for index, item in enumerate(ordered):
+        if not item.get("error") and item.get("kind") != "runtime":
+            key = package_priority(item, active), item.get("engine_id", "vcc")
+            slots.setdefault(key, []).append(index)
+    for indices in slots.values():
+        releases = sorted((ordered[i] for i in indices), key=_stable_version, reverse=True)
+        for index, item in zip(indices, releases):
+            ordered[index] = item
+    return ordered
+
+
 def list_engines(data):
     state = offline._state(data)
     active = offline._engine(state["current"])
@@ -17,7 +51,15 @@ def list_engines(data):
                 from . import hybrid_profiles
             else:
                 import hybrid_profiles
-            row.update(hybrid_profiles.details(data, cuda=row["hybrid_cuda"]))
+            row.update(hybrid_profiles.details(data, cuda=row["hybrid_cuda"], variant=row.get("hybrid_variant")))
+            plugin = offline._location(data, record["current"]) / "p"
+            row["hybrid_policy_version"] = int((plugin / "hybrid/policy.py").is_file())
+            row["hybrid_precision"] = hybrid_profiles.supports_precision(plugin)
+            row["hybrid_ov_gpu"] = (row.get("hybrid_variant") not in ("ort-only", "cuda-only") and
+                                   (plugin / "hybrid/ov_gpu.py").is_file())
+            release, _, preview = row["version"].partition("+")[0].partition("-")
+            version = tuple(map(int, release.split(".")))
+            row["hybrid_stage_options"] = version > (1, 5, 0) or (version == (1, 5, 0) and not preview)
         rows.append(row)
     return rows
 

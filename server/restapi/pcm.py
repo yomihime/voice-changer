@@ -30,7 +30,7 @@ def convert_block(audio, request, frame, received):
                        (started - received) * 1000, 0, processing * 48 / count) + pcm
 
 
-async def serve_audio(audio, scope, receive, send):
+async def serve_audio(audio, scope, receive, send, *, executor=None):
     ws = WebSocket(scope, receive, send)
     await ws.accept()
     try:
@@ -38,7 +38,11 @@ async def serve_audio(audio, scope, receive, send):
             message = await ws.receive()
             if message["type"] == "websocket.disconnect":
                 return
-            result = await asyncio.to_thread(convert_block, audio, ws, message.get("bytes"), time.perf_counter())
+            args = audio, ws, message.get("bytes"), time.perf_counter()
+            if executor is None:
+                result = await asyncio.to_thread(convert_block, *args)
+            else:
+                result = await asyncio.get_running_loop().run_in_executor(executor, convert_block, *args)
             if isinstance(result, int):
                 return await ws.close(code=result)
             await ws.send_bytes(result)

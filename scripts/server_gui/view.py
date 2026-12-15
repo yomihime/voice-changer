@@ -611,8 +611,7 @@ class ServerWindowView(FramelessMainWindow):
         row.addWidget(self.profile_combo, 1)
         row.addWidget(self.profile_button)
         group.addWidget(self.profile_row)
-        self.profile_note = label("仅支持客户端音频。停止服务后可更改配置。CUDA 需兼容设备和驱动，NPU 仅供开发。",
-                                  "muted", wrap=True)
+        self.profile_note = label("", "muted", wrap=True)
         group.addWidget(self.profile_note)
         self.profile_row.hide()
         self.profile_note.hide()

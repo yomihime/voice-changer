@@ -71,7 +71,7 @@ class SessionWriteTest(unittest.IsolatedAsyncioTestCase):
         gateway.session.acquire()
         entered, finish = asyncio.Event(), asyncio.Event()
 
-        async def proxy(request, send, endpoint, route):
+        async def proxy(request, send, endpoint, route, *, session):
             if "wait" in request.query_params:
                 entered.set()
                 await finish.wait()
@@ -241,6 +241,9 @@ class HostTest(unittest.TestCase):
         self.command("restart")
         self.assertFalse(self.wait("ready")["audio_session"]["busy"])
         self.assertEqual(self.http.post(api + "test", headers={"x-vcc-session": token}).status_code, 409)
+        for path in ("/test", "/reset_audio", "/update_settings"):
+            self.assertEqual(self.http.post(path, headers={"x-vcc-session": token}).status_code, 409)
+        self.assertEqual(self.http.get("/onnx", headers={"x-vcc-session": token}).status_code, 409)
 
     def test_legacy_transfer_blocks_session(self):
         shutil.copy(ROOT / "server/worker.json", self.data)

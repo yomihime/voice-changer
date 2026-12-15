@@ -36,9 +36,12 @@ def model_write(handler):
 
 
 class MMVC_Rest_Fileuploader:
-    def __init__(self, voiceChangerManager: VoiceChangerManager, audio=None):
+    def __init__(self, voiceChangerManager: VoiceChangerManager, audio=None, *, register_routes=True):
         self.audio = audio
         self.voiceChangerManager = voiceChangerManager
+        if not register_routes:
+            self.router = None
+            return
         self.router = APIRouter()
         self.router.add_api_route("/info", self.get_info, methods=["GET"])
         self.router.add_api_route("/performance", self.get_performance, methods=["GET"])

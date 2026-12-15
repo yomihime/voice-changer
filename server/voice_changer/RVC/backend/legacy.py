@@ -1,4 +1,5 @@
 from copy import copy
+from dataclasses import replace
 from typing import Any, cast
 from time import perf_counter
 
@@ -32,6 +33,23 @@ class LegacyRvcBackend:
     """Thin wrapper around VCClient's existing RVC implementation."""
 
     name = "legacy"
+    _shared = False
+
+    def fork_stream(self, rng, *, staged):
+        """Use the same weights with private histories and optional stage locks."""
+        if self._shared or not self._ready or self.pipeline is None:
+            raise PipelineNotInitializedException()
+        stream = copy(self)
+        stream._shared = True
+        stream.settings = replace(self.settings)
+        stream.config = replace(self.config, settings=stream.settings)
+        # exec writes t_pad and changes the retrieval matrix when enabled.
+        from voice_changer.RVC.backend.shared import SharedPipeline, StagedPipeline
+        pipeline = StagedPipeline if staged else SharedPipeline
+        stream.pipeline = pipeline(self.pipeline, rng)
+        stream.metrics = RollingInferenceMetrics()
+        stream._reset_stream_state()
+        return stream
 
     def __init__(self, config: RvcBackendConfig):
         self.config = config
@@ -357,7 +375,7 @@ class LegacyRvcBackend:
                 ),
             )
         except DeviceCannotSupportHalfPrecisionException:
-            if getattr(self, "_validating", False):
+            if self._shared or getattr(self, "_validating", False):
                 raise
             logger.warning(
                 "[Voice Changer][RVC Backend] Legacy half precision failed; retrying fp32"

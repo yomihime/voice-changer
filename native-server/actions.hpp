@@ -29,12 +29,15 @@ inline void App::action(int id) {
     if (id == GoComponents) id = Components;
     if (id == Network) id = Settings;
     if (id == GoLan) id = Lan;
-    if (id >= Panel && id <= Lan) {
+    if (id == GoPolicy) id = Policy;
+    if (id >= Panel && id <= Policy) {
         page = id;
         tick();
         InvalidateRect(win,nullptr,FALSE);
         return;
     }
+    if (id>=SharedLimit && id<=SharedLast) return sharingAction(id);
+    if (id>=VecCpu && id<=ShareLoad) return policyAction(id);
     switch (id) {
     case MinimizeWindow: ShowWindow(win,SW_MINIMIZE); break;
     case MaximizeWindow: ShowWindow(win,IsZoomed(win) ? SW_RESTORE : SW_MAXIMIZE); break;
@@ -74,7 +77,10 @@ inline void App::action(int id) {
                             L"Refresh and save the network settings."),true);
                     break;
                 }
-                cli.start(host,port,saved+L","+(lanIp.empty()?L"off":lanIp)+(remoteDevice?L",1":L",0"));
+                HybridLaunch launch;
+                if (isHybrid() && !preparePolicy(launch)) break;
+                cli.start(host,port,saved+L","+(lanIp.empty()?L"off":lanIp)+(remoteDevice?L",1":L",0"),
+                          hasPolicy() ? &launch : nullptr);
             }
         }
         break;
@@ -96,7 +102,13 @@ inline void App::action(int id) {
         break;
     }
     case Install: {
-        Text file = pick(win,zipFilter);
+        Text file = pick(win,zipFilter,false,false,suggestedZip(false));
+        for (auto& item:packages)
+            if (!file.empty() && !locked() && get(item,"engine_id")=="rvc-hybrid" &&
+                get(item,"runtime_state")=="missing" && !_wcsicmp(field(item,"path").c_str(),file.c_str())) {
+                planRecipe(file);
+                return;
+            }
         if (!file.empty() && !locked()) install(file);
         break;
     }
@@ -106,15 +118,6 @@ inline void App::action(int id) {
     case Fetch: recipe(); break;
     case Uv:
     case Weight: resource(id); break;
-    case HybridProfile: {
-        const auto options = profiles();
-        const auto current = field(component(),"hybrid_profile",L"cpu");
-        int n = menu(id,options,current);
-        if (n >= 0 && options[n] != current && !locked() &&
-            ask(name(id) + L"   " + current + L" → " + options[n] + L" ?\n\n" + hybridNote()) && !locked())
-            command(id,{L"engines",L"profile",options[n]});
-        break;
-    }
     case SelectEngine:
     case RemoveEngine: {
         Args options;
@@ -281,6 +284,8 @@ inline void App::tick() {
     Text view = stateKey + field(worker,"error") + field(model,"slot") +
         field(model,"device") + summary(get(model,"ready")) + summary(get(state,"lan")) + progress +
         std::to_wstring(events + 2*host.alive() + 4*!!host.input.h + 8*audio() + 16*busy());
+    if (page==Sharing) view+=summary(get(state,"audio_session"));
+    else view+=poolOf(state).is_object()?L"pool":L"";
     if (view != lastView) {
         lastView = view;
         InvalidateRect(win,nullptr,FALSE);

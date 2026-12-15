@@ -66,6 +66,9 @@ class RecipeTests(unittest.TestCase):
         engine(self.package, recipes.LOCK.read_bytes())
         with patch.object(downloads.httpx, "Client") as client:
             result = recipes.plan(self.data, self.package, online=True, network=self.network)
+            self.assertNotIn("hybrid_variants", result)
+            with self.assertRaisesRegex(ValueError, "variant"):
+                recipes.plan(self.data, self.package, variant="cuda")
             client.assert_not_called()
         self.assertTrue(result["ready"])
         self.assertFalse(self.data.exists())

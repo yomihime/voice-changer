@@ -37,6 +37,17 @@ class Engine:
     def decoder(self):
         return self.model
 
+    @property
+    def can_share(self):
+        return not self.closed and self.profile == "cpu"
+
+    def fork(self, model=None, index=None):
+        if model is None:
+            model, index = self.model, self.index
+        child = Engine(model=model, pretrain=self.pretrain, profile=self.profile, index=index)
+        child.warmup(self.frames, Options())
+        return child
+
     def process(self, pcm, options):
         if self.closed or len(pcm) != self.frames or pcm[0] == 13:
             raise RuntimeError("conversion failed")

@@ -187,7 +187,7 @@ LRESULT App::receive(UINT msg, WPARAM w, LPARAM l) {
         break;
     case WM_COMMAND:
         if (HIWORD(w)==BN_CLICKED && l && IsWindowVisible(HWND(l))) action(LOWORD(w));
-        if (l && (HWND(l)==portBox || HWND(l)==proxyBox) &&
+        if (l && (HWND(l)==portBox || HWND(l)==proxyBox || HWND(l)==warmBox) &&
             (HIWORD(w)==EN_SETFOCUS || HIWORD(w)==EN_KILLFOCUS || HIWORD(w)==EN_CHANGE))
             InvalidateRect(win,nullptr,FALSE);
         return 0;
@@ -253,10 +253,49 @@ bool checkPreferences(App& app) {
     auto original=app.prefs;
     app.prefs=fs::temp_directory_path()/(uuid()+L".json");
     auto verify=[&]() {
+        if (read(app.prefs)!=Json::object()) return false;
         Json existing={{"nativeTray",false},{"port",19123},{"openNative",true}};
         write(app.prefs,existing);
         app.loadPreferences(read(app.prefs));
         if (app.closeAction!=CloseAction::Ask) return false;
+        app.engines=Json::array({{{"engine_id","rvc-hybrid"},{"active",true},{"hybrid_cuda",true},
+                                  {"hybrid_policy_version",1}}});
+        HybridLaunch launch;
+        if (!app.preparePolicy(launch) || read(app.prefs)!=existing || launch.policy!=L"333") return false;
+        Json checks;
+        checks["engines"]["engines"]=app.engines;
+        checks["engines"]["engines"][0]["hybrid_precision"]=true;
+        checks["scan"]["packages"]=Json::array({
+            {{"kind","runtime"},{"path","runtime.zip"}},
+            {{"kind","engine"},{"path","hybrid.zip"},{"runtime_state","missing"}}});
+        app.showChecks(checks);
+        if (!app.hasPrecision() || !app.preparePolicy(launch) || !launch.graph || !launch.canWarmAll() ||
+            read(app.prefs)!=existing || app.suggestedZip(false)!=L"hybrid.zip" ||
+            app.suggestedZip(true)!=L"hybrid.zip") return false;
+        app.inference.graph=false;
+        app.showChecks(checks);
+        if (!app.preparePolicy(launch) || launch.graph || read(app.prefs)["hybridPolicy"]["graph"]!=false)
+            return false;
+        app.loadPreferences(read(app.prefs));
+        app.showChecks(checks);
+        if (app.inference.graph) return false;
+        write(app.prefs,existing);
+        app.loadPreferences(existing);
+        app.inference.warmCpu=app.inference.warmCuda=app.inference.metrics=true;
+        app.inference.warmAll=app.inference.graph=true;
+        change(app.warmBox,L"3,3");
+        if (app.preparePolicy(launch) || read(app.prefs)!=existing) return false;
+        app.page=Panel;
+        change(app.warmBox,L"3, 4");
+        if (!app.preparePolicy(launch)) return false;
+        existing["hybridPolicy"]={{"policy","333"},{"metrics",true},{"warmCpu",true},{"warmAll",true},
+                                  {"warmCuda",true},{"graph",true},{"warmSlots","3,4"}};
+        app.inference={};
+        app.loadPreferences(read(app.prefs));
+        if (app.inference.settings()!=existing["hybridPolicy"] || content(app.warmBox)!=L"3,4") return false;
+        app.engines[0]["hybrid_policy_version"]=0;
+        if (app.preparePolicy(launch)) return false;
+        app.page=Panel;
         change(app.proxyBox,L"invalid");
         app.setAppearance(Language,1);
         app.setAppearance(Theme,2);
@@ -272,6 +311,22 @@ bool checkPreferences(App& app) {
         existing["theme"]=1;
         existing["nativeCloseAction"]="tray";
         if (read(app.prefs)!=existing || !app.setCloseAction(CloseAction::Ask)) return false;
+        app.engines[0]["hybrid_policy_version"]=1;
+        // Deny replacement of this synthetic preferences file. Startup must
+        // fail even though the settings can still be read.
+        Handle held;
+        held.h=CreateFileW(app.prefs.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        if (held.h==INVALID_HANDLE_VALUE) return false;
+        app.inference.graph=false;
+        if (app.preparePolicy(launch) || !app.failed || app.page!=Policy ||
+            read(app.prefs)["hybridPolicy"]!=existing["hybridPolicy"]) return false;
+        held.reset();
+        for (auto broken:{"{","null","[]","{\"hybridPolicy\":null}","{\"hybridPolicy\":{\"policy\":333}}"}) {
+            std::ofstream(app.prefs,std::ios::binary)<<broken;
+            app.loadPreferences(read(app.prefs));
+            if (app.inference.valid() || app.preparePolicy(launch)) return false;
+        }
+        app.page=Panel;
         write(app.prefs,Json::array());
         app.setAppearance(Theme,0);
         return app.theme==1 && read(app.prefs).is_array() && app.closeAction==CloseAction::Ask;
@@ -279,6 +334,11 @@ bool checkPreferences(App& app) {
     bool ok=verify();
     fs::remove(app.prefs);
     app.prefs=original;
+    app.engines={};
+    app.packages={};
+    app.doctor={};
+    app.ready=false;
+    app.loadPreferences(Json::object());
     app.language=app.theme=0;
     change(app.proxyBox,L"");
     app.failed=false;
@@ -286,6 +346,162 @@ bool checkPreferences(App& app) {
     app.log.clear();
     app.refreshTheme();
     return ok;
+}
+Json sharedFixture() {
+    Json lanes=Json::array();
+    for (int i=0;i<5;++i) {
+        lanes.push_back({{"lane",i},{"slot",10+i},{"id",std::string(32,"a2c4e"[i])},
+                         {"remote",i%2!=0},{"queue_ms",8.12+i},{"rtf",0.173+i*0.03},
+                         {"blocks",54910+i},{"failures",i==1?1:0}});
+    }
+    return {{"busy",true},{"shared_active",5},{"shared_capacity",5},{"shared_switch",true},
+            {"shared_reason","shared_capacity"},{"shared_pool",{{"mode","threads"},{"limit",5},
+             {"lan_enabled",true},{"cpu_percent",31.27},{"gpu_percent",78.413},
+             {"memory_free_mib",23899},{"vram_free_mib",8921},{"lanes",lanes}}}};
+}
+
+Json recipeFixture() {
+    return {{"engine","rvc-hybrid"},{"hybrid_variants",{"cuda","ort-only","cpu","cuda-only","ov-only"}},
+            {"variant","cpu"},{"count",24},{"cached",5},{"download_bytes",2345678901ULL},
+            {"source_id","official"},{"mode","system"}};
+}
+
+bool checkVariants(App& app,HDC dc) {
+    if (recipeVariants(recipeFixture())!=Args{L"cpu",L"ov-only",L"ort-only",L"cuda-only",L"cuda"} ||
+        !recipeVariants({{"engine","rvc-hybrid"}}).empty() ||
+        recipeArgs(false,L"x",L"y",{})!=Args{L"recipes",L"plan",L"--package",L"x",L"--out",L"y"} ||
+        recipeArgs(true,L"x",L"y",L"cuda-only")!=Args{L"recipes",L"fetch",L"--package",L"x",
+            L"--plan",L"y",L"--variant",L"cuda-only"}) return false;
+    const auto saved=app.inference;
+    auto& engine=app.engines[1];
+    auto check=[&](const char* variant,bool cuda,const Text& profiles) {
+        engine["hybrid_variant"]=variant;
+        engine["hybrid_cuda"]=cuda;
+        app.layout({dc,96,2,{false}},900,600);
+        Args vars;
+        app.packagePolicy().apply(vars);
+        return std::find(vars.begin(),vars.end(),L"VC_HYBRID_WARM_PROFILES="+profiles)!=vars.end() &&
+            app.buttons.at(VecCuda).enabled==cuda && app.buttons.at(CudaGraph).enabled==cuda &&
+            app.buttons.at(WarmAll).enabled==cuda && app.buttons.at(WarmCpu).enabled &&
+            app.buttons.at(WarmCuda).enabled==(app.hybridVariant()==L"cuda");
+    };
+    if (!check("cpu",false,L"cpu") || !check("ov-only",false,L"cpu") ||
+        !check("ort-only",false,L"ort") || !check("cuda",true,L"cpu,cuda-vec,cuda-all") ||
+        !check("cuda-only",true,L"ort,cuda-all") || app.buttons.count(PitchCpu) ||
+        app.buttons.count(DecoderCuda)) return false;
+    app.action(VecCuda);
+    if (app.inference.policy!=L"111" || app.packagePolicy().graph) return false;
+    app.action(VecCpu);
+    if (!app.failed || app.inference.policy!=L"111") return false;
+    app.action(VecCuda);
+    app.action(VecCpu);
+    if (app.inference.policy!=L"222") return false;
+    app.inference.policy=L"313";
+    if (app.packagePolicy().policy!=L"111") return false;
+    app.inference.policy=L"212";
+    HybridLaunch launch;
+    if (app.packagePolicy().valid() || app.preparePolicy(launch) || !app.failed) return false;
+    app.action(VecCpu);
+    if (app.inference.policy!=L"111") return false;
+    engine["hybrid_stage_options"]=true;
+    app.inference.policy=L"212";
+    app.layout({dc,96,2,{false}},900,600);
+    if (app.packagePolicy().policy!=L"212" || !app.buttons.count(PitchCpu) ||
+        !app.buttons.count(DecoderCuda) || app.buttons.at(WarmCuda).enabled) return false;
+    app.action(PitchCuda);
+    if (app.packagePolicy().policy!=L"232") return false;
+    engine.erase("hybrid_stage_options");
+    app.inference=saved;
+    app.message.clear();
+    engine.erase("hybrid_variant");
+    engine["hybrid_ov_gpu"]=true;
+    app.inference=app.defaultPolicy();
+    app.layout({dc,96,2,{false}},900,600);
+    if (!app.buttons.count(PitchOv) || app.packagePolicy().ovGpu!=L"111") return false;
+    app.action(PitchOv);
+    if (app.packagePolicy().ovGpu!=L"101" || app.inference.settings()["ovGpu"]!="101") return false;
+    Args variables{L"VC_HYBRID_OV_GPU=111"};
+    app.packagePolicy().apply(variables);
+    if (std::count(variables.begin(),variables.end(),L"VC_HYBRID_OV_GPU=101")!=1 ||
+        std::count(variables.begin(),variables.end(),L"VC_HYBRID_OV_GPU=111")) return false;
+    engine.erase("hybrid_ov_gpu");
+    app.inference=saved;
+    return true;
+}
+
+bool checkSharing(App& app,HDC dc) {
+    Args vars{L"vc_hybrid_parallel=streams",L"VC_HYBRID_PROFILE=cuda-vec",L"VC_HYBRID_WARM_SLOTS=99",
+              L"VC_HYBRID_POLICY=111",L"VC_HYBRID_METRICS=1",L"VC_HYBRID_WARM_PROFILES=cuda-all",
+              L"VC_HYBRID_ACCEL=graph",L"X=1"};
+    HybridLaunch launch;
+    launch.apply(vars);
+    if (vars!=Args{L"X=1",L"VC_HYBRID_POLICY=333",L"VC_HYBRID_METRICS=0",L"VC_HYBRID_ACCEL=off"}) return false;
+    if (!launch.setSlots(L"0， 010,2,499 ") || launch.slots!=L"0,10,2,499") return false;
+    for (auto bad:{L"500",L"1,-1",L"1,",L",2",L"1,,2",L"2,02",L"1,2,3,4,5",L"1 2",L"9x"})
+        if (launch.setSlots(bad)) return false;
+    launch.warmCpu=launch.warmCuda=launch.warmAll=launch.metrics=launch.graph=true;
+    launch.apply(vars);
+    if (vars!=Args{L"X=1",L"VC_HYBRID_POLICY=333",L"VC_HYBRID_METRICS=1",
+                   L"VC_HYBRID_ACCEL=graph",L"VC_HYBRID_WARM_PROFILES=cpu,cuda-vec,cuda-all",
+                   L"VC_HYBRID_WARM_SLOTS=0,10,2,499"}) return false;
+    if (!launch.setSlots(L"") || !launch.slots.empty()) return false;
+    launch.forPackage(false).apply(vars);
+    if (vars!=Args{L"X=1",L"VC_HYBRID_POLICY=111",L"VC_HYBRID_METRICS=1",
+                   L"VC_HYBRID_ACCEL=off",L"VC_HYBRID_WARM_PROFILES=cpu"}) return false;
+    launch.policy=L"232";
+    if (launch.forPackage(false).valid()) return false;
+    launch.apply(vars);
+    if (vars.back()!=L"VC_HYBRID_WARM_PROFILES=cuda-vec,cuda-all") return false;
+    app.page=Sharing;
+    app.state["audio_session"]=sharedFixture();
+    auto draw=[&](){app.layout({dc,96,2,{false}},900,600);};
+    draw();
+    if (!app.buttons.at(SharedLimit).enabled || !app.buttons.at(SharedLan).enabled) return false;
+    for (int i=SharedStop;i<=SharedLast;++i) {
+        auto& stop=app.buttons.at(i);
+        if (!stop.enabled || stop.y<312 || stop.y+stop.h>536 || !sessionIdValid(stop.sessionId) ||
+            content(app.controls.at(i))!=stop.label+L" #"+stop.sessionId.substr(0,8)) return false;
+    }
+    auto& audio=app.state["audio_session"];
+    auto& pool=audio["shared_pool"];
+    SharedCommand stop{app.host.instance,app.buttons.at(SharedStop).sessionId,5,true};
+    SharedCommand config{app.host.instance,{},5,true};
+    if (stop.route(app.state,SharedStop)!=L"shared/stop/"+stop.session ||
+        config.route(app.state,SharedLan)!=L"shared/lan/0" ||
+        !config.route(app.state,SharedLimit,4).empty() || !config.route(app.state,SharedLimit,6).empty()) return false;
+    app.state["instance_id"]="external";
+    draw();
+    if (!stop.route(app.state,SharedStop).empty() || !config.route(app.state,SharedLan).empty() ||
+        !config.route(app.state,SharedLimit,5).empty() ||
+        app.buttons.at(SharedStop).enabled || app.buttons.at(SharedLan).enabled ||
+        app.buttons.at(SharedLimit).enabled) return false;
+    app.state["instance_id"]="fixture";
+    pool["lanes"][0]["id"]=std::string(32,'9');
+    draw();
+    if (!stop.route(app.state,SharedStop).empty() || app.buttons.at(SharedStop).sessionId==stop.session) return false;
+    pool["lanes"][0]["id"]="../bad";
+    draw();
+    if (app.buttons.at(SharedStop).enabled) return false;
+    pool["lanes"]=Json::array();
+    audio["shared_active"]=0;
+    // A limit change must not re-enable LAN, regardless of which write wins.
+    auto route=config.route(app.state,SharedLimit,4);
+    pool["lan_enabled"]=false;
+    if (route!=L"shared/limit/4" || config.route(app.state,SharedLimit,4)!=route ||
+        !config.route(app.state,SharedLan).empty()) return false;
+    config.lan=false;
+    pool["limit"]=4;
+    if (config.route(app.state,SharedLan)!=L"shared/lan/1" ||
+        !config.route(app.state,SharedLimit,3).empty()) return false;
+    auto saved=app.state["lan"];
+    app.state.erase("lan");
+    draw();
+    if (!config.route(app.state,SharedLan).empty() || app.buttons.at(SharedLan).enabled ||
+        app.buttons.count(SharedStop)) return false;
+    app.state["lan"]=saved;
+    app.state.erase("audio_session");
+    app.page=Lan;
+    return true;
 }
 int exercise(App& app, const fs::path& output) {
     if (!checkPreferences(app)) return 48;
@@ -400,25 +616,78 @@ int exercise(App& app, const fs::path& output) {
     app.layout({dc,96,0,{false}},900,600);
     for (auto id : {Install,SelectEngine,Rollback})
         if (!IsWindowEnabled(app.controls.at(id))) return 22;
-    if (app.buttons.count(HybridProfile)) return 24;
+    if (app.buttons.count(GoPolicy) || app.buttons.count(Sharing) || app.buttons.count(Policy)) return 24;
     Json hybrid{{"engine_id","rvc-hybrid"},{"active",true},{"version","1.0"},
-                {"hybrid_profile","cpu-compact"},{"hybrid_profiles",{"cpu","cpu-compact","ort","npu-vec"}}};
+                {"hybrid_policy_version",0},{"hybrid_cuda",false}};
     Json checks;
     checks["doctor"]["component"] = hybrid;
     checks["engines"]["engines"] = Json::array({{{"engine_id","vcc"},{"active",false}},hybrid});
     app.showChecks(checks);
-    if (app.profiles() != Args{L"cpu",L"cpu-compact",L"ort",L"npu-vec"}) return 25;
+    if (app.hasPolicy()) return 25;
     for (int lang=0;lang<3;++lang) {
         app.language=lang;
         app.layout({dc,96,lang,{false}},900,600);
-        const auto& button=app.buttons.at(HybridProfile);
-        if (!button.enabled || button.label != app.name(HybridProfile) + L"   ·   cpu-compact" ||
+        const auto& button=app.buttons.at(GoPolicy);
+        if (!button.enabled || button.label!=app.name(Policy) ||
             button.y < app.buttons.at(Fetch).y + app.buttons.at(Fetch).h || button.y + button.h > 410) return 26;
     }
+    app.action(GoPolicy);
+    auto drawPolicy=[&](){app.layout({dc,96,2,{false}},900,600);};
+    drawPolicy();
+    if (app.page!=Policy || app.buttons.count(VecCpu) || app.buttons.count(CudaGraph) || IsWindowEnabled(app.warmBox)) return 49;
+    app.engines[1]["hybrid_policy_version"]=1;
+    drawPolicy();
+    if (!IsWindowEnabled(app.warmBox) || app.buttons.at(VecCuda).enabled ||
+        app.buttons.at(WarmCuda).enabled || app.buttons.at(CudaGraph).enabled ||
+        app.buttons.at(WarmAll).enabled || !app.buttons.at(WarmCpu).enabled) return 55;
+    app.action(VecCpu);
+    if (!app.failed || app.inference.forPackage(false).policy!=L"111") return 56;
+    app.engines[1]["hybrid_cuda"]=true;
+    drawPolicy();
+    if (content(app.controls.at(VecCpu))==content(app.controls.at(PitchCpu)) ||
+        content(app.controls.at(VecCpu))==content(app.controls.at(WarmCpu))) return 65;
+    if (!app.buttons.at(CudaGraph).enabled || app.inference.graph) return 67;
+    app.engines[1]["hybrid_precision"]=true;
+    if (!app.defaultPolicy().graph) return 75;
+    app.action(CudaGraph);
+    app.action(WarmAll);
+    if (!app.inference.graph || !app.inference.warmAll) return 68;
+    app.action(VecCuda);
+    app.action(PitchCuda);
+    app.action(DecoderCuda);
+    drawPolicy();
+    if (app.inference.graph || app.inference.warmAll || app.buttons.at(CudaGraph).enabled) return 69;
+    app.action(VecCuda);
+    app.action(PitchCuda);
+    app.action(DecoderCuda);
+    drawPolicy();
+    app.action(VecCpu);
+    app.action(PitchCuda);
+    app.action(DecoderCpu);
+    drawPolicy();
+    if (app.inference.policy!=L"212" || app.buttons.at(WarmCpu).enabled ||
+        !app.buttons.at(WarmCuda).enabled) return 57;
+    app.action(DecoderCuda);
+    if (!app.failed || app.inference.policy!=L"212") return 58;
+    app.action(VecCpu);
+    app.action(DecoderCpu);
+    drawPolicy();
+    app.action(WarmCpu);
+    app.action(WarmCuda);
+    app.action(ShareLoad);
+    if (app.inference.policy!=L"313" || !app.inference.metrics ||
+        !app.inference.warmCpu || !app.inference.warmCuda) return 59;
+    app.action(PitchCuda);
+    drawPolicy();
+    app.action(WarmAll);
+    app.action(CudaGraph);
+    change(app.warmBox,L"10,23");
+    if (!checkVariants(app,dc)) return 70;
     app.state={{"service_id","voice-changer-host"},{"api_version",1},{"instance_id","external"},
                {"worker",{{"state","ready"}}}};
     app.layout({dc,96,2,{false}},900,600);
-    if (IsWindowEnabled(app.controls.at(HybridProfile))) return 27;
+    if (IsWindowEnabled(app.controls.at(VecCpu)) || IsWindowEnabled(app.controls.at(ShareLoad)) ||
+        IsWindowEnabled(app.controls.at(CudaGraph)) || IsWindowEnabled(app.warmBox)) return 27;
     app.page=Lan;
     app.state["lan"]={{"ip","192.168.1.23"},{"port",19000},{"paired",true},{"server_device",true},
                       {"certificate_path","server.cer"}};
@@ -462,6 +731,7 @@ int exercise(App& app, const fs::path& output) {
     for (auto id:{CopyAddress,CopyPair,RotatePair,DisconnectLan,Certificate})
         if (!IsWindowEnabled(app.controls.at(id))) return 37;
     if (IsWindowEnabled(app.portBox) || IsWindowEnabled(app.controls.at(SaveLan))) return 38;
+    if (!checkSharing(app,dc)) return 50;
     SelectObject(dc,old);
     DeleteObject(bitmap);
     for (int lang=0;lang<3;++lang) for (bool night:{false,true}) {
@@ -479,6 +749,73 @@ int exercise(App& app, const fs::path& output) {
             return ok;
         };
         if (!render(L"listening",900,600,[&](Surface s){app.layout(s,900,600,true);})) return 39;
+        app.page=Policy;
+        auto saved=app.state;
+        app.state={};
+        SetEvent(app.host.process.h); // Simulate a stopped Host for the startup policy.
+        auto policyRender=[&](Surface s){app.layout(s,900,600,true);};
+        if (!render(L"policy",900,600,policyRender)) return 51;
+        app.inference.graph=false;
+        if (!render(L"graph-off",900,600,policyRender)) return 76;
+        app.inference.graph=true;
+        for (auto& [id,b]:app.buttons) {
+            if (b.x<0 || b.y<0 || b.x+b.w>900 || b.y+b.h>600 || b.label.empty()) return 60;
+            for (auto& [other,c]:app.buttons)
+                if (other!=id && b.x<c.x+c.w && c.x<b.x+b.w && b.y<c.y+c.h && c.y<b.y+b.h) return 61;
+        }
+        auto plan=recipeFixture();
+        Popup choice(scale,lang,night);
+        app.variantChoices(choice,recipeVariants(plan));
+        if (!choice.inspectControls() || choice.selectedVariant!=0 ||
+            !render(L"components",choice.width,choice.height,[&](Surface s){choice.paint(s,true);})) return 71;
+        Popup confirm(scale,lang,night);
+        confirm.heading=title;
+        confirm.logo=app.largeIcon;
+        confirm.confirm=true;
+        confirm.body=app.recipePrompt(plan,L"C:\\Downloads\\Hybrid.zip",L"cuda-only");
+        if (!confirm.inspectControls() ||
+            !render(L"download",confirm.width,confirm.height,[&](Surface s){confirm.paint(s,true);})) return 72;
+        app.engines[1]["hybrid_variant"]="cuda-only";
+        if (!render(L"cuda-only",900,600,policyRender)) return 73;
+        app.engines[1]["hybrid_stage_options"]=true;
+        if (!render(L"cuda-stage",900,600,policyRender)) return 74;
+        app.engines[1].erase("hybrid_stage_options");
+        app.engines[1]["hybrid_cuda"]=false;
+        app.engines[1]["hybrid_variant"]="ort-only";
+        if (!render(L"ort-only",900,600,policyRender)) return 74;
+        app.engines[1].erase("hybrid_variant");
+        if (!render(L"cpu-policy",900,600,policyRender)) return 62;
+        app.engines[1]["hybrid_cuda"]=true;
+        app.engines[1]["hybrid_policy_version"]=0;
+        if (!render(L"unsupported",900,600,policyRender)) return 63;
+        app.engines[1]["hybrid_policy_version"]=1;
+        ResetEvent(app.host.process.h);
+        app.state=saved;
+        if (!render(L"running-policy",900,600,policyRender)) return 64;
+        app.state["instance_id"]="outside";
+        if (!render(L"external-policy",900,600,policyRender)) return 66;
+        app.state=saved;
+        app.page=Sharing;
+        app.state["audio_session"]=sharedFixture();
+        if (!render(L"sharing",900,600,[&](Surface s){app.layout(s,900,600,true);})) return 52;
+        auto& audio=app.state["audio_session"];
+        audio["shared_reason"]="shared_overload";
+        audio["shared_active"]=2;
+        auto& pool=audio["shared_pool"];
+        auto& lanes=pool["lanes"];
+        lanes.erase(lanes.begin()+2,lanes.end());
+        pool["mode"]="cpu";
+        pool["gpu_percent"]=pool["vram_free_mib"]=nullptr;
+        if (!render(L"overload",900,600,[&](Surface s){app.layout(s,900,600,true);})) return 53;
+        app.state.erase("lan");
+        audio["busy"]=false;
+        audio["shared_reason"]="";
+        audio["shared_active"]=0;
+        pool["lan_enabled"]=false;
+        lanes.clear();
+        if (!render(L"empty",900,600,[&](Surface s){app.layout(s,900,600,true);})) return 54;
+        app.state=saved;
+        app.page=Lan;
         const Args names={L"tray",L"language",L"confirm",L"tray-hidden",L"close",L"close-exit"};
         for (int i=0;i<int(names.size());++i) {
             Popup popup(scale,lang,night);

@@ -1,14 +1,12 @@
 #pragma once
-#include "panel.hpp"
+#include "sharing.hpp"
+#include "policy.hpp"
+#include "recipes.hpp"
 
 namespace vc {
 inline void App::draw(Surface s, int width, int height) {
     auto p = s.p;
     buttons.clear();
-    auto button = [&](int id, int x, int y, int w, Style style = Outline, bool enable = true,
-                      Text text = {}, int h = 40) {
-        buttons[id] = {id, text.empty() ? name(id) : text, x,y,w,h,style,enable};
-    };
     int x = 211, w = width - x - 27;
     s.box(0,0,width,height,p.bg);
     s.box(0,0,184,height,p.nav);
@@ -20,8 +18,13 @@ inline void App::draw(Surface s, int width, int height) {
     s.label(68,40,105,25,L"Changer",0xffffff,19,650);
     s.label(22,79,145,22,L"S E R V E R",0x9bbaca,12,600);
     int index=0;
-    for (int i : {Panel,Lan,Components,Logs,Settings,About})
-        button(i,11,118+index++*53,162,page == i ? Active : Nav,true,{},46);
+    bool hybrid = isHybrid();
+    for (int i : {Panel,Policy,Sharing,Lan,Components,Logs,Settings,About}) {
+        if (i==Policy && !hybrid && page!=Policy) continue;
+        if (i==Sharing && !hybrid && !poolOf(state).is_object() && page!=Sharing) continue;
+        int step=hybrid || page==Policy ? 47 : 53;
+        button(i,11,118+index++*step,162,page == i ? Active : Nav,true,{},std::min(46,step-3));
+    }
     bool live = online();
     bool own = host.owns(state);
     Text address = L"127.0.0.1:" + std::to_wstring(port);
@@ -50,9 +53,11 @@ inline void App::draw(Surface s, int width, int height) {
         s.label(x+22,y,span ? span : w-44,26,value,p.muted);
     };
     auto& comp = get(doctor,"component");
-    bool hybrid = get(component(),"engine_id") == "rvc-hybrid";
+    if (page==Sharing) drawSharing(s,x,w,bottom);
+    if (page==Policy) drawPolicy(s,x,w);
     Text engine = field(comp,"version").empty() ? tr(L"尚未安装引擎",L"未インストール",L"No engine installed") :
         field(comp,"engine_id") + L"   " + field(comp,"version");
+    const Text runtimeName=hybrid?variantName(hybridVariant()):Text{};
     bool available = ready && !locked();
     bool missing = !ready || repairing;
     if (page == Panel) {
@@ -67,6 +72,9 @@ inline void App::draw(Surface s, int width, int height) {
         desc(190,live && !own ? tr(L"此窗口无法控制外部实例。",L"外部のサーバーは操作できません。",L"This window can only observe an external server.") :
              !ready ? tr(L"在组件页配置 Python 环境。",L"「構成」で Python を設定してください。",L"Set up Python in Components.") :
              !hostReady ? tr(L"服务检查失败，请在组件页修复引擎。",L"「構成」でエンジンを修復してください。",L"Server check failed. Repair the engine in Components.") :
+             field(comp,"version").empty() ? tr(L"首次使用请在「组件」中安装 RVC Hybrid，也可以选择其他引擎。",
+                 L"初回は「構成」で RVC Hybrid などのエンジンを導入してください。",
+                 L"Install RVC Hybrid or another engine in Components to get started.") :
              !live && !field(lan,"ip").empty() ? tr(L"启动时允许局域网连接",L"次回起動時の LAN 接続先",L"LAN address on start")+
                  L"   ·   https://"+field(lan,"ip")+L":"+std::to_wstring(port) +
                  (get(lan,"server_device")==true ? L"   /   Server Device" : L"") :
@@ -99,7 +107,7 @@ inline void App::draw(Surface s, int width, int height) {
         cell(2,tr(L"音频会话",L"音声セッション",L"Audio session"),
              live ? (audio() ? tr(L"占用中",L"使用中",L"Busy") : tr(L"空闲",L"待機中",L"Idle")) : L"—");
         card(424,bottom-424);
-        heading(440,hybrid ? engine + L"   ·   " + field(component(),"hybrid_profile",L"cpu") : engine,w-210);
+        heading(440,runtimeName.empty()?engine:engine+L"   ·   "+runtimeName,w-210);
         desc(477,!field(worker,"error").empty() ? field(worker,"error") :
             ready ? L"Python " + runtime + L"    /    " + field(comp,"runtime_id",L"Host") :
             tr(L"未完成本机检查",L"ローカル確認待ち",L"Local checks pending"),w-210);
@@ -126,7 +134,10 @@ inline void App::draw(Surface s, int width, int height) {
         heading(243,engine,w-365);
         button(Install,x+w-327,244,148,Outline,available);
         button(GetEngine,x+w-169,244,148,Primary);
-        desc(276,rows(engines).empty() ? tr(L"可先启动 Host，再安装本地引擎包。",L"エンジンなしで Host を起動できます。",L"Host can start without an engine.") : rows(engines));
+        desc(276,!runtimeName.empty() ? runtimeName+L"   ·   "+rows(engines) :
+             rows(engines).empty() ? tr(L"默认推荐 RVC Hybrid。可安装本地包或手动获取引擎。",
+                 L"既定は RVC Hybrid です。ローカルから導入するか、エンジンを取得してください。",
+                 L"RVC Hybrid is the default. Install a local ZIP or choose Get engine.") : rows(engines));
         int bw = (w-71)/4;
         button(SelectEngine,x+20,312,bw,Outline,available && engines.size() > 1);
         button(Rollback,x+30+bw,312,bw,Outline,available && get(comp,"can_rollback")==true);
@@ -138,8 +149,7 @@ inline void App::draw(Surface s, int width, int height) {
              (get(doctor,"missing_resources").empty() ? L"—" : rows(get(doctor,"missing_resources"))),
              hybrid ? w-263 : 0);
         if (hybrid)
-            button(HybridProfile,x+w-230,359,209,Soft,available && !profiles().empty(),
-                   name(HybridProfile) + L"   ·   " + field(component(),"hybrid_profile",L"cpu"));
+            button(GoPolicy,x+w-230,359,209,Soft,true,name(Policy));
         card(424,bottom-424);
         heading(436,tr(L"权重与离线迁移",L"重みとオフライン移行",L"Weights and offline transfer"));
         button(Weight,x+20,475,149,Outline,available && !get(comp,"resources").empty());
@@ -248,6 +258,7 @@ inline void App::layout(Surface s,int width,int height,bool capture) {
         for (auto& item : buttons) s.button(item.second,false,false,false);
         if (page == Lan) s.label(245,206,83,40,content(portBox),s.p.ink);
         if (page == Settings) s.label(415,386,width-475,40,content(proxyBox),s.p.ink);
+        if (buttons.count(WarmCpu)) s.label(width-258,353,197,40,content(warmBox),s.p.ink);
         return;
     }
     auto place = [&](HWND child,int x,int y,int w,int h,bool show) {
@@ -260,8 +271,17 @@ inline void App::layout(Surface s,int width,int height,bool capture) {
         SetWindowPos(child,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,
                      SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS);
     };
-    for (auto& [id,hwnd] : controls)
-        if (!buttons.count(id)) ShowWindow(hwnd,SW_HIDE);
+    for (auto& [id,hwnd] : controls) {
+        auto old=previous.find(id);
+        auto current=buttons.find(id);
+        if (old!=previous.end() && !old->second.sessionId.empty() &&
+            (current==buttons.end() || current->second.sessionId!=old->second.sessionId)) {
+            // A press on a retired session must not transfer to a reused lane.
+            SendMessageW(hwnd,WM_CANCELMODE,0,0);
+            if (GetFocus()==hwnd) SetFocus(controls.at(Sharing));
+        }
+        if (current==buttons.end()) ShowWindow(hwnd,SW_HIDE);
+    }
     for (auto& [id,b] : buttons) {
         auto& child = controls[id];
         if (!child) {
@@ -270,9 +290,11 @@ inline void App::layout(Surface s,int width,int height,bool capture) {
             SetWindowSubclass(child,hoverButton,1,0);
         }
         const auto old=previous.find(id);
-        if (old==previous.end() || old->second.label!=b.label ||
+        if (old==previous.end() || old->second.label!=b.label || old->second.accessiblePrefix!=b.accessiblePrefix ||
+            old->second.sessionId!=b.sessionId ||
             old->second.enabled!=b.enabled || old->second.style!=b.style) {
-            change(child,b.label);
+            // Include the stage or session in otherwise identical accessible names.
+            change(child,b.accessiblePrefix+b.label+(b.sessionId.empty()?Text{}:L" #"+b.sessionId.substr(0,8)));
             EnableWindow(child,b.enabled);
             InvalidateRect(child,nullptr,FALSE);
         }
@@ -281,6 +303,8 @@ inline void App::layout(Surface s,int width,int height,bool capture) {
     }
     place(portBox,245,216,83,22,page==Lan);
     place(proxyBox,415,396,width-475,22,page==Settings);
+    place(warmBox,width-258,362,197,22,buttons.count(WarmCpu)!=0);
+    EnableWindow(warmBox,buttons.count(WarmCpu) && canEditPolicy());
     EnableWindow(portBox,ready && !locked() && lan.is_object());
     EnableWindow(proxyBox,!busy() && get(scratch,"mode")=="proxy");
     int y = page==Logs ? 158 : 228;

@@ -21,11 +21,13 @@ class VoiceModel(BaseModel):
 
 
 class MMVC_Rest_VoiceChanger:
-    def __init__(self, voiceChangerManager: VoiceChangerManager):
+    def __init__(self, voiceChangerManager: VoiceChangerManager, *, register_routes=True):
         self.voiceChangerManager = voiceChangerManager
-        self.router = APIRouter()
-        self.router.add_api_route("/test", self.test, methods=["POST"])
-        self.router.add_api_route("/reset_audio", self.reset_audio, methods=["POST"])
+        self.router = None
+        if register_routes:
+            self.router = APIRouter()
+            self.router.add_api_route("/test", self.test, methods=["POST"])
+            self.router.add_api_route("/reset_audio", self.reset_audio, methods=["POST"])
 
         self.tlock = threading.Lock()
         self.stream_epoch = uuid4().hex
@@ -36,6 +38,7 @@ class MMVC_Rest_VoiceChanger:
         self.socket_owner = None
         self.legacy_until = 0
         self.writer_generation = 0
+        self.shared_active = False
         self.epoch_required = False
 
     @staticmethod
@@ -60,7 +63,7 @@ class MMVC_Rest_VoiceChanger:
         # Engine.IO polling and websocket upgrades can overlap. The namespace
         # SID, unlike a transport connection, identifies the same writer.
         with self.tlock:
-            if self.server_device_running() or writer_generation < self.writer_generation:
+            if self.shared_active or self.server_device_running() or writer_generation < self.writer_generation:
                 raise AudioStreamBusyError()
             self.writer_generation = writer_generation
             if self.socket_owner != sid:
@@ -75,6 +78,8 @@ class MMVC_Rest_VoiceChanger:
 
     def admit_writer(self, request):
         """Called under tlock, after parsing and any wait for the previous frame."""
+        if self.shared_active:
+            return False
         if request and request.headers.get("x-vcc-ipc") == "1":
             writer = int(request.headers.get("x-vcc-writer", "0"))
             if writer < self.writer_generation:

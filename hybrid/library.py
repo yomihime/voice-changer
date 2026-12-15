@@ -34,7 +34,7 @@ class Library(ModelLibrary):
         writer, lease = identity
         t = self.transport
         with t.lock:
-            require(writer > t.writer or (writer == t.writer and lease == t.lease), "stale_session", 409)
+            require(t.accepts(writer, lease), "stale_session", 409)
             require(writer > t.writer or not t.epoch, "busy", 409)
             t.writer, t.lease, t.epoch = writer, lease, None
             require(isinstance(data, dict) and data.get("op") in (

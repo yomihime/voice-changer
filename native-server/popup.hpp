@@ -12,6 +12,8 @@ struct Popup {
     bool tray=false,confirm=false,closing=false;
     int firstChoice=0;
     bool closePrompt=false,remember=false,exitSelected=false;
+    bool variantPrompt=false;
+    int selectedVariant=0;
     enum CloseRow { ToTray, ExitServer, Remember, CancelClose, ApplyClose, Dismiss };
     HICON logo{}; // Borrowed from the parent for the lifetime of this popup.
     int width=274,height=0,offset=0,count=0,initialFocus=0;
@@ -29,7 +31,7 @@ struct Popup {
     Popup(int scale,int lang,bool night):dpi(scale),language(lang),dark(night) {}
     ~Popup() { if (paper) DeleteObject(paper); if (face) DeleteObject(face); }
     int px(int unit) const { return MulDiv(unit,dpi,96); }
-    bool menu() const { return !closePrompt && body.empty(); }
+    bool menu() const { return !closePrompt && !variantPrompt && body.empty(); }
     Text local(const wchar_t* zh,const wchar_t* ja,const wchar_t* en) const {
         return language==0?zh:language==1?ja:en;
     }
@@ -60,6 +62,10 @@ struct Popup {
             width=484;
             height=344;
             count=int(items.size());
+        } else if (variantPrompt) {
+            count=int(items.size());
+            width=544;
+            height=130+(count-2)*76;
         } else if (menu()) {
             count=std::min(int(items.size()),std::clamp((limit-94)/40,1,10));
             width=274;
@@ -93,6 +99,11 @@ struct Popup {
             case Dismiss: return {base+i,text,width-50,11,32,32,DialogClose,true};
             }
         }
+        if (variantPrompt) {
+            if (i==count-1) return {base+i,text,width-172,height-56,152,40,Primary,true};
+            if (i==count-2) return {base+i,text,width-292,height-56,110,40,Outline,true};
+            return {base+i,text,20,64+i*76,width-40,70,selectedVariant==i?ChoiceOn:Choice,true};
+        }
         if (menu()) return {base+i,text,8,8+i*40,width-16,40,
                             text==current?MenuCurrent:MenuEntry,true};
         return {base+i,text,width-144-i*130,height-62,120,40,i?Outline:Primary,true};
@@ -124,7 +135,7 @@ struct Popup {
                 std::to_wstring(offset+count)+L"   /   "+std::to_wstring(items.size())+L"   ↓",
                 p.muted,13,500,DT_CENTER);
         if (capture) {
-            if (!menu() && !closePrompt) s.label(24,76,width-48,height-156,body,p.ink,15,400,DT_WORDBREAK);
+            if (!menu() && !closePrompt && !variantPrompt) s.label(24,76,width-48,height-156,body,p.ink,15,400,DT_WORDBREAK);
             for (int i=0;i<count;++i) {
                 auto b=row(i);
                 s.button(b,false,false,menu() ? (current.empty()?i==0:b.style==MenuCurrent) : !closePrompt && i==count-1);
@@ -184,6 +195,14 @@ struct Popup {
         return DefSubclassProc(child,msg,w,l);
     }
     void click(int i) {
+        if (variantPrompt) {
+            if (i==count-2) return finish(0);
+            if (i==count-1) return finish(selectedVariant+1);
+            InvalidateRect(GetDlgItem(window,base+selectedVariant),nullptr,FALSE);
+            selectedVariant=i;
+            InvalidateRect(GetDlgItem(window,base+i),nullptr,FALSE);
+            return;
+        }
         if (!closePrompt) return finish(offset+i+1);
         if (i==CancelClose || i==Dismiss) return finish(0);
         if (i==ApplyClose) return finish(exitSelected?2:1);
@@ -222,8 +241,8 @@ struct Popup {
         const int corner=px(tray?18:24);
         SetWindowRgn(hwnd,CreateRoundRectRgn(0,0,px(width)+1,px(height)+1,corner,corner),TRUE);
         auto module=GetModuleHandleW(nullptr);
-        initialFocus=confirm?1:0;
-        if (!menu() && !closePrompt) {
+        initialFocus=variantPrompt?selectedVariant:confirm?1:0;
+        if (!menu() && !closePrompt && !variantPrompt) {
             face=font(px(15),400,language);
             paper=CreateSolidBrush(rgb(Palette{dark}.paper));
             Text text;
@@ -317,6 +336,14 @@ struct Popup {
             press(Remember);
             press(ToTray);
             ok=ok && !remember && !exitSelected && row(ToTray).style==ChoiceOn;
+        }
+        if (variantPrompt) {
+            int initial=selectedVariant;
+            for (int i=0;i<count-2;++i) {
+                SendMessageW(GetDlgItem(dialog,base+i),BM_CLICK,0,0);
+                ok=ok && selectedVariant==i && row(i).style==ChoiceOn && !closing;
+            }
+            selectedVariant=initial;
         }
         DestroyWindow(dialog);
         return ok;

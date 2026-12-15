@@ -105,8 +105,7 @@ async def relay(ws, session, worker):
                 return
             if not stream.authenticate(json.loads(hello), session.token):
                 return
-        headers = {**endpoint.headers(), "x-vcc-control": "pcm-v1", "x-vcc-lease": session.lease_id,
-                   "x-vcc-writer": str(session.writer_generation)}
+        headers = {**endpoint.headers(), "x-vcc-control": "pcm-v1", **session.ipc_headers()}
         async with connect(
             f"ws://127.0.0.1:{endpoint.port}/_vcc/audio", additional_headers=headers,
             proxy=None, compression=None, max_size=MAX_PACKET, max_queue=1,

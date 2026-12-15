@@ -280,7 +280,7 @@ def prune_portable_runtime(portable):
 def application_files():
     """Allowlist application sources; never traverse user model/config folders."""
     files = [ROOT / "host" / name for name in
-             ("__init__.py", "__main__.py", "gateway.py", "pcm.py", "supervisor.py", "windows_job.py", "lan.py", "lan_admin.py")]
+             ("__init__.py", "__main__.py", "gateway.py", "sessions.py", "pcm.py", "supervisor.py", "windows_job.py", "lan.py", "lan_admin.py")]
     files.extend(ROOT / "server" / name for name in
                  ("MMVCServerSIO.py", "Exceptions.py", "GetModelInfo.py", "const.py", "vcc_worker.py",
                   "voice_changer/RVC/embedder/whisper/assets/mel_filters.npz"))

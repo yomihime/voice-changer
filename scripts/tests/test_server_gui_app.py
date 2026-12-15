@@ -182,6 +182,41 @@ class ServerUiTests(unittest.TestCase):
             self.wait_for(lambda: not window._workers)
             select.assert_called_once_with(window.data_root, "vcc", window._probe_engine)
 
+    def test_new_launcher_recommends_hybrid_and_puts_precision_in_client(self):
+        legacy = dict(path="legacy.zip", engine_id="vcc", version="1", error="")
+        hybrid = dict(path="hybrid.zip", engine_id="rvc-hybrid", version="1.4.0", error="",
+                      kind="engine", runtime_state="missing")
+        window, service = self.launcher_window(packages=[legacy, hybrid])
+        self.assertEqual(window.package_combo.currentData(), hybrid)
+        self.assertFalse(window.install_button.isEnabled())
+        self.assertTrue(window.recipe_button.isEnabled())
+        window.package_combo.setCurrentIndex(1)
+        self.assertTrue(window.install_button.isEnabled())
+        service.install.assert_not_called()
+        current = dict(engine_id="rvc-hybrid", version="1.4.0", hybrid_cuda=True, hybrid_precision=True,
+                       hybrid_profiles=["cpu", "cuda-all"])
+        state = service.components.return_value
+        state.update(**current, engines=[current])
+        window._show_components(state)
+        for language, phrase in enumerate(("五档", "5 段階", "five precision")):
+            window.language_combo.setCurrentIndex(language)
+            self.qt.processEvents()
+            self.assertEqual(window.package_combo.currentData(), legacy)
+            self.assertTrue(window.profile_row.isHidden())
+            self.assertFalse(window.profile_button.isEnabled())
+            self.assertIn(phrase, window.profile_note.text())
+            self.assertEqual(window.env_page.horizontalScrollBar().maximum(), 0)
+        current.update(hybrid_cuda=False)
+        window._show_components(state)
+        self.assertIn("CPU only", window.profile_note.text())
+        current.update(hybrid_profile_saved=True)
+        window._show_components(state)
+        self.assertTrue(window.profile_row.isVisible())
+        self.assertEqual(window.profile_combo.currentData(), "cpu")
+        window.profile_combo.setCurrentIndex(0)
+        self.assertEqual(window.profile_combo.currentData(), "auto")
+        self.assertTrue(window.profile_button.isEnabled())
+
     def test_hybrid_profiles_only_apply_while_stopped_and_active(self):
         from scripts import downloads, engines
         profiles = ["cpu", "cpu-compact", "ort", "cuda", "npu-vec"]
@@ -247,6 +282,42 @@ class ServerUiTests(unittest.TestCase):
             self.wait_for(lambda: not window._workers)
             self.assertTrue(window.profile_row.isHidden())
             self.assertFalse(window.profile_button.isEnabled())
+
+    def test_hybrid_install_confirmed_plan_handles_reused_runtime(self):
+        package = dict(path="hybrid.zip", kind="engine", engine_id="rvc-hybrid", version="1.3.0",
+                       error="", runtime_state="reused", hybrid_variant="cuda-only", hybrid_cuda=True)
+        plan = dict(path=package["path"], sha256="a" * 64, hybrid_variant="cuda-only",
+                    runtime_state="reused", runtime={"id": "installed"})
+        from scripts import offline
+        with patch.object(offline, "plan", return_value=plan), patch.object(gui, "MessageBox") as dialog:
+            window, service = self.launcher_window(packages=[package])
+            service.offline = offline
+            dialog.return_value.exec.return_value = True
+            window.install_button.click()
+            self.wait_for(lambda: not window._workers)
+            self.assertIn("ONNX Runtime CUDA", dialog.call_args.args[0])
+            self.assertIn(plan["sha256"], dialog.call_args.args[1])
+            service._activate.assert_called_once_with(window.root, window.data_root, plan)
+
+    def test_optional_runtime_selection_replans_before_explicit_download(self):
+        from scripts import recipes
+        package = dict(path="hybrid.zip", kind="engine", engine_id="rvc-hybrid", version="1.3.0",
+                       error="", runtime_state="reused", hybrid_variants=["cpu", "cuda-only"])
+        preview = dict(count=19, cached=0, download_bytes=150000000, ready=True, sha256="a" * 64,
+                       variant="cpu", hybrid_variants=["cpu", "cuda-only"])
+        selected = dict(preview, variant="cuda-only", download_bytes=198000000)
+        with patch.object(recipes, "plan", side_effect=[preview, selected]) as plan, \
+                patch.object(recipes, "fetch") as fetch, patch.object(gui, "MessageBox") as dialog:
+            window, service = self.launcher_window(packages=[package])
+            dialog.return_value.exec.return_value = False
+            with patch.object(window, "_choose_hybrid_runtime", return_value="cuda-only"):
+                window.recipe_button.click()
+                self.wait_for(lambda: not window._workers)
+            self.assertEqual(plan.call_args.kwargs["variant"], "cuda-only")
+            self.assertIn("198 MB", dialog.call_args.args[1])
+            self.assertIn("ONNX Runtime CUDA", dialog.call_args.args[1])
+            fetch.assert_not_called()
+            service.install.assert_not_called()
 
     def test_hybrid_recipe_has_no_torch_download_prompt(self):
         from scripts import recipes

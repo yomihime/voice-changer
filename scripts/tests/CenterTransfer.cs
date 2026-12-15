@@ -1,5 +1,6 @@
 // Test executable only. Trust the one ephemeral loopback fixture certificate.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Reflection;
@@ -14,11 +15,25 @@ class CenterTransfer {
         var task=(Task)method.Invoke(null,new object[]{url,output,size,network,cts.Token,report, Path.GetFullPath("part.tag")});
         task.GetAwaiter().GetResult();
     }
-    static int Main(string[] args) {
+    [STAThread] static int Main(string[] args) {
         try { return Run(args); }
         catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
     static int Run(string[] args) {
+        if(args[0]=="--engines") {
+            var center=typeof(Network).Assembly.GetType("VoiceChanger.Center");
+            var options=new Dictionary<string,string>{{"--action","engines"},{"--lang",args[1]}};
+            using(var form=(System.Windows.Forms.Form)Activator.CreateInstance(center,Directory.GetCurrentDirectory(),"server",options)) {
+                var target=center.GetProperty("Target",BindingFlags.Instance|BindingFlags.NonPublic);
+                var selector=(System.Windows.Forms.ComboBox)center.GetField("targets",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(form);
+                Console.WriteLine(target.GetValue(form,null));
+                for(int i=2;i<selector.Items.Count;i++) {
+                    selector.SelectedIndex=i;
+                    Console.WriteLine(target.GetValue(form,null));
+                }
+                return form.Visible?1:0;
+            }
+        }
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
         ServicePointManager.ServerCertificateValidationCallback=(sender,cert,chain,errors)=>
             Convert.ToBase64String(cert.GetRawCertData())==args[0];

@@ -57,6 +57,8 @@ struct Button {
     int x, y, w, h;
     Style style;
     bool enabled;
+    Text sessionId{};
+    Text accessiblePrefix{};
 };
 struct Surface {
     HDC dc;
@@ -149,6 +151,16 @@ struct Surface {
             g.DrawEllipse(&pen, 1, 1, 18, 18);
             g.DrawLine(&pen, 10, 9, 10, 14);
             g.DrawLine(&pen, 10, 5, 10, 6);
+            break;
+        case 7:
+            g.DrawRectangle(&pen,3,3,14,14);
+            g.DrawRectangle(&pen,7,7,6,6);
+            for (int j : {6,10,14}) {
+                g.DrawLine(&pen,j,0,j,3);
+                g.DrawLine(&pen,j,17,j,20);
+                g.DrawLine(&pen,0,j,3,j);
+                g.DrawLine(&pen,17,j,20,j);
+            }
             break;
         default:
             for (int i = 0; i < 5; ++i) {
@@ -298,9 +310,11 @@ inline void drawButton(const DRAWITEMSTRUCT& item,Button b,int dpi,int language,
     if (bitmap) DeleteObject(bitmap);
     if (buffer) DeleteDC(buffer);
 }
-inline Text pick(HWND window, const wchar_t* filter, bool save = false, bool certificate = false) {
+inline Text pick(HWND window, const wchar_t* filter, bool save = false, bool certificate = false,
+                 const Text& initial={}) {
     wchar_t file[32768]{};
     if (certificate) wcscpy_s(file,L"server.cer");
+    else if (initial.size()<std::size(file)) wcscpy_s(file,initial.c_str());
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof dialog;
     dialog.hwndOwner = window;

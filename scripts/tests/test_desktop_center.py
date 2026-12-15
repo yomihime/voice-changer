@@ -33,7 +33,7 @@ class DesktopCenter(unittest.TestCase):
         cls.center = desktop.compile_center(base, cls.key, "")
         csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
         cls.transfer = base / "Transfer.exe"
-        subprocess.run([str(csc), "/nologo", "/out:" + str(cls.transfer), "/r:" + str(cls.center),
+        subprocess.run([str(csc), "/nologo", "/out:" + str(cls.transfer), "/r:System.Windows.Forms.dll", "/r:" + str(cls.center),
                         Path(__file__).with_name("CenterTransfer.cs")], check=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
         stub = base / "Stub.cs"
@@ -86,6 +86,19 @@ class Stub {
         self.run_center("--action", "apply", "--app", app, "--root", self.root / app.title(),
                         "--archive", archive or package / desktop.APP[app],
                         "--index", index or package / "desktop.json", ok=ok)
+
+    def test_hidden_engine_selector_preserves_active_or_recommends_hybrid(self):
+        state = self.root / "state/active.json"
+        state.parent.mkdir()
+        for lang, current, expected in (("zh", None, "rvc-hybrid"), ("ja", {"version": "1"}, "vcc"),
+                                        ("en", {"engine_id": "rvc-official"}, "rvc-official")):
+            if current:
+                state.write_text(json.dumps(dict(current=current)))
+            files = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+            output = subprocess.check_output([self.transfer, "--engines", lang], cwd=self.root, timeout=15,
+                                             text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(output.splitlines(), [expected, "rvc-hybrid", "vcc", "rvc-official"])
+            self.assertEqual(files, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
 
     def test_upgrade_preserves_data_and_refuses_downgrade(self):
         self.apply(1)
