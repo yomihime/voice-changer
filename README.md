@@ -2,11 +2,11 @@
 
 <img src="scripts/server_gui/voice-changer.png" width="96" height="96" alt="Voice Changer Server">
 
-Windows 向けのリアルタイム変声アプリです。RVC の変換をローカルサーバーで実行します。用途に合わせて C++ 版または Tauri 版を選択してください。
+Windows 向けのリアルタイム変声アプリです。C++ 版では、自分の PC または LAN 上のサーバーで RVC モデルを使って声を変換できます。複数のウィンドウで同じサーバーを使う場合は、[共有モード](#shared-mode)を選んでください。
 
 ## はじめに
 
-Windows で両方のアプリを使う場合は、`voice-changer-desktop-windows-x64.zip` を書き込み可能な場所に展開し、同梱の `Start.bat` を開きます。クライアントとサーバー管理画面が開きます。初回はサーバーの「構成」で Python とエンジンを準備してください。RVC は VCC の Legacy が初期設定です。Official と [Hybrid](docs/hybrid.md) も選べます。ダウンロードは項目ごとに自分で開始します。
+Windows で両方のアプリを使う場合は、`voice-changer-desktop-windows-x64.zip` を書き込み可能な場所に展開し、同梱の `Start.bat` を開きます。クライアントとサーバー管理画面が開きます。初回はサーバーの「構成」で Python とエンジンを準備してください。新規セットアップでは [Hybrid](docs/hybrid.md) を最初に案内します。48 kHz の RVC v2 F0 ONNX に対応し、対応する CUDA 環境では品質と速度を 5 段階で選べます。OpenVINO が検出した GPU も、サーバーで許可すると選べます。PTH をそのまま使う場合は VCC（Legacy）または Official を選んでください。既に選んだエンジンは変更しません。ダウンロードは項目ごとに自分で開始します。
 
 [初回の準備・オフライン移行](docs/windows-setup.md#offline-launcher) ・ [片方だけ使う場合とアプリの更新](docs/desktop-updates.md)
 
@@ -37,13 +37,25 @@ git submodule update --init client/frontend
 
 **サーバー管理画面**　「クライアントを開く」でローカルのクライアントを起動できます。自動起動の設定は Python 版で利用できます。推論が止まったときは、[管理画面の使い方](docs/windows-setup.md#voice-changer-server-gui)に沿ってログと環境を確認し、必要に応じて Worker だけを再起動できます。
 
-**C++ 版**　ポータブル ZIP は書き込み可能な場所に展開して `VoiceChangerNative.exe` を実行します。ソースからの初回ビルドには Visual Studio の C++ ビルド環境が必要です。F5 で接続を確認し、「模型设置」でモデルを選んで F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md) ではバッファーの調整や RVC の埋め込み設定も説明しています。
+**C++ 版**　ポータブル ZIP は書き込み可能な場所に展開して `VoiceChangerNative.exe` を実行します。ソースからの初回ビルドには Visual Studio の C++ ビルド環境が必要です。F5 で接続を確認し、「模型设置」でモデルを選んで F6 で適用します。「实时变声」でマイクと出力先を確認してから変換を開始します。トレイに格納しても変声・録音は継続します。[操作ガイド](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/native/README.md) ではバッファーの調整や RVC の埋め込み設定も説明しています。
 
 **サーバー側の音声デバイス**　C++ 版の歯車から「サーバー接続と音声デバイス」を開きます。サーバー側で開始した音声はクライアント終了後も続きます。終了するには同じ画面から明示的に停止してください。
 
-**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/TAURI.md) も参照してください。
+**Tauri 版**　「音声設定」で実行デバイスを確認し、「Client Device」で入力・主出力・モニターを選んで「変換を開始」を押します。モニターの初期音量は 0 です。ファイル入力では再生終了後も「変換を停止」を押してください。[Tauri の起動オプション](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/TAURI.md) も参照してください。
 
-同じサーバーで複数のクライアントから同時に変声しないでください。クライアントを終了してもサーバーは動作を続けます。サーバーを止めるには、管理画面で停止するか、起動したコンソールで Enter を押します。
+クライアントを終了してもサーバーは動作を続けます。サーバーを止めるには、管理画面で停止するか、起動したコンソールで Enter を押します。
+
+<a id="shared-mode"></a>
+### 1 台のサーバーを複数人で使う
+
+C++ 版で変声を停止し、画面下の「専用」を「共有」に切り替えます。同じ PC で 2 つ目を開くときは「新しい共有ウィンドウ」を選びます。各ウィンドウで音程や入出力を設定し、リアルタイム変声またはファイル変換を開始してください。
+
+| エンジン | 共有できる範囲 | 接続先 |
+| --- | --- | --- |
+| [Hybrid](docs/hybrid.md#複数のクライアントで変声する) | 対応する ONNX モデルと推論設定を個別に選択 | 同じ PC、または共有を許可した LAN |
+| VCC（Legacy / Official）・独立版 Official RVC | CUDA で読み込み済みの同じ PTH モデル | 同じ PC |
+
+共有は最大 5 件です。処理が追いつかない場合は新しい接続を制限します。専用モードやサーバー側の音声デバイスと同時には使えません。[準備と接続できないときの確認事項](docs/windows-setup.md#shared-rvc) を参照してください。
 
 ### 日本語表示に切り替える
 

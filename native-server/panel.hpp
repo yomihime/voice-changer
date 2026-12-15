@@ -6,16 +6,17 @@
 
 namespace vc {
 enum Action {
-    Panel=1, Components, Logs, Settings, About, Lan,
+    Panel=1, Components, Logs, Settings, About, Lan, Sharing, Policy,
     Toggle=10, Retry, WorkerStop, Restart, Refresh, Folder, GoComponents,
     PythonFile, PythonDownload, PythonLocal, Install, Rollback, SelectEngine,
     RemoveEngine, Import, Export, Fetch, Uv, Weight, Network, Save, Language,
     Theme, CloseMode, Mode, PythonSource, UvSource, IndexSource, ShowHostLog,
     ShowActions, ProjectLicense, Notices, Cancel, Repair, Hide, Quit, Restore,
-    OpenClient, ManageApps, CheckUpdates, GetEngine, HybridProfile,
+    OpenClient, ManageApps, CheckUpdates, GetEngine, GoPolicy,
     MinimizeWindow, MaximizeWindow, ClosePanel, LanMode, LanIp, DeviceAccess,
     SaveLan, RevertLan, CopyAddress, CopyPair, RotatePair, DisconnectLan, GoLan, Certificate,
-    QuickLanguage
+    QuickLanguage, SharedLimit, SharedLan, SharedStop, SharedLast=SharedStop+4,
+    VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, ShareLoad
 };
 enum class CloseAction { Ask, Tray, Exit };
 inline const Args languages{L"简体中文",L"日本語",L"English"};
@@ -55,7 +56,7 @@ struct App {
     desktop::Peer client=desktop::Peer::Missing;
     ULONGLONG nextProbe=0;
     fs::path bin, prefs, work;
-    HWND win{}, portBox{}, proxyBox{}, memo{};
+    HWND win{}, portBox{}, proxyBox{}, warmBox{}, memo{};
     HBRUSH brush{};
     HFONT face{};
     HICON smallIcon{}, largeIcon{};
@@ -71,6 +72,9 @@ struct App {
     Json state, doctor, engines, packages, net, scratch;
     Json lan;
     Text lanIp;
+    HybridLaunch inference;
+    Json savedPolicy;
+    bool damagedPreferences=false;
     bool remoteDevice = false, overrideActive = false;
     Host host;
     std::shared_ptr<Monitor> monitor;
@@ -100,6 +104,13 @@ struct App {
         case Settings: return tr(L"设置",L"設定",L"Settings");
         case About: return tr(L"关于",L"情報",L"About");
         case Lan: return tr(L"局域网",L"ネットワーク",L"Network");
+        case Sharing: return tr(L"共享会话",L"共有セッション",L"Sessions");
+        case Policy: return tr(L"推理策略",L"推論ポリシー",L"Inference");
+        case ShareLoad: return tr(L"共享负载",L"負荷を共有",L"Share load");
+        case CudaGraph: return tr(L"CUDA Graph 加速",L"CUDA Graph 高速化",L"CUDA Graph acceleration");
+        case SharedLimit: return tr(L"上限",L"上限",L"Limit");
+        case SharedLan: return tr(L"局域网共享",L"LAN 共有",L"LAN sharing");
+        case SharedStop: return tr(L"停止会话",L"セッションを停止",L"Stop session");
         case MinimizeWindow: return tr(L"最小化",L"最小化",L"Minimize");
         case MaximizeWindow: return IsZoomed(win) ? tr(L"还原",L"元に戻す",L"Restore") :
             tr(L"最大化",L"最大化",L"Maximize");
@@ -127,7 +138,6 @@ struct App {
         case Export: return tr(L"导出离线包",L"オフライン出力",L"Export bundle");
         case Rollback: return tr(L"回退",L"元に戻す",L"Roll back");
         case SelectEngine: return tr(L"切换",L"切り替え",L"Switch");
-        case HybridProfile: return tr(L"推理配置",L"推論設定",L"Profile");
         case RemoveEngine: return tr(L"卸载",L"削除",L"Uninstall");
         case Cancel: return tr(L"取消",L"キャンセル",L"Cancel");
         case Quit: return tr(L"退出并停止自有服务",L"自分のサーバーを停止して終了",L"Quit and stop owned server");
@@ -183,23 +193,59 @@ struct App {
         return L"https://" + field(config,"ip") + L":" + field(config,"port");
     }
     void lanAction(int id);
+    bool isHybrid() const {return get(component(),"engine_id")=="rvc-hybrid";}
+    bool hasPolicy() const {return isHybrid() && get(component(),"hybrid_policy_version")==1;}
+    bool hasCuda() const {return get(component(),"hybrid_cuda")==true;}
+    bool hasPrecision() const {return hasPolicy() && hasCuda() && get(component(),"hybrid_precision")==true;}
+    bool hasOvGpu() const {return hasPolicy() && get(component(),"hybrid_ov_gpu")==true;}
+    HybridLaunch defaultPolicy() const {
+        HybridLaunch value;
+        value.graph=hasPrecision();
+        if (hasOvGpu()) value.ovGpu=L"111";
+        return value;
+    }
+    Text hybridVariant() const {return field(component(),"hybrid_variant");}
+    bool hasStageOptions() const {return hasPolicy() && get(component(),"hybrid_stage_options")==true;}
+    bool wholeCudaOnly() const {return hybridVariant()==L"cuda-only" && !hasStageOptions();}
+    HybridLaunch packagePolicy() const {
+        auto result=inference.forPackage(hasCuda(),hybridVariant(),hasStageOptions());
+        if (!hasOvGpu()) result.ovGpu.clear();
+        return result;
+    }
+    Text invalidPolicy() const;
+    Text variantName(const Text& variant) const;
+    bool canEditPolicy() const {return ready && hasPolicy() && !locked() && !damagedPreferences;}
+    Text repairPreferences() const {
+        return tr(L"无法读取偏好设置。请修复 settings.json 后重新打开服务端。",
+                  L"設定を読み込めません。settings.json を修復してサーバー画面を開き直してください。",
+                  L"Cannot read preferences. Repair settings.json and reopen the server panel.");
+    }
+    void policyAction(int id);
+    void drawPolicy(Surface s,int x,int w);
+    bool preparePolicy(HybridLaunch& launch);
+    void sharingAction(int id);
+    void drawSharing(Surface s, int x, int w, int bottom);
+    void button(int id, int x, int y, int w, Style style = Outline, bool enable = true,
+                Text text = {}, int h = 40) {
+        buttons[id] = {id, text.empty() ? name(id) : text, x,y,w,h,style,enable};
+    }
     const Json& component() const {
         for (auto& row : engines)
             if (get(row,"active") == true) return row;
         return get(doctor,"component");
     }
-    Args profiles() const {
-        Args options;
-        const auto& current = component();
-        if (get(current,"engine_id") == "rvc-hybrid")
-            for (auto& value : get(current,"hybrid_profiles"))
-                if (value.is_string()) options.push_back(wide(value.get<std::string>()));
-        return options;
-    }
     Text hybridNote() const {
-        return tr(L"仅支持客户端音频。CUDA 需兼容设备和驱动，NPU 仅供开发。",
-                  L"入出力はクライアント側です。CUDA は対応機器が必要です。NPU は開発用です。",
-                  L"Client audio only. CUDA requires compatible hardware. NPU is for development only.");
+        if (!hasPolicy())
+            return tr(L"请更新 Hybrid 引擎和启动器以支持推理策略。",
+                      L"推論ポリシーを使うには Hybrid とランチャーを更新してください。",
+                      L"Update Hybrid and the launcher to use inference policies.");
+        if (hasPrecision())
+            return tr(L"在「推理策略」中允许全程 CUDA 并开启 CUDA Graph，即可在客户端选择五档精度。",
+                      L"全段階の CUDA と CUDA Graph を許可すると、端末で精度を 5 段階から選べます。",
+                      L"Allow CUDA for all stages and enable CUDA Graph for five precision options in the client.");
+        return tr(L"在「推理策略」中允许设备。各客户端自行选择推理路线。",
+                  L"「推論ポリシー」でデバイスを許可し、実行方法は各クライアントで選択します。",
+                  L"Allow devices in Inference. Each client chooses its own route.");
     }
     bool ask(const Text& prompt) {
         Popup popup(dpi,language,dark);
@@ -257,6 +303,29 @@ struct App {
                 tr(L"总是退出服务端",L"常に終了",L"Always quit Server")};
     }
     void loadPreferences(const Json& saved) {
+        damagedPreferences=!saved.is_object();
+        savedPolicy=get(saved,"hybridPolicy");
+        inference={};
+        if (damagedPreferences || saved.contains("hybridPolicy")) {
+            inference.policy=field(savedPolicy,"policy");
+            if (savedPolicy.is_object() && savedPolicy.contains("ovGpu")) {
+                inference.ovGpu=field(savedPolicy,"ovGpu");
+                if (inference.ovGpu.empty()) inference.ovGpu=L"000";
+            }
+            inference.metrics=get(savedPolicy,"metrics")==true;
+            inference.warmCpu=get(savedPolicy,"warmCpu")==true;
+            inference.warmCuda=get(savedPolicy,"warmCuda")==true;
+            inference.warmAll=get(savedPolicy,"warmAll")==true;
+            inference.graph=get(savedPolicy,"graph")==true;
+            if (!get(savedPolicy,"policy").is_string() || !inference.valid() ||
+                !inference.setSlots(field(savedPolicy,"warmSlots"))) {
+                // Invalid persisted permissions must never expand to the defaults.
+                inference={};
+                inference.policy=L"000";
+                savedPolicy=Json::object(); // A repaired policy must be written even if all devices are selected.
+            }
+        }
+        change(warmBox,inference.slots);
         if (get(saved,"language").is_number_unsigned() && get(saved,"language") <= 2) language=saved["language"];
         if (get(saved,"theme").is_number_unsigned() && get(saved,"theme") <= 2) theme=saved["theme"];
         // The old nativeTray flag was written even without an explicit choice.
@@ -266,7 +335,7 @@ struct App {
     bool savePreference(const char* key,const Json& value) {
         try {
             auto saved=read(prefs);
-            if (fs::exists(prefs) && !saved.is_object()) throw std::runtime_error("Invalid preferences");
+            if (!saved.is_object()) throw std::runtime_error("Invalid preferences");
             saved[key]=value;
             write(prefs,saved);
             return true;
@@ -322,7 +391,7 @@ struct App {
         brush = CreateSolidBrush(rgb(Palette{dark}.paper));
         HFONT old = face;
         face = font(MulDiv(15, dpi, 96), 400, language);
-        for (auto box : {memo, portBox, proxyBox}) {
+        for (auto box : {memo, portBox, proxyBox, warmBox}) {
             SendMessageW(box, WM_SETFONT, WPARAM(face), TRUE);
             SetWindowSubclass(box,Popup::editMenu,1,language+(dark?4:0));
         }
@@ -354,6 +423,9 @@ struct App {
         };
         portBox = edit(ES_NUMBER, L"");
         proxyBox = edit(ES_AUTOHSCROLL, L"");
+        warmBox = edit(ES_AUTOHSCROLL, L"");
+        SendMessageW(warmBox, EM_SETLIMITTEXT, 64, 0);
+        SendMessageW(warmBox, EM_SETCUEBANNER, TRUE, LPARAM(L"10, 12, 15"));
         memo = edit(ES_READONLY | ES_MULTILINE | WS_VSCROLL | ES_AUTOVSCROLL, L"");
         SendMessageW(portBox, EM_SETLIMITTEXT, 5, 0);
         SendMessageW(proxyBox, EM_SETLIMITTEXT, 512, 0);
@@ -369,7 +441,7 @@ struct App {
         auto uiRoot = data == cli.root / ".runtime/offline" ? cli.root : data;
         prefs = uiRoot / ".runtime/server-gui/settings.json";
         work = data / "state/native";
-        auto saved = test ? Json() : read(prefs);
+        auto saved = test ? Json::object() : read(prefs);
         loadPreferences(saved);
         if (int p = portOf(field(saved, "port"))) port = p;
         if (overridePort) { port = overridePort; overrideActive = true; }
@@ -403,6 +475,7 @@ struct App {
     }
     void showChecks(Json j) {
         // A damaged Worker must never hide the tools used to replace it.
+        const bool useDefaults=savedPolicy.is_null() && inference.settings()==defaultPolicy().settings();
         runtime = field(j["version"],"runtime");
         ready = true;
         repairing = false;
@@ -414,6 +487,7 @@ struct App {
             work = cli.data / "state/native";
         }
         engines = get(j["engines"],"engines");
+        if (useDefaults) inference=defaultPolicy();
         packages = get(j["scan"],"packages");
         loadLan(get(j["lan"],"lan"));
         if (!hostReady) {
@@ -476,6 +550,18 @@ struct App {
             else check();
         });
     }
+    Text suggestedZip(bool dependencies) const {
+        // vcctl orders the local catalog by active engine, or Hybrid on a fresh install.
+        for (auto& item:packages) {
+            const auto path=field(item,"path");
+            if (!field(item,"error").empty() || get(item,"kind")=="runtime" ||
+                _wcsicmp(fs::path(path).extension().c_str(),L".zip")) continue;
+            if (dependencies && get(item,"runtime_state")!="missing" && get(item,"hybrid_variants").empty())
+                continue;
+            return path;
+        }
+        return {};
+    }
     void install(const Text& package) {
         auto path = work / (uuid() + L".plan");
         run(name(Install), [c=cli,path,package] {
@@ -483,11 +569,15 @@ struct App {
         }, [this,path](Json j) {
             auto& p = j["plan"];
             auto engine = field(p,"engine_id",L"vcc");
+            const auto variant = field(p,"hybrid_variant");
+            auto components = variantName(variant);
+            if (components.empty()) components = variant;
+            if (!components.empty()) components += L"\n";
             bool update = std::any_of(engines.begin(),engines.end(),[&](const Json& row) {
                 return field(row,"engine_id") == engine;
             });
             Text desc = (update ? tr(L"更新引擎",L"エンジンを更新",L"Update engine") : name(Install)) +
-                L" ?\n\n" + field(p,"path") + L"\n" + engine + L"   " + field(p,"version") +
+                L" ?\n\n" + components + field(p,"path") + L"\n" + engine + L"   " + field(p,"version") +
                 L"   ·   " + field(p,"size") + L" bytes\nSHA-256  " + field(p,"sha256") +
                 L"\n\nRuntime   " + field(p,"runtime_state") + L"\n" + field(get(p,"runtime"),"path") +
                 L"\n" + field(get(p,"runtime"),"sha256") + L"\n\n" + rows(j["missing_resources"]);
@@ -498,31 +588,12 @@ struct App {
                 });
         });
     }
+    void variantChoices(Popup& popup,const Args& variants) const;
+    Text recipePrompt(const Json& plan,const Text& zip,const Text& variant) const;
+    void planRecipe(const Text& zip,const Text& variant={},const Text& digest={});
     void recipe() {
-        Text zip = pick(win, zipFilter);
-        if (zip.empty()) return;
-        auto path = work / (uuid() + L".recipe");
-        run(name(Fetch), [c=cli,zip,path] {
-            return c.call({L"recipes",L"plan",L"--package",zip,L"--out",path.native()});
-        }, [this,path,zip](Json j) {
-            auto& p = j["plan"];
-            if (get(p,"ready") != true) {
-                note(tr(L"需要本地文件，详见日志。",L"ローカルファイルが必要です。ログを確認してください。",L"Local files required. See Logs.") + L"\n" +
-                    summary(get(p,"unresolved")) + L"\n" + summary(get(p,"local_required")), true);
-                return;
-            }
-            auto sources = L"PyPI   " + field(p,"source_id");
-            if (get(p,"engine") != "rvc-hybrid") sources += L"   +   PyTorch CUDA";
-            if (!ask(name(Fetch) + L" ?\n\n" + zip + L"\n" + field(p,"count") + L" wheels   ·   " +
-                    field(p,"download_bytes") + L" bytes\n" + sources +
-                    L"\n" + field(p,"mode"))) { note(name(Cancel)); return; }
-            command(Fetch,{L"recipes",L"fetch",L"--package",zip,L"--plan",path.native()},true,
-                [this](Json receipt) {
-                    auto package = field(receipt,"package");
-                    note(package);
-                    install(package);
-                });
-        });
+        Text zip=pick(win,zipFilter,false,false,suggestedZip(true));
+        if (!zip.empty() && !locked()) planRecipe(zip);
     }
     void resource(int id) {
         bool uv = id == Uv;

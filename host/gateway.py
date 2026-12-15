@@ -1,19 +1,19 @@
 """Loopback-only Host API and the VCC compatibility transport."""
 
 import asyncio
-from contextlib import contextmanager
-import secrets
+import re
 import time
 
 import httpx
 from starlette.datastructures import Headers
 from starlette.requests import ClientDisconnect, Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from .pcm import Stream, relay
+from .sessions import AudioSession, MODEL_TIMEOUT, SharedSessions, error, inference_load
 
 
 HOP = {
@@ -31,112 +31,13 @@ def forward(headers):
             if k.lower() not in skip and not k.lower().startswith(b"x-vcc-")]
 
 
-def error(code, status):
-    return JSONResponse({"error": {"code": code, "source": "host"}}, status_code=status)
-
-
-class AudioSession:
-    """One per Worker. All admission decisions run on the Host's event loop.
-
-    A transfer can outlast the idle timeout. Only count idle time after
-    completion, including when a client cancels and immediately releases.
-    Legacy REST clients have no stop message. They keep their original epoch
-    semantics with each other and reserve the channel between audio blocks.
-    """
-
-    idle_seconds = 12
-
-    def __init__(self, endpoint):
-        self.endpoint = endpoint
-        self.token = None
-        self.remote = False
-        self.deadline = 0
-        self.active = 0
-        self.library_active = False
-        self.closing = False
-        self.changing = False
-        self.stream = None
-        self.transport = None
-        self.binding = object()
-        self.frame_active = False
-        self.legacy_socket = None
-        self.legacy_http = False
-        self.writer_generation = 0
-
-    def expire(self):
-        if not self.active and self.deadline <= time.monotonic() and (self.deadline or self.token):
-            self.token = None
-            self.deadline = 0
-            self.legacy_socket = None
-            self.legacy_http = False
-            self.writer_generation += 1
-            self.invalidate()
-
-    def invalidate(self):
-        self.stream = None
-        self.transport = None
-        self.binding = object()
-        self.frame_active = False
-
-    @property
-    def busy(self):
-        self.expire()
-        return bool(self.active or self.deadline)
-
-    def acquire(self, *, remote=False):
-        if self.busy:
-            return error("session_busy", 409)
-        self.remote = remote
-        self.token = secrets.token_hex(32)
-        self.writer_generation += 1
-        self.lease_id = secrets.token_hex(16)
-        self.deadline = time.monotonic() + self.idle_seconds
-        self.closing = False
-        return JSONResponse({"token": self.token}, headers={"Cache-Control": "no-store"})
-
-    def owns(self, headers):
-        self.expire()
-        return self.token is not None and not self.closing and headers.getlist("x-vcc-session") == [self.token]
-
-    def release(self):
-        self.closing = True
-        self.invalidate()
-        self.deadline = 0
-        self.expire()
-        return JSONResponse({"released": True})
-
-    @contextmanager
-    def transfer(self, *, audio, library=False, changing=False, frame=False):
-        self.active += 1
-        if changing:
-            self.changing = True
-            self.invalidate()
-        if library:
-            self.library_active = True
-        binding = self.binding
-        if frame:
-            self.frame_active = True
-        try:
-            yield
-        finally:
-            if frame and binding is self.binding:
-                self.frame_active = False
-            if changing:
-                self.changing = False
-            if library:
-                self.library_active = False
-            self.active -= 1
-            if self.token and self.closing:
-                self.expire()
-            elif audio and binding is self.binding:
-                self.deadline = time.monotonic() + self.idle_seconds
-
-
 SESSION_WRITES = {
     "/api/v1/session/" + name: b"/" + name.encode()
     for name in ("reset_audio", "test", "update_settings", "update_model_info")
 }
 MODEL_ROUTE = b"/_vcc/models"
+COVER_ROUTE = re.compile(r"/api/v1/cover/(0|[1-9][0-9]?|[1-4][0-9]{2})")
+MAX_COVER = 4 * 1024 * 1024
 SESSION_WRITES["/api/v1/session/models"] = MODEL_ROUTE
 
 
@@ -145,24 +46,41 @@ class Gateway:
         self.worker = supervisor
         self.client = client
         self.session = AudioSession(supervisor.endpoint)
+        self.shared = SharedSessions(supervisor, client, self.session)
         self.lan = self.lan_control = None
         self.authorities = {f"{name}:{supervisor.config.port}" for name in ("localhost", "127.0.0.1")}
         if supervisor.config.port == 80:
             self.authorities.update(("localhost", "127.0.0.1"))
         self.origins = {f"{scheme}://{host}" for scheme in ("http", "https") for host in self.authorities}
 
+    @property
+    def hybrid(self):
+        return bool(self.worker.manifest and self.worker.manifest["engine_id"] == "rvc-hybrid")
+
     def current_session(self):
         if self.session.endpoint is not self.worker.endpoint:
             self.session = AudioSession(self.worker.endpoint)
+            self.shared = SharedSessions(self.worker, self.client, self.session,
+                                         limit=self.shared.limit, lan_enabled=self.shared.lan_enabled)
         self.session.expire()
         return self.session
 
-    def snapshot(self, *, local=True):
+    async def reap_idle(self):
+        while True:
+            await asyncio.sleep(1)
+            await self.shared.sweep()
+
+    def snapshot(self, *, local=True, owner=None, admin=True):
         snapshot = self.worker.snapshot()
-        session = self.current_session()
+        session = owner or self.current_session()
         device = snapshot.get("server_device") or {}
         owns_audio = any(device.get(k) for k in ("requested", "active", "ownsAudio"))
-        state = {"version": 1, "busy": session.busy or owns_audio}
+        state = {"version": 1, "busy": session.busy or owns_audio or bool(self.shared.lanes)}
+        state.update(self.shared.describe(snapshot, local=local, admin=admin))
+        if self.hybrid and snapshot["worker"]["telemetry_fresh"]:
+            load = inference_load(self.worker.telemetry)
+            if load is not None:
+                state["load"] = load
         if local and "pcm_v1" in snapshot["capabilities"]:
             stream = session.stream
             state.update(binary_pcm=True, transport=session.transport, metrics=(
@@ -185,16 +103,26 @@ class Gateway:
         path = scope["path"]
         endpoint = self.worker.endpoint
         session = self.current_session()
+        remote = "lan" in scope
+        if "x-vcc-session" in headers and (not remote or self.hybrid):
+            owner = self.shared.owner(headers)
+            if owner is not None and owner.remote == remote:
+                session = owner
+            elif not session.owns(headers) or (session.remote != remote and self.hybrid):
+                # Never downgrade a revoked lease to a tokenless legacy write.
+                if websocket:
+                    return await send({"type": "websocket.close", "code": 1008})
+                return await error("session_expired", 409)(scope, receive, send)
         if websocket:
             ws = WebSocket(scope, receive, send)
             if path == "/api/v1/events":
-                return await self.events(ws)
+                return await self.events(ws, admin="x-vcc-session" not in headers)
             if path == "/api/v1/audio":
                 return await relay(ws, session, self.worker)
             if path.rstrip("/") == "/socket.io" and endpoint:
                 if "socket_io" not in self.worker.capabilities:
                     return await ws.close(code=1008)
-                if session.token or session.legacy_socket or session.frame_active or session.legacy_http:
+                if self.shared.lanes or session.token or session.legacy_socket or session.frame_active or session.legacy_http:
                     return await ws.close(code=1008)
                 session.legacy_socket = ws
                 session.deadline = time.monotonic() + session.idle_seconds
@@ -210,6 +138,8 @@ class Gateway:
             route = SESSION_WRITES[path]
             if not session.owns(headers):
                 response = error("session_expired", 409)
+            elif session.lane is not None and route in (MODEL_ROUTE, b"/update_model_info"):
+                response = error("shared_read_only", 409)
             elif route == b"/test" and session.transport == "pcm-v1":
                 response = error("transport_mismatch", 409)
             elif "x-vcc-transport" in headers and (
@@ -233,21 +163,22 @@ class Gateway:
                         return await self.reset_binary(request, send, session)
                     if route == b"/reset_audio":
                         session.transport = "http"
-                    return await self.proxy(request, send, endpoint, route)
+                    return await self.proxy(request, send, endpoint, route, session=session)
         elif path.startswith("/api/v1/"):
-            response = await self.api(request)
+            response = await self.api(request, session)
         elif path.startswith("/_vcc/"):
             response = error("not_found", 404)
         elif not endpoint:
             response = error("worker_unavailable", 503)
+        elif session.lane is not None and request.method == "GET" and path == "/info":
+            return await self.proxy(request, send, endpoint, b"/info", session=session)
         else:
             return await self.proxy(request, send, endpoint)
         await response(scope, receive, send)
 
     async def reset_binary(self, request, send, session):
         endpoint = session.endpoint
-        headers = {**endpoint.headers(), "x-vcc-lease": session.lease_id, "x-vcc-transport": "pcm-v1",
-                   "x-vcc-writer": str(session.writer_generation)}
+        headers = {**endpoint.headers(), "x-vcc-transport": "pcm-v1", **session.ipc_headers()}
         try:
             upstream = await self.client.send(httpx.Request(
                 "POST", f"http://127.0.0.1:{endpoint.port}/reset_audio", headers=headers, json={}))
@@ -264,14 +195,49 @@ class Gateway:
             response = error("worker_transport", 502)
         await response(request.scope, request.receive, send)
 
-    async def api(self, request):
+    async def api(self, request, session):
         path = request.scope["path"]
+        if request.method == "GET" and path.startswith("/api/v1/cover/"):
+            match = COVER_ROUTE.fullmatch(path)
+            if (not self.hybrid or not match or request.scope["query_string"]
+                    or request.scope["raw_path"] != path.encode("ascii")):
+                return error("not_found", 404)
+            return await self.cover(request, session, match[1])
+        # Host controls are separate from audio leases. A shared client (or
+        # a stale session) must never send a stop/restart to the whole pool.
+        if (request.method == "POST" and "x-vcc-session" in request.headers
+                and (path.startswith("/api/v1/worker/") or path == "/api/v1/lan/control"
+                     or path.startswith("/api/v1/shared/"))):
+            return error("host_control_required", 403)
+        if request.method == "POST" and path.startswith("/api/v1/shared/"):
+            if "lan" in request.scope:
+                return error("host_control_required", 403)
+            if request.headers.getlist("x-vcc-instance") != [self.worker.config.instance_id]:
+                return error("instance_mismatch", 409)
+            if not self.shared.pool(self.worker.snapshot()):
+                return error("shared_unavailable", 409)
+            config = re.fullmatch(r"/api/v1/shared/config/([1-5])/([01])", path)
+            limit = re.fullmatch(r"/api/v1/shared/limit/([1-5])", path)
+            lan = re.fullmatch(r"/api/v1/shared/lan/([01])", path)
+            stop = re.fullmatch(r"/api/v1/shared/stop/([a-f0-9]{32})", path)
+            if config:
+                failure = await self.shared.configure(int(config[1]), config[2] == "1")
+            elif limit:
+                failure = await self.shared.configure(int(limit[1]), self.shared.lan_enabled)
+            elif lan:
+                failure = await self.shared.configure(self.shared.limit, lan[1] == "1")
+            elif stop:
+                failure = await self.shared.stop(stop[1])
+            else:
+                return error("invalid_control", 400)
+            return failure or JSONResponse(self.snapshot(), status_code=202, headers={"Cache-Control": "no-store"})
         if request.method == "POST" and path == "/api/v1/lan/control" and self.lan_control and self.lan:
             return await self.lan_control.handle(request, self.lan)
         if request.method == "GET" and path in (
             "/api/v1/hello", "/api/v1/status", "/api/v1/engines"
         ):
-            snapshot = self.snapshot(local="lan" not in request.scope)
+            snapshot = self.snapshot(local="lan" not in request.scope, owner=session,
+                                     admin="x-vcc-session" not in request.headers)
             if "lan" in request.scope:
                 snapshot["lan"] = request.scope["lan"]
                 snapshot["model_management"] = None
@@ -281,6 +247,8 @@ class Gateway:
                         name for name in item["capabilities"]
                         if name == "client_device" or (name == "server_device" and snapshot["lan"]["server_device_control"])
                     ]
+            if session.lane is not None and not path.endswith("/engines"):
+                return await self.shared.status(session, snapshot)
             if path.endswith("/engines"):
                 snapshot = {"engines": snapshot["engines"]}
             return JSONResponse(snapshot, headers={"Cache-Control": "no-store"})
@@ -290,11 +258,28 @@ class Gateway:
             if (request.headers.getlist("x-vcc-instance") != [self.worker.config.instance_id]
                     or request.headers.getlist("x-vcc-generation") != [str(self.worker.generation)]):
                 return error("instance_mismatch", 409)
+            profiles = request.headers.getlist("x-vcc-profile")
+            if "x-vcc-mode" in request.headers or "x-vcc-slot" in request.headers or profiles:
+                if request.headers.getlist("x-vcc-mode") != ["shared-v1"]:
+                    return error("unsupported_session_mode", 400)
+                if len(profiles) > 1:
+                    return error("shared_profile", 409)
+                slots = request.headers.getlist("x-vcc-slot")
+                if slots and (len(slots) != 1 or not 1 <= len(slots[0]) <= 3 or not slots[0].isascii()
+                              or not slots[0].isdecimal() or int(slots[0]) >= 500 or str(int(slots[0])) != slots[0]):
+                    return error("invalid_slot", 400)
+                return await self.shared.acquire(int(slots[0]) if slots else None, remote="lan" in request.scope,
+                                                 profile=profiles[0] if profiles else None)
+            if self.shared.lanes:
+                return error("session_busy", 409)
             return self.session.acquire(remote="lan" in request.scope)
         if request.method == "POST" and path == "/api/v1/session/release":
-            if not self.session.owns(request.headers):
+            if not session.owns(request.headers):
                 return error("session_expired", 409)
-            return self.session.release()
+            response = session.release()
+            if session.lane is not None:
+                await self.shared.retire(session)
+            return response
         if request.method == "POST" and path in (
             "/api/v1/worker/start", "/api/v1/worker/stop", "/api/v1/worker/restart"
         ):
@@ -306,7 +291,37 @@ class Gateway:
             return JSONResponse(self.snapshot(), status_code=202)
         return error("unsupported", 404)
 
-    async def events(self, ws):
+    async def cover(self, request, session, slot):
+        # Resolve the slot in the Worker. Neither a file name nor a client
+        # header is part of this private request, even for a paired preview.
+        endpoint = session.endpoint
+        if not endpoint:
+            return error("worker_unavailable", 503)
+        headers = {**endpoint.headers(), "x-vcc-control": "cover"}
+        try:
+            url = f"http://127.0.0.1:{endpoint.port}/_vcc/cover/{slot}"
+            async with self.client.stream("GET", url, headers=headers, timeout=5) as reply:
+                if reply.status_code != 200:
+                    return error("not_found", 404)
+                content = bytearray()
+                async for chunk in reply.aiter_bytes():
+                    if len(content) + len(chunk) > MAX_COVER:
+                        return error("invalid_cover", 502)
+                    content.extend(chunk)
+        except httpx.HTTPError:
+            return error("worker_transport", 502)
+        if self.worker.endpoint is not endpoint:
+            return error("worker_changed", 409)
+        if "lan" in request.scope and not request.scope["paired"]():
+            return error("unauthorized", 401)
+        if "x-vcc-session" in request.headers and not session.owns(request.headers):
+            return error("session_expired", 409)
+        if not content:
+            return error("not_found", 404)
+        return Response(bytes(content), media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    async def events(self, ws, *, admin):
         await ws.accept()
         sequence = 0
         try:
@@ -314,12 +329,12 @@ class Gateway:
                 sequence += 1
                 async with asyncio.timeout(3):
                     await ws.send_json({"sequence": sequence, "time": time.time(),
-                                        "status": self.snapshot()})
+                                        "status": self.snapshot(admin=admin)})
                 await asyncio.sleep(.5)
         except (WebSocketDisconnect, TimeoutError, OSError):
             return
 
-    async def proxy(self, request, send, endpoint, route=None):
+    async def proxy(self, request, send, endpoint, route=None, *, session=None):
         # Fixed destination, no environment proxy, redirects, cookie jar replay
         # or automatic retries. Stream large model uploads and responses.
         scope = request.scope
@@ -328,7 +343,8 @@ class Gateway:
             raw += b"?" + scope["query_string"]
         headers = forward(scope["headers"])
         headers.extend((k.encode(), v.encode()) for k, v in endpoint.headers().items())
-        headers.append((b"x-vcc-writer", str(self.session.writer_generation).encode()))
+        session = session or self.session
+        headers.append((b"x-vcc-writer", str(session.writer_generation).encode()))
         if route is not None and "lan" in scope and not scope["lan"]["server_device_control"]:
             # Add this only after stripping all user-provided x-vcc-* headers.
             # The Worker must recheck ownership at the point of mutation.
@@ -336,7 +352,9 @@ class Gateway:
         try:
             url = httpx.URL(f"http://127.0.0.1:{endpoint.port}").copy_with(raw_path=raw)
             if route is not None:
-                headers.append((b"x-vcc-lease", self.session.lease_id.encode()))
+                headers.append((b"x-vcc-lease", session.lease_id.encode()))
+                if session.lane is not None:
+                    headers.append((b"x-vcc-lane", str(session.lane).encode()))
             if route == MODEL_ROUTE:
                 # forward() removes client-supplied x-vcc-* headers. Bind
                 # staged files to this lease without disclosing its token.
@@ -358,26 +376,24 @@ class Gateway:
                 return await error("not_found", 404)(scope, request.receive, send)
             if (audio_write or path == "/update_settings") and "legacy_http" not in self.worker.capabilities:
                 return await error("session_required", 409)(scope, request.receive, send)
-            if (self.session.token or (self.session.legacy_http and path != "/test")
+            if (self.shared.lanes or self.session.token or (self.session.legacy_http and path != "/test")
                     or (not socket_io and (self.session.active or self.session.legacy_socket))):
                 return await error("session_busy", 409)(scope, request.receive, send)
             with self.session.transfer(audio=socket_io or audio_write, frame=audio_write):
-                return await self.forward_request(request, send, endpoint, url, headers)
-        return await self.forward_request(request, send, endpoint, url, headers)
+                return await self.forward_request(request, send, endpoint, url, headers, session)
+        return await self.forward_request(request, send, endpoint, url, headers, session)
 
-    async def forward_request(self, request, send, endpoint, url, headers):
+    async def forward_request(self, request, send, endpoint, url, headers, session):
         scope = request.scope
-        session = self.session
         binding = session.binding
         try:
             content = request.stream() if (
                 "content-length" in request.headers or "transfer-encoding" in request.headers
             ) else None
             upstream = httpx.Request(request.method, url, headers=headers, content=content)
-            if url.path == MODEL_ROUTE.decode("ascii"):
-                # Model conversion can take longer than inference. Retain
-                # the normal connect timeout and the exclusive session.
-                upstream.extensions["timeout"] = httpx.Timeout(300, connect=3).as_dict()
+            if url.path == MODEL_ROUTE.decode("ascii") or (url.path == "/update_settings" and self.hybrid):
+                # Model conversion and loading a profile can take longer than inference.
+                upstream.extensions["timeout"] = MODEL_TIMEOUT.as_dict()
             response = await self.client.send(upstream, stream=True)
         except ClientDisconnect:
             return
@@ -402,6 +418,10 @@ class Gateway:
                     return await error("worker_transport", 502)(scope, request.receive, send)
             if self.worker.endpoint is not endpoint:
                 return await error("worker_changed", 503)(scope, request.receive, send)
+            if session.lane is not None:
+                session.expire()
+                if not session.token or session.closing:
+                    return await error("session_expired", 409)(scope, request.receive, send)
             if url.path == "/test" and binding is not session.binding:
                 return await error("stale_session", 409)(scope, request.receive, send)
             if (not session.token and response.status_code == 200

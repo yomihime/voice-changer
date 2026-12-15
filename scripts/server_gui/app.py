@@ -11,7 +11,7 @@ from time import monotonic
 from PyQt6.QtCore import QEvent, QMimeData, QObject, QRunnable, QSignalBlocker, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QCloseEvent, QDesktopServices, QFont, QFontDatabase
 from PyQt6.QtWidgets import QApplication, QFileDialog, QSystemTrayIcon
-from qfluentwidgets import Action, FluentIcon, InfoBar, InfoBarPosition, MessageBox, SystemTrayMenu, Theme, setTheme, setThemeColor
+from qfluentwidgets import Action, ComboBox, FluentIcon, InfoBar, InfoBarPosition, MessageBox, SystemTrayMenu, Theme, setTheme, setThemeColor
 
 from .diagnostics import repair_available, run_diagnostic, sample_system, scan_environment
 from .i18n import Message
@@ -24,6 +24,13 @@ from .view import ServerWindowView
 
 PACKAGE_KINDS = {"engine": "引擎包", "runtime": "运行环境包", "legacy": "完整包"}
 ENGINE_NAMES = {"vcc": "VCC", "rvc-official": "RVC Official", "rvc-hybrid": "RVC Hybrid"}
+HYBRID_COMPONENTS = {
+    "cpu": "OpenVINO + ONNX Runtime CPU",
+    "ov-only": "OpenVINO",
+    "ort-only": "ONNX Runtime CPU",
+    "cuda-only": "ONNX Runtime CUDA",
+    "cuda": "OpenVINO + ONNX Runtime CUDA",
+}
 RUNTIME_LABELS = {"prebuilt": "当前运行环境 · 预构建", "wheels": "当前运行环境 · 本地 wheel"}
 TOOL_SOURCES = {"managed": "启动器管理", "explicit": "用户指定"}
 RUNTIME_NOTES = {
@@ -40,7 +47,11 @@ def _engine_name(record):
     key = record.get("engine_id", "vcc")
     name = ENGINE_NAMES.get(key, key)
     if key == "rvc-hybrid" and "hybrid_cuda" in record:
-        name += " (CUDA)" if record["hybrid_cuda"] else " (CPU)"
+        variant = record.get("hybrid_variant")
+        if variant in ("ov-only", "ort-only", "cuda-only"):
+            name += f" ({HYBRID_COMPONENTS[variant]})"
+        else:
+            name += " (CUDA)" if record["hybrid_cuda"] else " (CPU)"
     return name
 
 
@@ -338,17 +349,30 @@ class ServerWindow(ServerWindowView):
     def _show_profiles(self, state):
         hybrid = state.get("engine_id") == "rvc-hybrid"
         current = next((item for item in state.get("engines", []) if item["engine_id"] == "rvc-hybrid"), state)
+        modern = hybrid and current.get("hybrid_precision")
+        fixed = hybrid and (not modern or current.get("hybrid_profile_saved"))
         self._profile = current.get("hybrid_profile", "cpu") if hybrid else None
         combo = self.profile_combo
         combo.blockSignals(True)
         combo.clear()
-        if hybrid:
+        if fixed:
+            if modern:
+                combo.addItem("auto", userData="auto")
             for profile in current.get("hybrid_profiles", []):
                 combo.addItem(profile, userData=profile)
                 if profile == self._profile:
                     combo.setCurrentIndex(combo.count() - 1)
         combo.blockSignals(False)
-        self.profile_row.setVisible(hybrid)
+        if modern and fixed:
+            note = "已保留原推理配置。停止服务后应用 auto，即可在客户端选择推理路线。"
+        elif modern and current.get("hybrid_cuda"):
+            note = "在客户端选择推理路线。允许全程 CUDA 并开启 CUDA Graph 后，兼容设备可选择五档精度。"
+        elif modern:
+            note = "在客户端选择推理路线。当前安装的组件仅支持 CPU。"
+        else:
+            note = "仅支持客户端音频。停止服务后可更改配置。CUDA 需兼容设备和驱动，NPU 仅供开发。"
+        self.profile_note.setText(note)
+        self.profile_row.setVisible(bool(fixed))
         self.profile_note.setVisible(hybrid)
 
     def _list_packages(self, select=None):
@@ -357,8 +381,8 @@ class ServerWindow(ServerWindowView):
             select = Path(combo.currentData()["path"])
         combo.blockSignals(True)
         combo.clear()
-        packages = sorted(self._components_state["packages"],
-                          key=lambda p: (not _installable(p), p.get("kind") == "runtime"))
+        packages = launcher_module("engines").ordered_packages(
+            self._components_state["packages"], self._components_state.get("engine_id"))
         for item in packages:
             name = Path(item["path"]).name
             caption = f'{item["version"]}  ·  {name}' if item["version"] else name
@@ -390,7 +414,7 @@ class ServerWindow(ServerWindowView):
         self.runtime_path.setVisible(bool(runtime_path))
         self.runtime_path.setText(runtime_path or "")
         if not package:
-            note = "首次安装时，将引擎包和运行环境包一起放入启动器目录或 packages 目录，再重新扫描。也可手动选择引擎包。依赖不变时，只需更新引擎包。"
+            note = "首次安装推荐 RVC Hybrid。将引擎包和运行环境包放入 packages 后重新扫描，或手动选择引擎包。依赖不变时，只需更新引擎包。"
         elif package["error"]:
             note = Message("无法安装  ·  {0}", package["error"])
         elif package.get("kind") == "runtime":
@@ -571,6 +595,28 @@ class ServerWindow(ServerWindowView):
             self._choosing = False
             dialog.deleteLater()
 
+    def _choose_hybrid_runtime(self, plan):
+        dialog = MessageBox(self.translated("选择 Hybrid 推理组件"),
+                            self.translated("未安装的组件对应的推理方案将不可用。下一步可查看下载量。"), self)
+        choice = ComboBox(dialog.widget)
+        for key, label in HYBRID_COMPONENTS.items():
+            if key in plan["hybrid_variants"]:
+                choice.addItem(label, userData=key)
+                if key == plan.get("variant"):
+                    choice.setCurrentIndex(choice.count() - 1)
+        dialog.textLayout.addWidget(choice)
+        dialog.widget.setFixedSize(max(400, dialog.widget.width()), dialog.widget.height() + 54)
+        dialog.yesButton.setText(self.translated("查看下载量"))
+        dialog.cancelButton.setText(self.translated("取消"))
+        dialog.cancelButton.setFocus()
+        self._choosing = True
+        try:
+            if dialog.exec() and self.recipe_button.isEnabled():
+                return choice.currentData()
+        finally:
+            self._choosing = False
+            dialog.deleteLater()
+
     def _plan_recipe(self):
         if not self.recipe_button.isEnabled():
             return
@@ -588,6 +634,24 @@ class ServerWindow(ServerWindowView):
             self.outcome.setText("引擎 ZIP 已就绪。请核对来源后另行安装。")
             self._scan(select=self._manual_package)
 
+        def choose(plan):
+            self._update_controls()
+            if not plan.get("hybrid_variants"):
+                return review(plan)
+            variant = self._choose_hybrid_runtime(plan)
+            if not variant:
+                self.outcome.setText(self.translated("取消"))
+                return
+            if variant == plan.get("variant"):
+                return review(plan)
+            def replan(transfer):
+                chosen = recipes.plan(self.data_root, package, transfer=transfer, network=network, variant=variant)
+                if chosen["sha256"] != plan["sha256"] or chosen["variant"] != variant:
+                    raise ValueError("Hybrid package changed. Select it again.")
+                return chosen
+
+            self._run_transfer(replan, review, recipe=True)
+
         def review(plan):
             self._update_controls()
             if not plan["ready"]:
@@ -597,6 +661,10 @@ class ServerWindow(ServerWindowView):
                               plan["count"], plan["cached"], (plan["download_bytes"] + 999999) // 1000000)
             self.outcome.setText(summary)
             source = network.pypi
+            options = {}
+            if plan.get("hybrid_variants"):
+                options["variant"] = plan["variant"]
+                source += "  ·  " + HYBRID_COMPONENTS[plan["variant"]]
             if plan.get("engine", item.get("engine_id")) != "rvc-hybrid":
                 source += " + PyTorch CUDA"
             detail = Message("{0}\n{1}\n\n将生成新的引擎 ZIP，不会自动安装。", summary, source)
@@ -605,11 +673,11 @@ class ServerWindow(ServerWindowView):
                 return
             self.outcome.setText("正在下载依赖并生成引擎 ZIP…")
             self._run_transfer(lambda transfer: recipes.fetch(
-                self.data_root, package, plan=plan, online=True, transfer=transfer, network=network),
+                self.data_root, package, plan=plan, online=True, transfer=transfer, network=network, **options),
                 assembled, recipe=True)
 
         self._run_transfer(lambda transfer: recipes.plan(
-            self.data_root, package, transfer=transfer, network=network), review, recipe=True)
+            self.data_root, package, transfer=transfer, network=network), choose, recipe=True)
 
     def _probe_engine(self, path):
         vcctl = launcher_module("vcctl")
@@ -669,6 +737,28 @@ class ServerWindow(ServerWindowView):
         if rollback:
             title = Message("回退 {0} 并恢复对应配置？", self.active_engine.text())
             detail = "将恢复上一版本及其配置。当前设置可能改变，模型文件会保留。"
+        elif package.get("hybrid_variant"):
+            def plan_hybrid():
+                expected = vcctl.offline.plan(self.data_root, Path(package["path"]), root=self.root,
+                                              runtime=Path(package["runtime_path"]) if package.get("runtime_path") else None)
+                if expected.get("hybrid_variant") != package["hybrid_variant"]:
+                    raise ValueError("Hybrid package changed. Select it again.")
+                return expected
+
+            def review(expected):
+                self._update_controls()
+                name = HYBRID_COMPONENTS[expected["hybrid_variant"]]
+                title = Message("确认信任并安装 {0}？", f"Hybrid · {name}")
+                lines = [expected["path"], "SHA-256  " + expected["sha256"]]
+                if expected["runtime_state"] == "available":
+                    lines.append(expected["runtime"]["path"])
+                detail = Message("安装时将运行包内代码。请确认所有本地包的路径和来源可信。\n\n{0}", "\n".join(lines))
+                if self._confirm(title, detail, "信任并安装", button):
+                    self._component_job(lambda: vcctl._activate(self.root, self.data_root, expected),
+                                        "正在校验、安装并验证插件…", "安装完成")
+
+            self._submit(plan_hybrid, review, operation="install")
+            return
         else:
             title = Message("确认信任并安装 {0}？", _engine_name(package))
             paths = [package["path"]]
@@ -1146,7 +1236,8 @@ class ServerWindow(ServerWindowView):
         self.import_button.setEnabled(available and can_check)
         self.export_button.setEnabled(bool(available and can_check and status["version"]))
         recipe = bool(package and not package["error"] and package.get("kind") == "engine"
-                      and package.get("runtime_state") == "missing" and Path(package["path"]).suffix.lower() == ".zip")
+                      and (package.get("runtime_state") == "missing" or package.get("hybrid_variants"))
+                      and Path(package["path"]).suffix.lower() == ".zip")
         self.recipe_button.setVisible(recipe)
         self.recipe_button.setEnabled(recipe and available and can_check and self._network is not None)
         self.check_hint.setText(

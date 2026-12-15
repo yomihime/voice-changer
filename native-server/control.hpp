@@ -47,9 +47,11 @@ inline Text field(const Json& obj, const char* key, const Text& fallback = {}) {
 }
 inline Json read(const fs::path& file) {
     std::error_code ec;
-    if (fs::file_size(file, ec) > 1024 * 1024 || ec) return {};
+    // Only a missing file means a fresh installation.
+    if (!fs::exists(file,ec) && !ec) return Json::object();
+    if (ec || fs::file_size(file, ec) > 1024 * 1024 || ec) return Json(Json::value_t::discarded);
     std::ifstream in(file, std::ios::binary);
-    return in ? Json::parse(in, nullptr, false) : Json();
+    return in ? Json::parse(in, nullptr, false) : Json(Json::value_t::discarded);
 }
 inline Text uuid() {
     GUID id{};
@@ -111,8 +113,93 @@ struct Host {
     void stop() { input.reset(); } // EOF is private to our vcctl host run.
 };
 
+struct HybridLaunch {
+    // ContentVec, F0, decoder. Bit 0 allows CPU, bit 1 CUDA.
+    Text policy=L"333", slots, ovGpu; // Empty on pre-1.6 settings. Independent OpenVINO GPU permissions.
+    bool metrics=false, warmCpu=false, warmCuda=false, warmAll=false, graph=false;
+    bool ortCpu=false; // Installed runtime, never a persisted preference.
+    bool valid() const {
+        return policy.size()==3 && policy.find_first_not_of(L"123")==Text::npos &&
+               (ovGpu.empty() || (ovGpu.size()==3 && ovGpu.find_first_not_of(L"01")==Text::npos));
+    }
+    bool allows(int stage,int device) const { return ((policy.at(stage)-L'0') & device)!=0; }
+    bool canWarmCpu() const { return allows(0,1) && allows(1,1) && allows(2,1); }
+    bool canWarmCuda() const { return !ortCpu && allows(0,2) && allows(1,1) && allows(2,2); }
+    bool canWarmAll() const { return allows(0,2) && allows(1,2) && allows(2,2); }
+    bool canGraph() const { return valid() && policy!=L"111"; }
+    HybridLaunch forPackage(bool cuda,const Text& variant={},bool stageOptions=false) const {
+        HybridLaunch result=*this;
+        result.ortCpu=variant==L"ort-only" || variant==L"cuda-only";
+        if (!cuda) for (auto& digit:result.policy) digit=(digit==L'1' || digit==L'3')?L'1':L'0';
+        if (variant==L"cuda-only" && !stageOptions) {
+            // Before Hybrid 1.5, without OpenVINO only complete ORT CPU and CUDA routes exist.
+            // Intersect the saved stage permissions, never widen them.
+            int routes=(result.canWarmCpu()?1:0) | (result.canWarmAll()?2:0);
+            result.policy=Text(3,wchar_t(L'0'+routes));
+        }
+        result.warmCpu&=result.canWarmCpu();
+        result.warmCuda&=result.canWarmCuda();
+        result.warmAll&=result.canWarmAll();
+        result.graph&=result.canGraph();
+        return result;
+    }
+    Json settings() const {
+        Json result={{"policy",utf8(policy)},{"metrics",metrics},{"warmCpu",warmCpu},
+                {"warmCuda",warmCuda},{"warmAll",warmAll},{"graph",graph},{"warmSlots",utf8(slots)}};
+        if (!ovGpu.empty()) result["ovGpu"]=utf8(ovGpu);
+        return result;
+    }
+    bool setSlots(const Text& list) {
+        Args numbers;
+        Text normalized;
+        if (!list.empty()) for (size_t pos=0;;) {
+            auto end=list.find_first_of(L",，",pos);
+            Text value=list.substr(pos,end-pos);
+            auto start=value.find_first_not_of(L" ");
+            if (start==Text::npos || numbers.size()>=4) return false;
+            value=value.substr(start,value.find_last_not_of(L" ")-start+1);
+            if (value.size()>3 || value.find_first_not_of(L"0123456789")!=Text::npos || std::stoi(value)>499)
+                return false;
+            value=std::to_wstring(std::stoi(value));
+            if (std::find(numbers.begin(),numbers.end(),value)!=numbers.end()) return false;
+            numbers.push_back(value);
+            if (!normalized.empty()) normalized+=L",";
+            normalized+=value;
+            if (end==Text::npos) break;
+            pos=end+1;
+        }
+        slots=normalized;
+        return true;
+    }
+    // No ambient route, metrics consent or extra model loads in a GUI launch.
+    static void clearEnvironment(Args& vars) {
+        vars.erase(std::remove_if(vars.begin(),vars.end(),[](const Text& v){
+            for (auto key:{L"VC_HYBRID_PROFILE=",L"VC_HYBRID_PARALLEL=",L"VC_HYBRID_WARM_SLOTS=",
+                           L"VC_HYBRID_WARM_PROFILES=",L"VC_HYBRID_METRICS=",L"VC_HYBRID_POLICY=",L"VC_HYBRID_OV_GPU=",
+                           L"VC_HYBRID_ACCEL="})
+                if (!_wcsnicmp(v.c_str(),key,wcslen(key))) return true;
+            return false;
+        }),vars.end());
+    }
+    void apply(Args& vars) const {
+        if (!valid()) throw std::runtime_error("Invalid Hybrid policy");
+        clearEnvironment(vars);
+        vars.push_back(L"VC_HYBRID_POLICY="+policy);
+        if (!ovGpu.empty()) vars.push_back(L"VC_HYBRID_OV_GPU="+ovGpu);
+        vars.push_back(metrics?L"VC_HYBRID_METRICS=1":L"VC_HYBRID_METRICS=0");
+        vars.push_back(graph && canGraph()?L"VC_HYBRID_ACCEL=graph":L"VC_HYBRID_ACCEL=off");
+        Text warm;
+        if (warmCpu && canWarmCpu()) warm=ortCpu?L"ort":L"cpu";
+        if (warmCuda && canWarmCuda()) warm+=warm.empty()?L"cuda-vec":L",cuda-vec";
+        if (warmAll && canWarmAll()) warm+=warm.empty()?L"cuda-all":L",cuda-all";
+        if (!warm.empty()) vars.push_back(L"VC_HYBRID_WARM_PROFILES="+warm);
+        if (!slots.empty()) vars.push_back(L"VC_HYBRID_WARM_SLOTS="+slots);
+    }
+};
+
 // Only child pipe ends are inherited. Never route archive paths through a shell.
-inline std::string execute(const fs::path& root, const fs::path& exe, const Args& args, Host* host = nullptr) {
+inline std::string execute(const fs::path& root, const fs::path& exe, const Args& args,
+                           Host* host = nullptr, const HybridLaunch* hybrid = nullptr) {
     if (!exe.is_absolute() || !fs::is_regular_file(exe)) throw std::runtime_error("Executable not found");
     Text cmd = quote(exe.native());
     for (auto& arg : args) cmd += L" " + quote(arg);
@@ -138,6 +225,8 @@ inline std::string execute(const fs::path& root, const fs::path& exe, const Args
             _wcsnicmp(p, L"VIRTUAL_ENV=", 12)) vars.emplace_back(p);
     FreeEnvironmentStringsW(block);
     if (host) {
+        if (hybrid) hybrid->apply(vars);
+        else HybridLaunch::clearEnvironment(vars);
         host->instance = uuid();
         vars.push_back(L"VC_PANEL_INSTANCE=" + host->instance);
         vars.push_back(L"VC_PANEL_PIPE=1");
@@ -215,11 +304,11 @@ struct Launcher {
             throw std::runtime_error("Unsupported vcctl response");
         return result;
     }
-    void start(Host& host, int port, const Text& expected = {}) const {
+    void start(Host& host, int port, const Text& expected = {}, const HybridLaunch* hybrid = nullptr) const {
         if (host.alive()) throw std::runtime_error("Host already running");
         Args args{L"host", L"run", L"--port", std::to_wstring(port)};
         if (!expected.empty()) args.insert(args.end(),{L"--expect-listener",expected});
-        execute(root, python(), arguments(args, true), &host);
+        execute(root, python(), arguments(args, true), &host, hybrid);
     }
     void setup(const Text& action, const Text& archive, const Json& settings,
                const fs::path& cancel, const fs::path& progress) const {

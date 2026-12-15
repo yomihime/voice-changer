@@ -8,24 +8,40 @@ else:
 
 BASE = ("cpu", "cpu-compact", "ort", "npu", "npu-vec", "npu-f0", "npu-decoder")
 CUDA = ("cuda", "cuda-vec", "cuda-all")
+VARIANTS = {
+    "cpu": BASE,
+    "cuda": BASE + CUDA,
+    "ov-only": ("cpu",),
+    "ort-only": ("ort",),
+    "cuda-only": ("ort", "cuda-all"),
+}
 
 
-def _path(data, cuda):
-    return data / "state" / ("hybrid-cuda-profile.json" if cuda else "hybrid-profile.json")
+def _path(data, variant):
+    name = "hybrid-profile.json" if variant == "cpu" else f"hybrid-{variant}-profile.json"
+    return data / "state" / name
 
 
-def details(data, *, cuda=None):
-    if cuda is None:
+def supports_precision(plugin):
+    return all((plugin / "hybrid" / name).is_file() for name in ("policy.py", "precision.py"))
+
+
+def details(data, *, cuda=None, variant=None):
+    if variant is None and cuda is None:
         plugin = offline.active(data)
-        cuda = bool(plugin and offline.is_hybrid_cuda(plugin))
-    choices = BASE + (CUDA if cuda else ())
-    raw = offline._read(_path(data, cuda))
+        variant = offline.hybrid_variant(plugin) if plugin else None
+    variant = variant or ("cuda" if cuda else "cpu")
+    choices = VARIANTS[variant]
+    raw = offline._read(_path(data, variant))
     try:
-        profile = offline._json(raw).get("profile") if raw is not None else "cpu"
+        profile = offline._json(raw).get("profile") if raw is not None else "auto"
     except ValueError:
         profile = None
+    saved = profile != "auto"
+    if not saved:
+        profile = choices[0]
     return dict(hybrid_profile=profile if profile in choices else "—", hybrid_profiles=list(choices),
-                hybrid_profile_invalid=profile not in choices)
+                hybrid_profile_invalid=profile not in choices, hybrid_profile_saved=saved)
 
 
 def _check_device(plugin, profile):
@@ -46,9 +62,9 @@ def set_profile(data, profile):
         plugin = offline.active(data)
         if not plugin or offline.engine_id(plugin) != "rvc-hybrid":
             raise ValueError("Select RVC Hybrid first")
-        cuda = offline.is_hybrid_cuda(plugin)
-        if profile not in BASE + (CUDA if cuda else ()):
+        variant = offline.hybrid_variant(plugin)
+        if profile != "auto" and profile not in VARIANTS[variant]:
             raise ValueError("Unsupported profile for this Hybrid package")
         _check_device(plugin, profile)
-        offline._save(_path(data, cuda), dict(profile=profile))
-        return details(data, cuda=cuda)
+        offline._save(_path(data, variant), dict(profile=profile))
+        return details(data, variant=variant)

@@ -16,7 +16,8 @@ from starlette.datastructures import Headers
 from starlette.requests import ClientDisconnect, Request
 import uvicorn
 
-from .gateway import error
+from .gateway import COVER_ROUTE
+from .sessions import PROFILE, error
 
 
 NETWORKS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
@@ -42,13 +43,15 @@ def private_ipv4(value):
     return str(ip)
 
 
-def allowed_setting(body, device):
+def allowed_setting(body, device, *, hybrid=False):
     # The native client emits exactly two ASCII fields. Reject duplicate
     # keys, escaping and alternate encodings before the Worker's form parser.
     match = re.fullmatch(rb"key=([a-zA-Z0-9]+)&val=([a-zA-Z0-9_.:-]{1,40})", body)
     if not match:
         return False
     key, value = (field.decode("ascii") for field in match.groups())
+    if key == "hybridProfile":
+        return hybrid and PROFILE.fullmatch(value) is not None
     limits = INTS.get(key) or (device and DEVICE_INTS.get(key))
     if limits:
         return bool(re.fullmatch("-?[0-9]+", value) and limits[0] <= int(value) <= limits[1])
@@ -89,6 +92,7 @@ class LanGateway:
             session = self.gateway.current_session()
             if session.token and session.remote:
                 session.release()
+            self.gateway.shared.revoke_remote()
         if action == "disconnect":
             return {}
         if self.auth is None:
@@ -112,7 +116,8 @@ class LanGateway:
         if credential is None or len(auth) != 1 or not secrets.compare_digest(credential, auth[0].encode("latin1")):
             return await error("unauthorized", 401)(scope, receive, send)
         path = scope["path"]
-        if (path not in {"GET": GET, "POST": POST}.get(scope["method"], ())
+        cover = scope["method"] == "GET" and self.gateway.hybrid and COVER_ROUTE.fullmatch(path)
+        if ((not cover and path not in {"GET": GET, "POST": POST}.get(scope["method"], ()))
                 or scope["raw_path"] != path.encode("ascii")):
             return await error("not_found", 404)(scope, receive, send)
 
@@ -137,9 +142,14 @@ class LanGateway:
             return await error("unauthorized", 401)(scope, receive, send)
         if len(body) != int(size):
             return await error("invalid_size", 400)(scope, receive, send)
-        if form and not allowed_setting(body, self.device):
+        device = self.device and not self.gateway.hybrid
+        if self.gateway.hybrid and "x-vcc-transport" in headers:
+            return await error("unsupported_transport", 400)(scope, receive, send)
+        if form and not allowed_setting(body, device, hybrid=self.gateway.hybrid):
             return await error("setting_denied", 403)(scope, receive, send)
-        if not self.device and path in POST and path != SESSION + "release":
+        if form and body.startswith(b"key=hybridProfile&") and self.gateway.shared.owner(headers):
+            return await error("shared_profile", 409)(scope, receive, send)
+        if not device and path in POST and path != SESSION + "release":
             # Tuning and slot selection also affect a local Server Device.
             # Don't reserve the channel or change its settings while in use.
             runtime = self.gateway.worker.snapshot()["server_device"]
@@ -153,10 +163,14 @@ class LanGateway:
 
         # Keep LAN credentials, cookies and client-supplied proxy headers
         # outside the loopback API, the Worker and their diagnostics.
-        allowed = {b"x-vcc-instance", b"x-vcc-generation", b"x-vcc-session", b"content-type", b"content-length"}
+        # Preserve explicit mode negotiation so Gateway rejects unsupported
+        # remote modes instead of granting an exclusive session by accident.
+        allowed = {b"x-vcc-instance", b"x-vcc-generation", b"x-vcc-session", b"x-vcc-mode",
+                   b"x-vcc-slot", b"x-vcc-profile", b"content-type", b"content-length"}
         local = [(k, v) for k, v in scope["headers"] if k in allowed]
         local.append((b"host", f"127.0.0.1:{self.gateway.worker.config.port}".encode()))
-        await self.gateway({**scope, "headers": local, "lan": {"server_device_control": self.device}}, replay, send)
+        await self.gateway({**scope, "headers": local, "lan": {"server_device_control": device},
+                            "paired": lambda: self.auth is credential}, replay, send)
 
 
 def _dpapi(data, *, encrypt):

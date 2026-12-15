@@ -43,7 +43,7 @@ def status(manager, engine_id="vcc"):
     metrics = (
         "inferenceMetricsEpoch", "inferenceWindowSize", "inferenceCount",
         "inferenceFailureCount", "meanInferenceMs", "p50InferenceMs", "p95InferenceMs",
-        "processCudaAllocatedMiB", "processCudaReservedMiB",
+        "processCudaAllocatedMiB", "processCudaReservedMiB", "processCudaPeakAllocatedMiB",
     )
     return {
         "engine_id": engine_id,
@@ -100,6 +100,12 @@ def load_vcc(config, engine_id="vcc"):
     for flag, filename in weights.items():
         sys.argv.extend(["--" + flag, str(base / filename)])
 
+    if sys.platform == "win32" and engine_id == "vcc":
+        # Initialize the CUDA and FAISS native libraries on the main thread
+        # before MMVCServerSIO starts the device loop and restores a slot.
+        importlib.import_module("torch")
+        importlib.import_module("faiss")
+
     import MMVCServerSIO
 
     manager = MMVCServerSIO.voiceChangerManager
@@ -145,6 +151,8 @@ def main(engine_id="vcc"):
     from voice_changer.model_library import ModelLibrary
 
     library = ModelLibrary(manager)
+    from restapi.shared_legacy import SharedLegacy
+    shared = SharedLegacy(manager, audio, lambda owner: status(owner, engine_id))
     token = config["token"]
     sampling = asyncio.Lock()
 
@@ -157,6 +165,8 @@ def main(engine_id="vcc"):
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1008})
                 return await Response(status_code=403)(scope, receive, send)
+            if "x-vcc-lane" in headers or scope["path"].startswith("/_vcc/session/"):
+                return await shared(scope, receive, send)
             if scope["path"] == "/_vcc/audio" and scope["type"] == "websocket":
                 if headers.get("x-vcc-control") != "pcm-v1" or not headers.get("x-vcc-lease"):
                     return await send({"type": "websocket.close", "code": 1008})
@@ -173,6 +183,9 @@ def main(engine_id="vcc"):
                     return await Response(status_code=503)(scope, receive, send)
                 async with sampling:
                     snapshot = await asyncio.to_thread(status, manager, engine_id)
+                    if shared.available(snapshot):
+                        snapshot["shared_capacity"] = shared.capacity
+                        shared.describe(snapshot)
                 return await JSONResponse(snapshot)(scope, receive, send)
             scope["headers"] = [(k, v) for k, v in scope["headers"] if k != b"x-vcc-token"]
         await vcc(scope, receive, send)
@@ -193,7 +206,10 @@ def main(engine_id="vcc"):
         with reply:
             print(json.dumps({"ipc_version": 1, "engine_id": engine_id, "pid": os.getpid(),
                               "port": listener.getsockname()[1]}), file=reply)
-        server.run(sockets=[listener])
+        try:
+            server.run(sockets=[listener])
+        finally:
+            shared.executor.shutdown(wait=True, cancel_futures=True)
 
 
 if __name__ == "__main__":

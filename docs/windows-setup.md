@@ -11,7 +11,7 @@
 
 > **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
 
-C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md#リアルタイムモード)もご覧ください。
+C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/native/README.md#リアルタイムモード)もご覧ください。
 
 ソース版では `git submodule update --init client/frontend` で独立したクライアントを取得します。
 **配布用のデスクトップ ZIP** では、展開先の `Start.bat` で C++ クライアントとサーバー管理画面を開きます。準備が済んだら管理画面からサービスを起動します。[アプリの追加と更新](desktop-updates.md)も参照してください。
@@ -63,6 +63,20 @@ RVC の特徴抽出を変更する場合は、C++ 版で変換と原音の直通
 Start.bat -Port 18889 -DataDir "D:\VC Test\server" -ProfileDir "D:\VC Test\client" -DenyMedia
 ```
 
+<a id="shared-rvc"></a>
+## 複数のクライアントで使う
+
+C++ 版で変声を停止し、「専用」から「共有」に切り替えます。同じ PC で 2 件目を使うときは「新しい共有ウィンドウ」を開いてください。音声履歴、音程、バッファーのリセットはウィンドウごとに独立しています。最大 5 件まで接続できますが、同時に処理できる件数は音声ブロックの長さやモデルで変わります。
+
+- [Hybrid](hybrid.md) は対応 ONNX と組み合わせて、クライアントごとに音色や推論設定を選べます。LAN 共有には管理者の許可が必要です。
+- VCC と独立版 Official RVC のエンジン 1.1.0 以降では、同じ PC で現在の PTH スロットを共有できます。専用モードで CUDA、RMVPE、入出力 48 kHz を設定してから、サーバー側の音声デバイス、録音と原音直通を停止します。音程と、読み込み済みのインデックスの検索率を個別に調整できます。モデルやデバイスを切り替えるには全員が変声を停止してください。
+
+### 共有で接続できないとき
+
+1. 専用モードの変換とサーバー側の音声デバイスを停止し、クライアントで F5 を押します。モデルの登録やブロック長の変更は全員の停止後に行います。
+2. Hybrid ではサーバーの「共有セッション」で使用数と待ち時間を確認します。他の人が変換中の場合は読み込み済みのモデルと構成を選んでください。よく使う構成は[推論ポリシー](hybrid.md#inference-policy)で事前に読み込めます。
+3. 別の PC から使う場合は [HTTPS でペアリング](#native-lan) し、サーバーの「共有セッション」で「LAN 共有」を許可します。サーバーを再起動した場合はもう一度許可してください。
+
 ## ソース版の初回準備
 
 サーバーは Python と依存関係を `.runtime/` と `.venv/` に用意します。
@@ -106,7 +120,7 @@ npm run dev
 ```
 
 接続設定と必要な Node 環境は新リポジトリの README を参照してください。
-ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/TAURI.md) を参照してください。
+ブラウザ出力は新リポジトリ内の `dist/` に置きます。デスクトップ版は Tauri 2 の EXE / NSIS インストーラーとして独立してビルドします。EXE を開くと localhost:18888 を先に確認し、失敗時はアドレスを入力できます。既存 VCC の制御は集中アダプターで変換します。詳細は [TAURI.md](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/TAURI.md) を参照してください。
 
 ## Voice Changer Server GUI
 
@@ -190,6 +204,8 @@ Windows x64 では、次のどちらか一方を短い書き込み可能なパ�
 
 ネイティブ版は Python がなくても開けます。コンポーネント画面で CPython 3.12.14 x64 のダウンロード、指定の `install_only_stripped.tar.gz` の読み込み、または既存の `python.exe` の利用を選んでください。既存の Python を使う場合、専用の仮想環境がその場所を参照します。元の Python を移動しないでください。修復もこの画面から行えます。
 
+新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。PTH には VCC または Official を選びます。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
+
 1. 信頼できる `vcc-engine-…zip`、`rvc-official-engine-…zip`、`rvc-hybrid-engine-…zip` のいずれかを用意します。実行コードを含むため、配布元の `SHA256SUMS` と照合してください。
 2. 対応する実行環境 ZIP がある場合は、エンジン ZIP と一緒に `packages\` に置いてエンジンをインストールします。既に一致する環境があればそれを再利用します。
 3. 実行環境がない場合は、先に uv を用意します。管理画面でエンジン ZIP を選び、依存パッケージの件数、取得先、必要なダウンロード量を確認します。取得を開始し、生成された wheel 入り ZIP を別途インストールしてください。起動、スキャン、インストール、モデル変更の際に不足ファイルを自動取得することはありません。
@@ -258,7 +274,17 @@ $engine = "packages\vcc-engine-1.0.0-windows-x64-cuda.zip"
 
 ### Hybrid のオフライン導入
 
-CPU 版は `Build.bat -HybridOnly -WheelDir <フォルダー>`、CUDA 版は `Build.bat -HybridCudaOnly -WheelDir <フォルダー>` で作成します。それぞれ `server/requirements/windows-hybrid.lock`、`windows-hybrid-cuda.lock` に対応する wheel 一式を用意してください。CUDA 版の依存関係の取得はローカルで行います。GPU ドライバーや CUDA、cuDNN は同梱されません。
+1.3.0 以降では、軽量 ZIP から[推論コンポーネント](hybrid.md#推論コンポーネントの選択)を選んで、必要な wheel だけを含む ZIP を作成できます。ダウンロードできる PC で準備し、導入先に ZIP をコピーしてください。Python、uv、モデルと共通ウェイトは別途用意します。
+
+以下は OpenVINO を含めずに CUDA を使う例です。`plan` と `fetch` には同じ `--variant` を指定します。`plan` では通信しません。依存関係とダウンロード量を確認してから、必要な場合のみ `--online` を付けて取得します。
+
+```powershell
+$engine = ".\rvc-hybrid-engine-1.6.0-windows-x64-cpu.zip"
+.\vcctl.bat recipes plan --package $engine --variant cuda-only --out hybrid-plan.json --json
+.\vcctl.bat recipes fetch --package $engine --variant cuda-only --plan hybrid-plan.json --out hybrid-cuda-only.zip --online
+```
+
+CPU 版は `Build.bat -HybridOnly -WheelDir <フォルダー>`、CUDA 版は `Build.bat -HybridCudaOnly -WheelDir <フォルダー>` で作成します。それぞれ `server/requirements/windows-hybrid.lock`、`windows-hybrid-cuda.lock` に対応する wheel 一式を用意してください。GPU ドライバーや CUDA、cuDNN は同梱されません。
 
 ### 軽量版をビルドする
 

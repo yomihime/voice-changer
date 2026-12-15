@@ -94,6 +94,8 @@ def save_settings(root: Path, settings: Settings) -> None:
         native["nativeTray"] = previous["nativeTray"]
     if isinstance(previous, dict) and previous.get("nativeCloseAction") in ("ask", "tray", "exit"):
         native["nativeCloseAction"] = previous["nativeCloseAction"]
+    if isinstance(previous, dict) and "hybridPolicy" in previous:
+        native["hybridPolicy"] = previous["hybridPolicy"]
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as stream:

@@ -50,6 +50,11 @@
     "sha256": "4acf2b4948b7ede87221ca6332344b8facdc8059d6ac751a7d367d04532b02dd"
   },
   {
+    "filename": "onnxruntime_gpu-1.29.0-cp312-cp312-win_amd64.whl",
+    "size": 148173233,
+    "sha256": "a64aa7c3dd7fa6b29fa7bcb0439ebd204607a590d3ce02bb276672257da4a454"
+  },
+  {
     "filename": "openvino-2026.5.1-23908-cp312-cp312-win_amd64.whl",
     "size": 87603817,
     "sha256": "4820625a8b4e1070738ada559b0007200e6942fd73694102cef897397a1aa969"

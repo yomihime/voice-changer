@@ -151,6 +151,22 @@ class SessionTests(unittest.TestCase):
                 runtime._ort("rvc", "rvc.onnx", 9600, "CUDA", None)
             session.disable_fallback.assert_called_once()
 
+    def test_cuda_requires_exact_stream_binding(self):
+        ort = Mock()
+        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        ort.get_available_providers.return_value = providers
+        session = ort.InferenceSession.return_value
+        session.get_providers.return_value = providers
+        session.get_provider_options.return_value = {providers[0]: {
+            "has_user_compute_stream": "1", "user_compute_stream": "123"}}
+        stream = Mock()
+        stream.handle.value = 456
+        with patch.dict(sys.modules, {"onnxruntime": ort}):
+            with self.assertRaisesRegex(RuntimeError, "stream binding"):
+                runtime._ort("vec", "vec.onnx", 9600, "CUDA", None, stream)
+            requested = ort.InferenceSession.call_args.kwargs["providers"][0]
+            self.assertEqual(requested[1]["user_compute_stream"], "456")
+
     def test_ort_casts_only_half_feature_port(self):
         ort = Mock()
         ort.__version__ = "test"

@@ -59,8 +59,8 @@ flowchart TD
 
 [voice-changer-client](https://github.com/yomihime/voice-changer-client) は `client/frontend/` に配置する独立した Git サブモジュールです。
 
-- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
-- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
+- [C++ 版](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/native/README.md) は WASAPI で入出力を管理し、WinHTTP でローカルまたは LAN の Host のセッション API を呼び出します。音声処理と画面は別スレッドで動作します。
+- [Tauri 版](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/TAURI.md) は復元した 2.1.4-alpha の UI、状態管理、API に接続管理と VCC 互換層を追加しています。単独起動時には localhost:18888 を先に調べます。`--connect` がある場合は指定先に接続し、失敗時は再試行またはアドレス変更が可能です。
 
 従来のブラウザー経路は `client/demo/dist/` と `client/lib/` です。配布済み UI を使うため、旧クライアントのビルドは不要です。Electron は製品に含めません。[Build.bat](../Build.bat) は C++ 版のデスクトップ ZIP と個別のアプリ・エンジン ZIP を作成します。Tauri 版もビルドする場合は `-WithTauri` を指定します。
 
@@ -87,7 +87,9 @@ flowchart TD
 | `POST /api/v1/worker/start`、`stop`、`restart` | 状態取得時の `instance_id` を `X-VCC-Instance` に指定して操作 |
 | `/info`、`/update_settings`、`/test`、`/reset_audio`、`/socket.io/` など | Worker が処理する既存の VCC 通信 |
 
-複数の画面で状態を確認できます。変換に使える音声入力は同時に 1 系統です。ローカルの C++ 版と Tauri 版は変換時にセッションを取得します。旧 REST には終了通知がないため、設定変更や再リセットは音声送信を停止してから 12 秒後に行ってください。ストリーム識別子のない旧クライアント同士は区別できないため、同時に送信しないでください。管理者による Worker 停止・再起動は引き続き可能です。
+複数の画面で状態を確認できます。通常の変換では 1 系統が音声入力を占有します。ローカルの C++ 版と Tauri 版は変換時にセッションを取得します。旧 REST には終了通知がないため、設定変更や再リセットは音声送信を停止してから 12 秒後に行ってください。ストリーム識別子のない旧クライアント同士は区別できないため、同時に送信しないでください。管理者による Worker 停止・再起動は引き続き可能です。
+
+Host が `audio_session.shared_capacity` を公開しているときは最大 5 件の共有セッションを受け付けます。Hybrid では [C++ 版のリアルタイム変声とファイル変換](hybrid.md#複数のクライアントで変声する) で利用できます。実際に処理できる件数はモデル、ブロック長、計算資源に依存します。`POST /api/v1/session/acquire` でインスタンスと世代に加えて `X-VCC-Mode: shared-v1` を指定し、応答の `mode` を確認します。以後は状態取得、`/info`、PCM の接続時にも `X-VCC-Session` を付けます。共有と独占の併用はできません。通信が途絶えた場合は処理中の音声を待ち、通常 12 秒のアイドル時間を経て Worker が解放を確認した枠から再利用します。初回の準備に時間がかかるローカル Legacy 共有に限り、最初のブロックを送るまで取得時から 60 秒の猶予があります。
 
 Worker が停止していても管理 API は使用できます。変声処理を再開する際は Worker とモデルの準備を確認し、新しいストリームを開始します。既存の直接起動と LAN 用の手順は [Windows ガイド](windows-setup.md) を参照してください。
 
@@ -109,9 +111,19 @@ Worker が停止していても管理 API は使用できます。変声処理�
 
 VCC の音声処理では `VoiceChangerV2` が SOLA とクロスフェードを担当します。VCC 内の Legacy / Official の選択と、管理画面でのエンジン選択は別の設定です。独立版 Official RVC は専用のエントリと保存設定を持ち、VCC と通信処理やモデル管理を共有します。[Hybrid](hybrid.md) は独自のストリーム処理を使います。
 
+## 共有できるモデル
+
+- [Hybrid](hybrid.md) は `X-VCC-Slot`（CLI の `--slot`）でセッションごとにスロットを指定できます。省略すると現在のモデルを使用します。事前に読み込んでいない追加のデコーダーは最後の利用者が終了すると解放されます。
+- [Hybrid の実行ポリシー](hybrid.md#inference-policy) は `policy.py` が起動時に確定します。クライアントは `pipelineInfo.inference` の許可範囲から選び、共有セッションの取得時に `X-VCC-Profile` を送ります。Host と Worker が選択結果を確認します。専用モードでは `hybridProfile` を変更できます。利用中のセッションに影響する新規ロードは制限されます。従来の固定構成では `cuda-vec` に限り `serial`、`threads`、`streams` を指定できます。
+- モデルのカバーは `GET /api/v1/cover/{slot}` で取得します。サーバー全体の負荷は許可した場合だけ `audio_session.load` に公開します。各セッションの処理時間と待ち時間は個別に計測します。
+- VCC Legacy と Official（独立版を含む）は、ローカルで現在の PyTorch RVC モデル（`.pth`）を CUDA で動かし、音高抽出が `rmvpe`、入出力が 48 kHz のときに共有できます。サーバー側の音声デバイス、録音と原音の直通は停止してください。指定できるのは読み込み済みのスロットだけです。重みは同じ Worker 内で共有し、音声履歴、音高、乱数の状態、SOLA、処理統計は個別に保持します。1.1.0 以降は各セッションの処理を別スレッドで進めます。Legacy は共有する処理段階ごとに排他制御を行います。Official は入力処理と出力処理を並行して進め、CUDA Graph を使う推論区間は順番に実行します。従来の順次処理は起動前に `VCC_SHARED_EXECUTION=serial` を指定します。
+- モデル管理、デバイスやブロック長の変更には独占が必要です。Hybrid の LAN 共有は HTTPS ペアリングとローカル管理者の許可が必要です。LAN の音声は HTTPS のリクエストで送信し、ローカル専用の PCM WebSocket は公開しません。
+
+Hybrid のローカル管理画面は `audio_session.shared_pool` を参照します。上限の変更、LAN 共有の許可と取り消し、個別の停止はホストのインスタンス ID を付けて `/api/v1/shared/limit/{1～5}`、`/api/v1/shared/lan/{0|1}`、`/api/v1/shared/stop/{id}` に POST します。停止用 ID はセッションごとに発行し、音声送信用トークンとは別に管理します。
+
 ## ネイティブ版のモデル管理
 
-管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md)も参照してください。
+管理画面から C++ 版を開くか、`StartServer.bat`、`StartClient.bat` の順に起動します。[操作手順](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/native/README.md)も参照してください。
 
 - Worker が `/info` の `clientCapabilities.modelFormats` で登録可能な形式を通知します。各スロットの `descriptor` にモデルの種類、形式、バージョン、精度、対応バックエンド、調整項目、変換可能な精度を返します。実行中のプロバイダーと入力の受け渡し方法は `pipelineInfo.inferencer` で確認できます。
 - C++ 版はモデルとバックエンドの組み合わせに応じて操作を制限します。Legacy は対応する RVC PTH と ONNX、Official は対応する RVC PTH、Hybrid は 48 kHz の RVC v2 F0 ONNX を扱います。選択したモデルで無効な設定はプリセットからも復元しません。古いサーバーには従来の操作だけを表示します。
@@ -156,11 +168,17 @@ Legacy では、入力音声から特徴を抽出するモデルをスロット�
 
 [Hybrid](hybrid.md) は `rvc-hybrid` として Host に登録した独立 Worker です。VCC、Official と同じランチャーから一つの Worker を選択します。切り替え時は Host を停止し、候補の Worker と空のデータ領域で通信できることを確認してから選択を保存します。モデルの初回推論は通常起動時またはクライアントでの選択時に行います。
 
+新規セットアップでは Hybrid を優先し、保存済みのエンジン選択を維持します。Worker は実行環境、サーバーの許可、モデルの互換性に応じて利用できる構成を提示します。全段 CUDA の各構成では、同じモデルファイル・デバイス種別・GPU 番号・入力形状・精度変換の実行グラフを段階ごとに再利用します。音声の履歴と設定はセッションごとに分離します。
+
 Hybrid は専用の依存関係を持ち、CPU 版と CUDA 版の実行環境やプロファイルを区別します。モデルは共有の `server/model_dir/` に保存します。`library.py` は共通のモデル管理処理を使用し、対応する ONNX のみ操作を許可します。移動や削除では各エンジンが最後に選んだスロットの参照も更新します。
 
-`catalog.py` がモデルスロットを読み取り、`hybrid_worker.py` がモデルとパラメーターを管理します。`transport.py` の HTTP と PCM v1 は同じ排他セッションを使用します。モデルとブロック長は新しいセッションで 1 ブロックの推論を完了してから切り替えます。失敗時は旧モデルを維持します。処理中の異常では該当ブロックを無音にし、音声履歴を破棄して失敗数を増やします。
+`cuda_binding.py` は CUDA Graph が有効な場合に入力形状を固定し、対応する RMVPE の STFT を同じ窓関数の畳み込みにメモリ上で置換します。各グラフは固定アドレスと専用の実行スレッドを使います。グラフの解放後は、デバイスと処理段階の組み合わせごとに空きスレッドを最大 1 本だけ再利用します。セッションや音声バッファーは引き継ぎません。特徴量の受け渡しには各セッション専用の GPU バッファーを使用します。音声の整形、音高履歴、励振信号の生成や SOLA は CPU で処理します。
+
+`catalog.py` がモデルスロットを読み取り、`hybrid_worker.py` がモデルとパラメーターを管理します。`transport.py` は HTTP と PCM v1 の音声履歴をセッション単位で管理します。CPU、CUDA、OpenVINO GPU の共有スレッド方式では特徴抽出と音高抽出のグラフを全セッションで、デコーダーをモデル単位で再利用し、推論リクエスト、F0、SOLA、調整値、処理統計をセッションごとに分離します。`scheduling.py` が最近の処理時間とキュー待ち、メモリの余裕を調べ、新しい接続とモデル切り替えを制御します。切り替え時は音程と RMS 混合を引き継ぎ、話者と検索設定を初期化します。準備後も最初の音声ブロックに成功するまで旧モデルを保持し、失敗時は元に戻します。処理中の異常では該当ブロックを無音にし、音声履歴を破棄して失敗数を増やします。
 
 `engine.py` は明示的なファイルパスと PCM を受け取り、UI やスロット管理には依存しません。`runtime.py` が ContentVec、RMVPE、RVC の各セッションを構築します。`stream.py` は単一ストリームの FIR、音高、励振源、SOLA の履歴を保持します。120 / 200 ms の入力では音高履歴をそれぞれ 35 / 43 フレーム保持し、デコーダーに渡す部分だけ 20 / 28 フレームに切り出します。SOLA は Worker で 1 回だけ適用します。
+
+OpenVINO GPU はデバイス名やメーカーではなく、OpenVINO の列挙結果と各デバイスの精度情報に基づいて選択します。CUDA の番号とは独立しています。`ov_gpu.py` は RVC の補間と相対位置の行列積を GPU 用に整形し、RMVPE の GRUSequence をコンパイルできない場合は対応する固定長の演算に展開します。モデルファイルは変更しません。
 
 CPU のモデル切り替えでは、ファイルと実行条件が一致する共通の特徴抽出・音高モデルを再利用します。OpenVINO の固定形状はブロック長ごとに区別し、推論リクエストはストリームごとに作り直します。`cpu-compact` は可変長の ORT 前処理を共有できるため、ブロック長の変更時もデコーダーだけを再準備します。直前の OpenVINO CPU デコーダーは 1 件だけ、次回の切り替えまたは 30 秒経過まで保持します。音声、音高、SOLA の履歴や検索インデックスは保存しません。
 

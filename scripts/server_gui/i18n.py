@@ -4,6 +4,11 @@ LANGUAGES = ("简体中文", "日本語", "English")
 
 # Chinese source -> Japanese, English. The order matches the native client.
 MESSAGES = {
+    "选择 Hybrid 推理组件": ("Hybrid 推論コンポーネントの選択", "Choose Hybrid components"),
+    "未安装的组件对应的推理方案将不可用。下一步可查看下载量。": (
+        "未導入の構成は選択できません。次の画面でダウンロード量を確認できます。",
+        "Routes that need missing components will be unavailable. Review the download size next."),
+    "查看下载量": ("サイズを確認", "Review size"),
     "局域网 HTTPS": ("LAN HTTPS", "LAN HTTPS"),
     "局域网配对": ("LAN ペアリング", "LAN pairing"),
     "仅在可信网络开启。其他设备需验证证书并使用配对码。": (
@@ -122,6 +127,15 @@ MESSAGES = {
     "应用配置": ("設定を適用", "Apply profile"),
     "正在保存推理配置…": ("推論設定を保存中…", "Saving inference profile…"),
     "推理配置已保存": ("推論設定を保存しました", "Inference profile saved"),
+    "已保留原推理配置。停止服务后应用 auto，即可在客户端选择推理路线。": (
+        "以前の設定を使用中です。サーバーを停止して auto を適用すると、端末で実行方法を選べます。",
+        "Your saved profile is active. Stop the server and apply auto to let each client choose a route."),
+    "在客户端选择推理路线。允许全程 CUDA 并开启 CUDA Graph 后，兼容设备可选择五档精度。": (
+        "推論方法は端末で選びます。全段階で CUDA と CUDA Graph を許可すると、対応環境では精度を 5 段階から選べます。",
+        "Choose a route in the client. With CUDA allowed for all stages and CUDA Graph enabled, compatible GPUs offer five precision levels."),
+    "在客户端选择推理路线。当前安装的组件仅支持 CPU。": (
+        "推論方法は端末で選びます。導入済みの構成では CPU のみ使用できます。",
+        "Choose a route in the client. The installed components support CPU only."),
     "仅支持客户端音频。停止服务后可更改配置。CUDA 需兼容设备和驱动，NPU 仅供开发。": (
         "入出力はクライアント側です。設定の変更にはサーバーを停止してください。CUDA は対応機器が必要です。NPU は開発用です。",
         "Client audio only. Stop the server to change profiles. CUDA requires compatible hardware. NPU is for development only.",
@@ -196,9 +210,9 @@ MESSAGES = {
     ),
     "正在扫描本地插件包…": ("ローカルパッケージを検索中…", "Scanning for local packages…"),
     "扫描完成  ·  发现 {0} 个本地包": ("検索完了  ·  ローカルパッケージ {0} 件", "Scan complete  ·  Local packages found: {0}"),
-    "首次安装时，将引擎包和运行环境包一起放入启动器目录或 packages 目录，再重新扫描。也可手动选择引擎包。依赖不变时，只需更新引擎包。": (
-        "初回はエンジンとランタイムをランチャーと同じ場所か packages フォルダーに置き、再検索してください。エンジンは手動でも選択できます。依存関係が同じなら、次回からはエンジンだけ更新できます。",
-        "For the first install, put the engine and runtime together beside the launcher or in packages and rescan. You can also select the engine manually. If dependencies stay the same, update just the engine.",
+    "首次安装推荐 RVC Hybrid。将引擎包和运行环境包放入 packages 后重新扫描，或手动选择引擎包。依赖不变时，只需更新引擎包。": (
+        "初回は RVC Hybrid がおすすめです。エンジンとランタイムを packages に置いて再検索するか、手動で選択してください。依存関係が同じならエンジンだけ更新できます。",
+        "Start with RVC Hybrid. Put the engine and runtime in packages and rescan, or select the engine manually. If dependencies stay the same, update just the engine.",
     ),
     "无法安装  ·  {0}": ("インストール不可  ·  {0}", "Cannot install  ·  {0}"),
     "运行环境包不能单独安装。请将它与引擎包放在同一目录，再选择引擎包。": (

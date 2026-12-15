@@ -38,6 +38,163 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 profiles.set_profile(self.data, "cpu")
 
+    def test_parallel_override_only_reaches_cuda_vec(self):
+        with patch.dict(os.environ, VC_HYBRID_PARALLEL="threads"):
+            self.assertNotIn("VC_HYBRID_PARALLEL", vcctl._env(self.data, self.plugin))
+            self.receipt(profile="cuda")
+            with patch.object(profiles, "_check_device"):
+                profiles.set_profile(self.data, "cuda-vec")
+            self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_PARALLEL"], "threads")
+            with patch.dict(os.environ, VC_HYBRID_WARM_SLOTS="3, 10"):
+                self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_WARM_SLOTS"], "3,10")
+                for value in ("3,03", "500", "1,2,3,4,5", "x"):
+                    os.environ["VC_HYBRID_WARM_SLOTS"] = value
+                    with self.assertRaises(ValueError):
+                        vcctl._env(self.data, self.plugin)
+            os.environ["VC_HYBRID_PARALLEL"] = "unknown"
+            with self.assertRaises(ValueError):
+                vcctl._env(self.data, self.plugin)
+            self.receipt("vcc")
+            self.assertNotIn("VC_HYBRID_PARALLEL", vcctl._env(self.data, self.plugin))
+
+    def test_openvino_gpu_permissions_are_independent(self):
+        (self.plugin / "hybrid").mkdir()
+        for name in ("policy.py", "precision.py", "ov_gpu.py"):
+            (self.plugin / "hybrid" / name).touch()
+        for variant in ("ov-only", "cpu", "cuda", "cuda-only", "ort-only"):
+            self.receipt(profile=variant)
+            allowed = variant not in ("cuda-only", "ort-only")
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual(env.get("VC_HYBRID_OV_GPU"), "111" if allowed else None)
+        self.receipt(profile="cpu")
+        path = self.data / ".runtime/server-gui/settings.json"
+        path.parent.mkdir(parents=True)
+        for settings, expected in (({}, "000"), ({"ovGpu": "101"}, "101")):
+            path.write_text(json.dumps(dict(hybridPolicy=dict(policy="111", **settings))))
+            self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_OV_GPU"], expected)
+        with patch.dict(os.environ, VC_HYBRID_POLICY="111", VC_HYBRID_OV_GPU="xyz"):
+            with self.assertRaisesRegex(ValueError, "OpenVINO GPU"):
+                vcctl._env(self.data, self.plugin)
+
+    def test_modern_default_allows_precision_without_forcing_cuda(self):
+        self.receipt(profile="cuda")
+        (self.plugin / "hybrid").mkdir()
+        (self.plugin / "hybrid/policy.py").touch()
+        self.assertNotIn("VC_HYBRID_POLICY", vcctl._env(self.data, self.plugin))
+        (self.plugin / "hybrid/precision.py").touch()
+        for variant, initial, policy in (("cuda", "cpu", "333"), ("cuda-only", "ort", "333"),
+                                         ("cpu", "cpu", "111"), ("ort-only", "ort", "111")):
+            self.receipt(profile=variant)
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual(env["VC_HYBRID_POLICY"], policy)
+            self.assertEqual(env["VC_HYBRID_PROFILE"], initial)
+            self.assertEqual(env.get("VC_HYBRID_ACCEL"), "graph" if policy == "333" else None)
+            self.assertEqual(env["VC_HYBRID_METRICS"], "0")
+            self.assertEqual(env["VC_HYBRID_WARM_PROFILES"], "")
+        self.receipt(profile="cuda")
+        profiles.set_profile(self.data, "cpu")
+        self.assertNotIn("VC_HYBRID_POLICY", vcctl._env(self.data, self.plugin))
+        profiles.set_profile(self.data, "auto")
+        with patch.dict(os.environ, VC_HYBRID_WARM_PROFILES="cuda-all-d,cuda-all-e"):
+            self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_WARM_PROFILES"], "cuda-all-d,cuda-all-e")
+        with patch.dict(os.environ, VC_HYBRID_POLICY="313", VC_HYBRID_ACCEL="off"):
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual(env["VC_HYBRID_POLICY"], "313")
+            self.assertNotIn("VC_HYBRID_ACCEL", env)
+        path = self.data / ".runtime/server-gui/settings.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(dict(hybridPolicy=dict(policy="111", graph=False, metrics=True))))
+        env = vcctl._env(self.data, self.plugin)
+        self.assertEqual(env["VC_HYBRID_POLICY"], "111")
+        self.assertNotIn("VC_HYBRID_ACCEL", env)
+        self.assertEqual(env["VC_HYBRID_METRICS"], "0")
+        path.write_text('{"hybridPolicy":null}')
+        with self.assertRaisesRegex(ValueError, "policy"):
+            vcctl._env(self.data, self.plugin)
+
+    def test_background_start_preserves_named_controls_only(self):
+        with patch.dict(os.environ, VC_HYBRID_POLICY="111", VC_HYBRID_ACCEL="off", VC_HYBRID_SLOT="3"), \
+             patch.object(vcctl.subprocess, "Popen") as start, \
+             patch.object(vcctl, "_wait", return_value={"worker": {"state": "ready"}}):
+            vcctl._start(self.data, 18888)
+            env = start.call_args.kwargs["env"]
+        self.assertEqual(env["VC_HYBRID_POLICY"], "111")
+        self.assertEqual(env["VC_HYBRID_ACCEL"], "off")
+        self.assertNotIn("VC_HYBRID_SLOT", env)
+
+    def test_local_scans_suggest_hybrid_unless_an_engine_is_selected(self):
+        legacy = dict(path="legacy.zip", engine_id="vcc", kind="legacy")
+        recipe = dict(path="hybrid.zip", engine_id="rvc-hybrid", kind="engine", runtime_state="missing")
+        full = dict(recipe, path="local.zip", runtime_state="wheels", missing_tools=["uv"])
+        invalid = dict(full, error="invalid", missing_tools=[])
+        args = vcctl._parser().parse_args(["components", "scan", "--data-dir", str(self.data)])
+        for selected, expected in (("", full), ("vcc", legacy), ("rvc-hybrid", full)):
+            with patch.object(offline, "status", return_value={"engine_id": selected}), \
+                 patch.object(offline, "scan", return_value=[legacy, invalid, recipe, full]):
+                self.assertEqual(vcctl._execute(args)["packages"][0], expected)
+        self.assertFalse((self.data / "state/active.json").exists())
+
+    def test_local_scan_prefers_new_stable_release_only_for_equivalent_candidates(self):
+        old = dict(engine_id="rvc-hybrid", version="1.3.0", kind="engine", runtime_state="wheels")
+        newer = dict(old, version="1.4.0")
+        latest = dict(old, version="1.10.0+build-2")
+        preview = dict(old, version="2.0.0-rc.1")
+        remote = dict(old, version="3.0.0", runtime_state="missing")
+        official = dict(old, engine_id="rvc-official", version="4.0.0")
+        legacy = dict(old, engine_id="vcc", version="0.1.0")
+        args = vcctl._parser().parse_args(["components", "scan", "--data-dir", str(self.data)])
+        for active, candidates, expected in (
+            ("", [old, newer], [newer, old]),
+            ("", [remote, preview, old, newer, latest], [latest, newer, old, preview, remote]),
+            ("vcc", [old, official, newer, legacy], [legacy, newer, official, old]),
+        ):
+            with patch.object(offline, "status", return_value={"engine_id": active}), \
+                 patch.object(offline, "scan", return_value=candidates):
+                self.assertEqual(vcctl._execute(args)["packages"], expected)
+
+    def test_server_policy_fences_old_workers_and_cpu_packages(self):
+        with patch.dict(os.environ, VC_HYBRID_POLICY="333", VC_HYBRID_METRICS="1",
+                        VC_HYBRID_WARM_PROFILES="cpu"):
+            with self.assertRaisesRegex(ValueError, "newer"):
+                vcctl._env(self.data, self.plugin)
+            (self.plugin / "hybrid").mkdir()
+            (self.plugin / "hybrid/policy.py").touch()
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual(env["VC_HYBRID_POLICY"], "111")
+            self.assertEqual(env["VC_HYBRID_METRICS"], "1")
+            self.assertEqual(env["VC_HYBRID_WARM_PROFILES"], "cpu")
+            for names in ("cpu,cpu", "cpu,", "cpu,cuda,cuda-vec,cuda-all"):
+                with patch.dict(os.environ, VC_HYBRID_WARM_PROFILES=names):
+                    with self.assertRaisesRegex(ValueError, "WARM_PROFILES"):
+                        vcctl._env(self.data, self.plugin)
+            os.environ["VC_HYBRID_POLICY"] = "232"
+            with self.assertRaises(ValueError):
+                vcctl._env(self.data, self.plugin)
+            self.receipt(profile="cuda")
+            self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_POLICY"], "232")
+            with patch.dict(os.environ, VC_HYBRID_ACCEL="graph"):
+                self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_ACCEL"], "graph")
+                self.assertNotIn("VC_HYBRID_ACCEL", vcctl._env(self.data))
+            with patch.dict(os.environ, VC_HYBRID_ACCEL="other"):
+                with self.assertRaises(ValueError):
+                    vcctl._env(self.data, self.plugin)
+            self.receipt("vcc")
+            self.assertNotIn("VC_HYBRID_POLICY", vcctl._env(self.data, self.plugin))
+
+    def test_checkout_cuda_libraries_do_not_override_explicit_or_portable_settings(self):
+        self.receipt(profile="cuda")
+        libs = self.data / ".venv/Lib/site-packages/torch/lib"
+        libs.mkdir(parents=True)
+        for dll in ("cudnn64_9.dll", "cudart64_13.dll"):
+            (libs / dll).touch()
+        with patch.object(vcctl, "ROOT", self.data), patch("shutil.which", return_value=None), patch.dict(os.environ):
+            os.environ.pop("HYBRID_CUDA_DLL_DIR", None)
+            checkout = self.data / ".runtime/offline"
+            self.assertNotIn("HYBRID_CUDA_DLL_DIR", vcctl._env(self.data, self.plugin))
+            self.assertEqual(vcctl._env(checkout, self.plugin)["HYBRID_CUDA_DLL_DIR"], str(libs))
+            os.environ["HYBRID_CUDA_DLL_DIR"] = "custom"
+            self.assertEqual(vcctl._env(checkout, self.plugin)["HYBRID_CUDA_DLL_DIR"], "custom")
+
     def test_device_failure_lock_and_repair(self):
         profiles.set_profile(self.data, "ort")
         with patch.object(profiles, "_check_device", side_effect=RuntimeError("unavailable")):
@@ -55,6 +212,31 @@ class ProfileTests(unittest.TestCase):
         args = vcctl._parser().parse_args(["engines", "profile", "cpu", "--data-dir", str(self.data)])
         self.assertEqual(vcctl._execute(args)["hybrid_profile"], "cpu")
         self.assertFalse(profiles.details(self.data)["hybrid_profile_invalid"])
+
+    def test_runtime_variants_use_separate_preferences_and_safe_defaults(self):
+        (self.plugin / "hybrid").mkdir()
+        (self.plugin / "hybrid/policy.py").touch()
+        with patch.dict(os.environ, VC_HYBRID_VARIANT="spoofed"):
+            for variant, choices in (("ov-only", ["cpu"]), ("ort-only", ["ort"]),
+                                     ("cuda-only", ["ort", "cuda-all"])):
+                self.receipt(profile=variant)
+                self.assertEqual(profiles.details(self.data)["hybrid_profiles"], choices)
+                env = vcctl._env(self.data, self.plugin)
+                self.assertEqual(env["VC_HYBRID_VARIANT"], variant)
+                self.assertEqual(env["VC_HYBRID_PROFILE"], choices[0])
+                with self.assertRaises(ValueError):
+                    profiles.set_profile(self.data, "cuda-vec")
+                with patch.dict(os.environ, VC_HYBRID_POLICY="333"):
+                    env = vcctl._env(self.data, self.plugin)
+                    self.assertEqual(env["VC_HYBRID_PROFILE"], choices[0])
+                    self.assertEqual(env["VC_HYBRID_POLICY"], "333" if variant == "cuda-only" else "111")
+            with patch.object(profiles, "_check_device"):
+                profiles.set_profile(self.data, "cuda-all")
+            self.receipt(profile="cuda")
+            self.assertEqual(profiles.details(self.data)["hybrid_profile"], "cpu")
+            self.receipt(profile="cuda-only")
+            self.assertEqual(profiles.details(self.data)["hybrid_profile"], "cuda-all")
+            self.assertNotIn("VC_HYBRID_VARIANT", vcctl._env(self.data))
 
     def test_no_auto_fallback_to_gpu_or_worker_import_in_host(self):
         with patch.object(offline, "worker_python", return_value=self.plugin / "python.exe"):

@@ -5,10 +5,11 @@ Windows 版の導入、RVC モデルの選択、開発環境の構築に必要�
 ## 利用する
 
 - [Windows のインストール・起動・パッケージ作成](windows-setup.md)
-- [Hybrid で変声する（ONNX、CPU / CUDA）](hybrid.md)
+- [Hybrid で変声する（ONNX、CUDA、OpenVINO、CPU）](hybrid.md)
+- [複数のクライアントで使う](windows-setup.md#shared-rvc) / [デバイスと品質の選び方](hybrid.md#inference-policy)
 - [VCClient の紹介と保守方針](../README.md)
-- [C++ 版のモデル管理・埋め込み設定・変声・録音](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/native/README.md)
-- [Tauri 版の接続・音声設定](https://github.com/yomihime/voice-changer-client/blob/3384efdcc35e8c9c60c9229386bcb15ac3e17fb1/TAURI.md)
+- [C++ 版のモデル管理・埋め込み設定・変声・録音](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/native/README.md)
+- [Tauri 版の接続・音声設定](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/TAURI.md)
 - [サーバー管理画面の起動・表示言語・障害時の復旧](windows-setup.md#voice-changer-server-gui) / [ログ・環境チェックの詳細（中国語）](server-gui.md)
 
 ## 開発・保守する

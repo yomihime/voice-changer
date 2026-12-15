@@ -39,6 +39,29 @@ class RVCr2(VoiceChangerModel):
         self.backend = self._create_backend(self.settings.rvcBackend)
         self.lastBackendError: str | None = None
 
+    def fork_shared(self, rng, *, staged):
+        """Build an isolated stream around the loaded RVC weights."""
+        with self._lifecycle_lock:
+            if self.settings.rvcBackend != self.backend.name or self.lastBackendError:
+                raise ValueError("RVC backend unavailable")
+            if self.backend.name == "legacy":
+                backend = self.backend.fork_stream(rng, staged=staged)
+            elif self.backend.name == "official":
+                from voice_changer.RVC.backend.shared import OfficialStream
+                backend = OfficialStream(self.backend, rng)
+            else:
+                raise ValueError("Backend does not support shared sessions")
+            model = RVCr2.__new__(RVCr2)
+            model.voiceChangerType = self.voiceChangerType
+            model.params, model.slotInfo = self.params, self.slotInfo
+            model._lifecycle_lock = RLock()
+            model.inputSampleRate, model.outputSampleRate = self.inputSampleRate, self.outputSampleRate
+            model._stream_generation = 0
+            model.lastBackendError = None
+            model.backend = backend
+            model.settings = model.backend.settings
+            return model
+
     def _create_backend(self, kind: str, settings: RVCSettings | None = None):
         return create_rvc_backend(
             kind,

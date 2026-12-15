@@ -244,6 +244,7 @@ class ModelLibrary:
         require(isinstance(data, dict))
         with self.manager._model_registration_lock:
             device = self.manager.serverDevice
+            require(not getattr(self.manager, "_shared_active", False), "busy", 409)
             require(not (device.settings.serverAudioStated or device._active_streams
                          or device._device_owns_audio), "busy", 409)
             if self.upload and self.upload.lease != lease:

@@ -6,20 +6,25 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
-from scripts import build_desktop, build_offline, engines, hybrid_profiles, offline, offline_tools, recipes
+from scripts import build_desktop, build_offline, downloads, engines, hybrid_profiles, offline, offline_tools, recipes
 from scripts.tests.test_offline import archive
 from scripts.tests.test_offline_split import split
 from scripts.tests.test_official_engines import official
 
 
-def hybrid(version="1.0.0", *, profile="cpu", wheels=True, worker="hybrid_worker.py", omit=None):
+def hybrid(version="1.0.0", *, profile="cpu", wheels=True, worker="hybrid_worker.py", omit=None,
+           with_openvino=False):
     files = {name: b"# fixture" for name in offline.HYBRID_FILES}
     files["hybrid/worker.json"] = json.dumps(dict(engine_id="rvc-hybrid", entry=worker)).encode()
     files[offline.HYBRID_LOCK] = profile.encode()
     if wheels:
         variant = "_gpu" if profile == "cuda" else ""
         files[f"wheels/onnxruntime{variant}-1.0-py3-none-any.whl"] = b"fixture"
+        if with_openvino:
+            for name in ("openvino", "openvino_telemetry"):
+                files[f"wheels/{name}-1.0-py3-none-any.whl"] = b"fixture"
     index = {k: dict(size=len(v), sha256=sha256(v).hexdigest()) for k, v in files.items()}
     if omit:
         del files[omit], index[omit]
@@ -56,7 +61,7 @@ class HybridLifecycle(unittest.TestCase):
         (self.data / "server").mkdir()
         for engine in ("vcc", "rvc-official"):
             offline._settings(self.data, engine).write_text(engine)
-        cpu = self.install(hybrid())
+        cpu = self.install(hybrid(omit="hybrid/scheduling.py"))
         self.assertNotEqual(cpu["runtime_id"], legacy["runtime_id"])
         self.assertEqual(offline.worker_dir(offline.active(self.data)).name, "hybrid")
         self.assertNotIn("cuda", engines.list_engines(self.data)[0]["hybrid_profiles"])
@@ -84,10 +89,24 @@ class HybridLifecycle(unittest.TestCase):
         for engine in ("vcc", "rvc-official"):
             self.assertEqual(offline._settings(self.data, engine).read_text(), engine)
 
+    def test_stage_options_require_a_compatible_worker(self):
+        for version, expected in (("1.4.0", False), ("1.5.0-rc.1", False), ("1.5.0", True)):
+            self.install(hybrid(version, with_openvino=True))
+            self.assertIs(engines.list_engines(self.data)[0]["hybrid_stage_options"], expected)
+
+    def test_previous_hybrid_does_not_require_precision_converter(self):
+        self.install(hybrid("1.3.0", with_openvino=True, omit="hybrid/precision.py"))
+        self.assertEqual(offline.engine_id(offline.active(self.data, verify=True)), "rvc-hybrid")
+
     def test_invalid_or_failed_hybrid_does_not_replace_legacy(self):
         first = self.install(split())
         probe = Mock()
         for bad in (hybrid(worker="vcc_worker.py"), hybrid(wheels=False),
+                    hybrid("1.1.0", omit="hybrid/scheduling.py"),
+                    hybrid("1.2.0", omit="hybrid/policy.py"),
+                    hybrid("1.2.0", omit="hybrid/cuda_binding.py"),
+                    hybrid("1.4.0", with_openvino=True, omit="hybrid/precision.py"),
+                    hybrid("1.6.0", with_openvino=True, omit="hybrid/ov_gpu.py"),
                     hybrid(omit="hybrid/library.py"), hybrid(profile="cuda", wheels=False)):
             with self.assertRaises(ValueError):
                 self.install(bad, probe)
@@ -96,6 +115,18 @@ class HybridLifecycle(unittest.TestCase):
             self.install(hybrid(), Mock(side_effect=RuntimeError("failed")))
         self.assertEqual(offline.status(self.data), first)
         self.assertEqual(len(engines.list_engines(self.data)), 1)
+
+    def test_runtime_plan_preserves_variant_and_light_reuse_keeps_selector(self):
+        self.install(hybrid("1.3.0", with_openvino=True))
+        package = self.root / "engine.zip"
+        plan = offline.plan(self.data, package, root=self.root)
+        self.assertEqual(plan["hybrid_variant"], "cpu")
+        with self.assertRaisesRegex(ValueError, "installation plan"):
+            offline.apply(self.data, dict(plan, hybrid_variant="cuda-only"), Mock())
+        archive(package, hybrid("1.3.0", wheels=False))
+        row = next(r for r in offline.scan(self.root, self.data) if r["path"] == str(package))
+        self.assertEqual(row["runtime_state"], "reused")
+        self.assertIn("cuda-only", row["hybrid_variants"])
 
     def test_lightweight_install_without_runtime_explains_hybrid_dependencies(self):
         with self.assertRaisesRegex(ValueError, "Hybrid.*dependencies.*wheels"):
@@ -134,6 +165,83 @@ class HybridLifecycle(unittest.TestCase):
         self.assertTrue({"faiss-cpu", "openvino", "onnx", "pillow"} <= cpu.keys())
         self.assertNotIn("torch", cpu)
 
+    def test_lightweight_recipe_uses_only_selected_wheels_and_lock(self):
+        cpu = self.root / build_offline.HYBRID
+        build_offline.build(cpu, build_offline.hybrid_files(), kind="engine", hybrid="cpu")
+        variants = ["cpu", "ov-only", "ort-only", "cuda-only", "cuda"]
+        self.enterContext(patch.object(downloads.httpx, "Client", side_effect=AssertionError("unexpected network")))
+        default = recipes.plan(self.data, cpu)
+        self.assertEqual(default["variant"], "cpu")
+        self.assertEqual(default["hybrid_variants"], variants)
+        self.assertFalse(self.data.exists())
+        with self.assertRaisesRegex(ValueError, "Recipe changed"):
+            recipes.fetch(self.data, cpu, variant="ov-only", plan=default, online=True)
+        with self.assertRaisesRegex(ValueError, "variant"):
+            recipes.plan(self.data, cpu, variant="ort")
+        locks = set()
+        for variant in variants:
+            with self.subTest(variant=variant):
+                plan = recipes.plan(self.data, cpu, variant=variant)
+                names = {w["name"] for w in plan["wheels"]}
+                self.assertEqual("openvino" in names, variant not in ("ort-only", "cuda-only"))
+                self.assertEqual("openvino-telemetry" in names, "openvino" in names)
+                self.assertEqual("onnxruntime" in names, variant in ("cpu", "ort-only"))
+                self.assertEqual("onnxruntime-gpu" in names, "cuda" in variant)
+                self.assertEqual("flatbuffers" in names, variant != "ov-only")
+                # Exercise actual acquisition and ZIP assembly with a local test wheel lock.
+                folder = self.root / variant
+                folder.mkdir()
+                if variant == "ov-only":
+                    for name in ("onnxruntime", "onnxruntime_gpu"):
+                        (folder / f"{name}-1.29.0-cp312-cp312-win_amd64.whl").write_bytes(b"unused")
+                pins = []
+                for wheel in plan["wheels"]:
+                    path = folder / wheel["filename"]
+                    info = "-".join(path.name.split("-")[:2]) + ".dist-info/"
+                    with zipfile.ZipFile(path, "x") as z:
+                        for key in ("WHEEL", "METADATA", "RECORD"):
+                            z.writestr(info + key, b"test")
+                    pins.append(f"{wheel['name']}=={wheel['version']} --hash=sha256:{offline_tools._sha256(path)}")
+                lock = folder / "local.lock"
+                lock.write_text("\n".join(pins), encoding="ascii")
+                options = dict(variant=variant, wheel_dir=folder, wheel_lock=lock)
+                confirmed = recipes.plan(self.data, cpu, **options)
+                result = recipes.fetch(self.data, cpu, plan=confirmed, **options)
+                full = Path(result["output"])
+                self.assertEqual(result["downloaded_bytes"], 0)
+                with offline._source(full) as source:
+                    source.inspect()
+                    source.verify()
+                    self.assertEqual(source.manifest["profile"], variant)
+                    locks.add(source.manifest["runtime"]["lock_sha256"])
+                    packed = folder / "generated.lock"
+                    packed.write_bytes(source.archive.read("payload/" + offline.HYBRID_LOCK))
+                    self.assertEqual(offline_tools.locked_hashes(packed), offline_tools.locked_hashes(lock))
+                installed = offline.apply(self.data, offline.plan(self.data, full, root=self.root), Mock())
+                self.assertEqual(installed["hybrid_variant"], variant)
+                plugin = offline.active(self.data, verify=True)
+                self.assertEqual(offline.hybrid_variant(plugin), variant)
+                self.assertEqual(offline.is_hybrid_cuda(plugin), "cuda" in variant)
+                self.assertEqual(engines.list_engines(self.data)[0]["hybrid_variant"], variant)
+        self.assertEqual(len(locks), len(variants))
+        self.assertEqual(offline.rollback(self.data, Mock())["hybrid_variant"], "cuda-only")
+
+    def test_variant_selection_requires_a_new_lightweight_hybrid_package(self):
+        for version in ("1.2.0", "1.3.0-rc.1"):
+            path = self.root / f"{version}.zip"
+            with patch.object(build_offline, "HYBRID_VERSION", version):
+                build_offline.build(path, build_offline.hybrid_files(), kind="engine", hybrid="cpu")
+            self.assertNotIn("hybrid_variants", recipes.plan(self.data, path))
+            with self.assertRaisesRegex(ValueError, "variant"):
+                recipes.plan(self.data, path, variant="cuda")
+            with self.assertRaises(ValueError):
+                self.install(hybrid(version, profile="ov-only"))
+        self.assertEqual(offline.hybrid_variants("1.10.0"), offline.HYBRID_VARIANTS)
+        with self.assertRaisesRegex(ValueError, "OpenVINO"):
+            self.install(hybrid("1.3.0", profile="cpu"))
+        with self.assertRaisesRegex(ValueError, "ONNX Runtime"):
+            self.install(hybrid("1.3.0", profile="ov-only"))
+
     def test_desktop_catalog_and_launcher_use_the_lightweight_cpu_recipe(self):
         cpu = self.root / build_offline.HYBRID
         build_offline.build(cpu, build_offline.hybrid_files(), kind="engine", hybrid="cpu")
@@ -155,4 +263,6 @@ class HybridLifecycle(unittest.TestCase):
         self.assertEqual(components["rvc-hybrid"]["sha256"], sha256(cpu.read_bytes()).hexdigest())
         rows = {Path(item["path"]).name: item for item in offline.scan(self.root, self.data)}
         self.assertTrue(rows[build_offline.HYBRID_CUDA]["hybrid_cuda"])
+        self.assertEqual(rows[build_offline.HYBRID_CUDA]["hybrid_variant"], "cuda")
+        self.assertEqual(rows[cpu.name]["hybrid_variant"], "cpu")
         self.assertFalse(rows[cpu.name]["hybrid_cuda"])

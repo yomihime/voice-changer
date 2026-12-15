@@ -28,10 +28,15 @@ REQUIRED = {"runtime/python.exe", "server/worker.json", "server/vcc_worker.py"}
 ENGINES = {"vcc": "vcc_worker.py", "rvc-official": "official_worker.py", "rvc-hybrid": "hybrid_worker.py"}
 LOCK_FILE = "server/requirements/windows-cuda.lock"
 HYBRID_LOCK = "server/requirements/windows-hybrid.lock"
+HYBRID_CUDA_LOCK = "server/requirements/windows-hybrid-cuda.lock"
+HYBRID_VARIANTS = ("cpu", "ov-only", "ort-only", "cuda-only", "cuda")
+HYBRID_CUDA_VARIANTS = ("cuda", "cuda-only")
 HYBRID_RESOURCES = ("content_vec_500.onnx", "rmvpe.onnx")
 HYBRID_FILES = (
     "hybrid/__init__.py", "hybrid/worker.json", "hybrid/hybrid_worker.py", "hybrid/catalog.py",
     "hybrid/engine.py", "hybrid/runtime.py", "hybrid/stream.py", "hybrid/transport.py", "hybrid/library.py",
+    "hybrid/scheduling.py", "hybrid/policy.py", "hybrid/cuda_binding.py", "hybrid/precision.py",
+    "hybrid/ov_gpu.py",
     "server/const.py", "server/data/ModelSlot.py", "server/voice_changer/model_library.py",
     "server/voice_changer/model_families.py", "server/voice_changer/beatrice_library.py",
     "server/voice_changer/RVC/library_files.py", "server/voice_changer/RVC/onnx_tools.py",
@@ -99,6 +104,15 @@ def lock_file(engine_id):
     return HYBRID_LOCK if engine_id == "rvc-hybrid" else LOCK_FILE
 
 
+def hybrid_variants(version):
+    """Only engines from 1.3.0 onward can run with either provider absent."""
+    if not _matches(VERSION, version) or len(version) > 100:
+        return ()
+    release, _, prerelease = version.partition("+")[0].partition("-")
+    number = tuple(map(int, release.split(".")))
+    return HYBRID_VARIANTS if number > (1, 3, 0) or (number == (1, 3, 0) and not prerelease) else ()
+
+
 def _manifest(raw):
     obj = _json(raw)
     expected = COMPATIBLE
@@ -116,8 +130,8 @@ def _manifest(raw):
                 expected["engine"] = "rvc-official"
             elif obj.get("engine") == "rvc-hybrid":
                 expected.update(engine="rvc-hybrid", profile="cpu")
-                if obj.get("wheels") and obj.get("profile") == "cuda":
-                    expected["profile"] = "cuda"
+                if obj.get("wheels") and obj.get("profile") in (hybrid_variants(obj.get("version")) or ("cpu", "cuda")):
+                    expected["profile"] = obj["profile"]
                 if obj.get("resources") != list(HYBRID_RESOURCES):
                     raise ValueError("invalid Hybrid resources")
             fields.update(("resources", "wheels"))
@@ -154,6 +168,15 @@ def _index(raw, manifest):
         required = (REQUIRED - {"runtime/python.exe"}) | {LOCK_FILE}
         if hybrid:
             required = {*HYBRID_FILES, lock}
+            if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 6, 0):
+                required.discard("hybrid/ov_gpu.py")
+            if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 4, 0):
+                required.discard("hybrid/precision.py")
+            if manifest["version"] in ("1.0.0", "1.1.0"):
+                required.discard("hybrid/policy.py")
+                required.discard("hybrid/cuda_binding.py")
+            if manifest["version"] == "1.0.0":
+                required.discard("hybrid/scheduling.py")  # Earlier single-client packages.
         if manifest["engine"] == "rvc-official":
             required.update({"server/official_worker.py", "third_party/rvc/UPSTREAM.md",
                              "third_party/rvc/LICENSE", "third_party/rvc/vendor-manifest.json",
@@ -165,9 +188,15 @@ def _index(raw, manifest):
                 or any(not re.fullmatch(r"wheels/[A-Za-z0-9_.+-]+\.whl", n) for n in wheels)):
             raise ValueError("invalid offline wheel inventory")
         if hybrid and wheels:
-            expected = "onnxruntime_gpu" if manifest["profile"] == "cuda" else "onnxruntime"
-            if [n.split("/")[1].split("-")[0] for n in wheels if n.startswith("wheels/onnxruntime")] != [expected]:
+            profile = manifest["profile"]
+            packages = [n.split("/")[1].split("-")[0].casefold() for n in wheels]
+            ort = "onnxruntime_gpu" if profile in HYBRID_CUDA_VARIANTS else "onnxruntime"
+            if [n for n in packages if n.startswith("onnxruntime")] != ([] if profile == "ov-only" else [ort]):
                 raise ValueError("Hybrid ONNX Runtime wheel does not match the profile")
+            if hybrid_variants(manifest["version"]):
+                ov = [] if profile in ("ort-only", "cuda-only") else ["openvino", "openvino_telemetry"]
+                if sorted(n for n in packages if n.startswith("openvino")) != ov:
+                    raise ValueError("Hybrid OpenVINO wheels do not match the profile")
     if (len(files) > MAX_FILES or not required <= files.keys()
             or (kind != "runtime" and not hybrid and not any(name.startswith("third_party/rvc/") for name in files))):
         raise ValueError("incomplete or oversized VCC package")
@@ -388,7 +417,9 @@ def scan(launcher_dir: Path, data=None, package=None, *, tools_root=None) -> lis
                    kind=kind, error=manifest.get("error", ""), runtime_state="")
         if kind == "engine":
             if manifest["engine"] == "rvc-hybrid":
-                row["hybrid_cuda"] = manifest["profile"] == "cuda"
+                row.update(hybrid_variant=manifest["profile"], hybrid_cuda=manifest["profile"] in HYBRID_CUDA_VARIANTS)
+                if not manifest["wheels"] and hybrid_variants(manifest["version"]):
+                    row["hybrid_variants"] = list(HYBRID_VARIANTS)
             mode, selected = _matching(data or root, manifest, catalog | manual if path == package else catalog)
             row["runtime_state"] = mode
             row["runtime"] = manifest["runtime"]
@@ -437,6 +468,8 @@ def plan(data: Path, package: Path, *, root=ROOT, runtime=None) -> dict:
     if mode == "available":
         with _source(selected) as runtime_source:
             selected = _runtime_info(runtime_source, manifest["runtime"])
+    if manifest["engine"] == "rvc-hybrid":
+        result["hybrid_variant"] = manifest["profile"]
     return dict(result, engine_id=manifest["engine"], runtime_state=mode, runtime=selected,
                 requirements=manifest["runtime"], resources=manifest["resources"])
 
@@ -499,7 +532,8 @@ def _validate_record(record):
             not isinstance(item, dict) or not _matches(r"[a-f0-9]{12}", item.get("id"))
             or not _matches(HASH, item.get("sha256")) or not _matches(HASH, item.get("manifest"))
             or not _matches(VERSION, item.get("version")) or _engine(item) not in tuple(ENGINES)
-            or (_engine(item) == "rvc-hybrid" and item.get("profile") not in ("cpu", "cuda"))
+            or (_engine(item) == "rvc-hybrid" and item.get("profile") not in
+                (hybrid_variants(item["version"]) or ("cpu", "cuda")))
             or _engine(item) != _engine(record["current"])
         ):
             raise ValueError("invalid installation reference")
@@ -598,9 +632,13 @@ def worker_dir(plugin):
     return plugin / ("hybrid" if engine_id(plugin) == "rvc-hybrid" else "server")
 
 
-def is_hybrid_cuda(plugin):
+def hybrid_variant(plugin):
     item = _json(_read(plugin.parent / "receipt.json") or b"")
-    return _engine(item) == "rvc-hybrid" and item.get("profile") == "cuda"
+    return item["profile"] if _engine(item) == "rvc-hybrid" else ""
+
+
+def is_hybrid_cuda(plugin):
+    return hybrid_variant(plugin) in HYBRID_CUDA_VARIANTS
 
 
 def active(data: Path, *, verify=False) -> Path | None:
@@ -634,7 +672,8 @@ def _details(record):
     item = record["current"] or {}
     binding = item.get("runtime", {})
     return dict(engine_id=_engine(item), version=item.get("version", ""), sha256=item.get("sha256", ""),
-                **({"hybrid_cuda": item["profile"] == "cuda"} if _engine(item) == "rvc-hybrid" else {}),
+                **(dict(hybrid_variant=item["profile"], hybrid_cuda=item["profile"] in HYBRID_CUDA_VARIANTS)
+                   if _engine(item) == "rvc-hybrid" else {}),
                 can_rollback=record["previous"] is not None, runtime_id=binding.get("id", ""),
                 python_source=binding.get("python_source", ""), uv_source=binding.get("uv_source", ""),
                 runtime_mode=binding.get("mode", "bundled" if item else ""),
@@ -850,6 +889,8 @@ def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None) -> dict:
                                runtime_state=plan_dict.get("runtime_state"), runtime=plan_dict.get("runtime"))
                 if manifest["engine"] != "vcc" or "engine_id" in plan_dict:
                     checked["engine_id"] = manifest["engine"]
+                if manifest["engine"] == "rvc-hybrid" and ("hybrid_variant" in plan_dict or hybrid_variants(manifest["version"])):
+                    checked["hybrid_variant"] = manifest["profile"]
             if checked != plan_dict:
                 raise ValueError("installation plan does not match package")
             current = _records(_state(data)).get(manifest["engine"], {}).get("current")

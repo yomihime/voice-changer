@@ -1,6 +1,7 @@
 """Synthetic ASGI and TLS loopback tests. No LAN bind or audio devices."""
 
 import asyncio
+import base64
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
@@ -120,6 +121,10 @@ class LanTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("worker_control" in status["capabilities"], not remote)
             self.assertEqual(bool(status["model_management"]), not remote)
             self.assertEqual(status.get("lan"), {"server_device_control": False} if remote else None)
+        rejected = await self.remote.post(SESSION + "acquire", json={}, headers={
+            "x-vcc-instance": "fixture", "x-vcc-generation": "0", "x-vcc-mode": "shared-v1"})
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(rejected.json()["error"]["code"], "unsupported_session_mode")
         owner = {"x-vcc-session": (await acquire(self.remote)).json()["token"]}
         self.assertEqual((await acquire(self.local)).status_code, 409)
         self.assertEqual((await self.local.post("/test")).status_code, 409)
@@ -227,7 +232,65 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
     async def test_managed_pair_rotate_disconnect_loopback(self):
         await self.exercise_listeners(True)
 
-    async def exercise_listeners(self, managed):
+    async def test_managed_hybrid_loopback(self):
+        with patch.dict(os.environ, VC_HYBRID_SLOT="8", VC_HYBRID_PROFILE="cpu", VC_HYBRID_POLICY="111",
+                        VC_HYBRID_METRICS="1", VC_HYBRID_WARM_PROFILES=""):
+            await self.exercise_listeners(True, hybrid=True)
+
+    async def check_hybrid(self, client, base, port, instance, admin):
+        from host.tests.test_hybrid import ICON
+        exclusive = {"x-vcc-instance": instance, "x-vcc-generation": "1"}
+        identity = {**exclusive, "x-vcc-mode": "shared-v1", "x-vcc-profile": "cpu"}
+        acquire = base + SESSION + "acquire"
+        cover = base + "/api/v1/cover/9"
+        self.assertEqual((await client.get(cover)).raise_for_status().content, ICON)
+        self.assertEqual((await client.get(base + "/api/v1/cover/7")).status_code, 404)
+        lease = await client.post(acquire, json={}, headers=exclusive)
+        owner = {"x-vcc-session": lease.raise_for_status().json()["token"]}
+        for profile in ("cpu-compact", "cpu"):
+            update = await client.post(base + SESSION + "update_settings", headers=owner,
+                                       data={"key": "hybridProfile", "val": profile})
+            self.assertEqual(update.raise_for_status().json()["pipelineInfo"]["profile"], profile)
+            info = (await client.get(base + "/info", headers=owner)).raise_for_status().json()
+            self.assertEqual(info["pipelineInfo"]["profile"], profile)
+        (await client.post(base + SESSION + "release", headers=owner, json={})).raise_for_status()
+        self.assertEqual((await client.post(acquire, json={}, headers=identity)).status_code, 400)
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as local:
+            control = {"x-vcc-instance": instance}
+            (await local.post("/api/v1/shared/config/2/1", headers=control)).raise_for_status()
+            blocked = await client.post(acquire, json={}, headers={**identity, "x-vcc-profile": "cuda-vec"})
+            self.assertEqual(blocked.json()["error"]["code"], "shared_profile")
+            lease = await client.post(acquire, json={}, headers={**identity, "x-vcc-slot": "9"})
+            owner = {"x-vcc-session": lease.raise_for_status().json()["token"]}
+            status = (await client.get(base + "/api/v1/status", headers=owner)).raise_for_status().json()
+            self.assertEqual(status["model"]["slot"], 9)
+            self.assertNotIn("shared_pool", status["audio_session"])
+            self.assertEqual(set(status["audio_session"]["load"]),
+                             {"cpu_percent", "gpu_percent", "memory_free_mib", "vram_free_mib"})
+            self.assertEqual((await client.get(cover, headers=owner)).raise_for_status().content, ICON)
+            local_lease = await local.post(SESSION + "acquire", headers=identity)
+            other = {"x-vcc-session": local_lease.raise_for_status().json()["token"]}
+            self.assertEqual((await client.get(base + "/info", headers=other)).status_code, 409)
+            change = await client.post(base + SESSION + "update_settings", headers=owner,
+                                       data={"key": "tran", "val": "3"})
+            self.assertEqual(change.raise_for_status().json()["tran"], 3)
+            reset = await client.post(base + SESSION + "reset_audio", headers=owner, json={})
+            frame = {"timestamp": 1, "sequence": 0, "stream_epoch": reset.raise_for_status().json()["stream_epoch"],
+                     "buffer": base64.b64encode(b"\x01\x00" * 9600).decode()}
+            reply = await client.post(base + SESSION + "test", headers=owner, json=frame)
+            self.assertEqual(base64.b64decode(reply.raise_for_status().json()["changedVoiceBase64"]), b"\xff\xff" * 9600)
+            for key in ("processing_ms", "worker_queue_ms", "server_rtf"):
+                self.assertGreaterEqual(reply.json()[key], 0)
+            self.assertEqual((await client.get(base + "/info", headers=owner)).json()["tran"], 3)
+            client.headers["authorization"] = "Bearer " + (await admin("rotate"))["pairing_code"].split()[1]
+            self.assertEqual((await client.post(base + SESSION + "test", json=frame, headers=owner)).status_code, 409)
+            self.assertEqual((await local.get("/info", headers=other)).json()["tran"], 0)
+            (await local.post(SESSION + "release", headers=other)).raise_for_status()
+            async with asyncio.timeout(5):
+                while (await local.get("/api/v1/status")).json()["audio_session"]["busy"]:
+                    await asyncio.sleep(.05)
+
+    async def exercise_listeners(self, managed, *, hybrid=False):
         from host.lan_admin import command, PATH
         # Substitute only loopback IPs and an isolated temporary identity.
         # Never add the certificate to a system or user trust store.
@@ -235,10 +298,24 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
-            shutil.copyfile(ROOT / "server/worker.json", Path(temp) / "worker.json")
-            shutil.copyfile(Path(__file__).with_name("fixture_worker.py"), Path(temp) / "vcc_worker.py")
-            with patch.object(sys, "argv", ["host", "--plugin-dir", temp, "--port", str(port),
-                                             "--data-dir", str(Path(temp) / "server")]):
+            data = Path(temp) / "server"
+            plugin = Path(temp)
+            if hybrid:
+                from host.tests.test_hybrid import prepare_fixture
+                data.mkdir()
+                plugin = prepare_fixture(data, other_slot=True)
+                if not os.environ.get("HYBRID_TEST_PYTHON"):
+                    # The synthetic engine implements both CPU paths. Let its
+                    # policy discover them even in a Host-only environment.
+                    for module in ("openvino", "onnxruntime"):
+                        (plugin / f"{module}.py").write_text("# Synthetic provider for test_worker_fixture")
+            else:
+                shutil.copyfile(ROOT / "server/worker.json", plugin / "worker.json")
+                shutil.copyfile(Path(__file__).with_name("fixture_worker.py"), plugin / "vcc_worker.py")
+            argv = ["host", "--plugin-dir", str(plugin), "--port", str(port), "--data-dir", str(data)]
+            if hybrid and os.environ.get("HYBRID_TEST_PYTHON"):
+                argv.extend(["--worker-python", os.environ["HYBRID_TEST_PYTHON"]])
+            with patch.object(sys, "argv", argv):
                 settings, args = parse_args()
             self.assertIsNone(args.lan_ip)
             args.lan_ip = "127.0.0.2"
@@ -298,6 +375,8 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(lan.json()["worker"]["state"], "ready")
                         client.headers["Authorization"] = "Bearer " + token
                         base = f"https://{args.lan_ip}:{port}"
+                        if hybrid:
+                            return await self.check_hybrid(client, base, port, settings.instance_id, admin)
                         lease = await client.post(base + SESSION + "acquire", json={}, headers={
                             "x-vcc-instance": local.json()["instance_id"], "x-vcc-generation": "1"})
                         owner = {"x-vcc-session": lease.raise_for_status().json()["token"]}
@@ -329,4 +408,4 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
                         if type(server) is uvicorn.Server:
                             server.should_exit = True
                     await asyncio.wait_for(host, timeout=10)
-                self.assertFalse(list((Path(temp) / "state").glob("control-*.bin")))
+                    self.assertFalse(list((Path(temp) / "state").glob("control-*.bin")))

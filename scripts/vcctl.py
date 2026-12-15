@@ -19,9 +19,9 @@ import time
 from uuid import UUID, uuid4
 
 if __package__:
-    from . import offline, hybrid_profiles, lan_control
+    from . import offline, engines, hybrid_profiles, lan_control
 else:
-    import offline, hybrid_profiles, lan_control
+    import offline, engines, hybrid_profiles, lan_control
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -65,11 +65,8 @@ def _resource_options(data, names):
 def components(root: Path, package=None) -> dict:
     data = data_root(root)
     state = offline.status(data)
-    if __package__:
-        from . import engines
-    else:
-        import engines
-    return dict(state, packages=offline.scan(root, data, package), data_dir=str(data),
+    packages = offline.scan(root, data, package)
+    return dict(state, packages=engines.ordered_packages(packages, state["engine_id"]), data_dir=str(data),
                 engines=engines.list_engines(data),
                 **_resource_options(data, state["resources"]))
 
@@ -99,14 +96,90 @@ def _read(path):
     return obj
 
 
+def _hybrid_policy(data, plugin, prefs):
+    """Old fixed-profile launches stay fixed. New packages let clients choose their own route."""
+    policy = os.environ.get("VC_HYBRID_POLICY")
+    ov_mask = "000"
+    graph = False
+    if hybrid_profiles.supports_precision(plugin) and not prefs["hybrid_profile_saved"]:
+        graph = True
+        if policy is None:
+            ui_root = ROOT if data == ROOT / ".runtime/offline" else data
+            path = ui_root / ".runtime/server-gui/settings.json"
+            saved = _read(path) if path.exists() else {}
+            if "hybridPolicy" in saved:
+                # Respect device limits across launchers without enabling telemetry or extra loads.
+                native = saved["hybridPolicy"]
+                if not isinstance(native, dict) or not isinstance(native.get("policy"), str):
+                    raise ValueError("Invalid saved Hybrid device policy")
+                policy = native["policy"]
+                ov_mask = native.get("ovGpu", "000")
+                graph = native.get("graph") is True
+            else:
+                policy = "333"
+                ov_mask = "111"
+    accel = os.environ.get("VC_HYBRID_ACCEL", "graph" if graph and policy != "111" else "off")
+    if accel not in ("off", "static", "bound", "graph"):
+        raise ValueError("Invalid VC_HYBRID_ACCEL")
+    return policy, accel, os.environ.get("VC_HYBRID_OV_GPU", ov_mask)
+
+
 def _env(data, plugin=None):
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("PYTHON", "VC_PANEL_", "VC_HYBRID_")) and k.upper() != "VIRTUAL_ENV"}
     if plugin and offline.engine_id(plugin) == "rvc-hybrid":
-        prefs = hybrid_profiles.details(data, cuda=offline.is_hybrid_cuda(plugin))
-        if prefs["hybrid_profile_invalid"]:
+        # Source builds may already have the CUDA libraries used by VCC.
+        # Only reuse them in this checkout. Never import torch into the Host.
+        if (offline.is_hybrid_cuda(plugin) and data == ROOT / ".runtime/offline"
+                and not env.get("HYBRID_CUDA_DLL_DIR") and not shutil.which("cudnn64_9.dll")):
+            dlls = ROOT / ".venv/Lib/site-packages/torch/lib"
+            if (dlls / "cudnn64_9.dll").is_file() and any(
+                    (dlls / f"cudart64_{version}.dll").is_file() for version in (12, 13)):
+                env["HYBRID_CUDA_DLL_DIR"] = str(dlls)
+        variant = offline.hybrid_variant(plugin)
+        env["VC_HYBRID_VARIANT"] = variant
+        prefs = hybrid_profiles.details(data, variant=variant)
+        policy, accel, ov_mask = _hybrid_policy(data, plugin, prefs)
+        if accel != "off" and offline.is_hybrid_cuda(plugin):
+            env["VC_HYBRID_ACCEL"] = accel
+        if policy is not None:
+            if not (offline.worker_dir(plugin) / "policy.py").is_file():
+                raise ValueError("Hybrid execution policy requires a newer engine package")
+            if len(policy) != 3 or not set(policy) <= set("123"):
+                raise ValueError("Invalid Hybrid device policy")
+            if not isinstance(ov_mask, str) or len(ov_mask) != 3 or not set(ov_mask) <= set("01"):
+                raise ValueError("Invalid OpenVINO GPU policy")
+            if variant not in ("ort-only", "cuda-only") and (offline.worker_dir(plugin) / "ov_gpu.py").is_file():
+                env["VC_HYBRID_OV_GPU"] = ov_mask
+            if not offline.is_hybrid_cuda(plugin):
+                if "2" in policy:
+                    raise ValueError("CUDA is required by the execution policy")
+                policy = "111"
+            warm_profiles = os.environ.get("VC_HYBRID_WARM_PROFILES", "")
+            if warm_profiles:
+                names = warm_profiles.split(",")
+                if len(names) > 3 or len(set(names)) != len(names) or not all(names):
+                    raise ValueError("Invalid VC_HYBRID_WARM_PROFILES")
+            env.update(VC_HYBRID_POLICY=policy, VC_HYBRID_METRICS=os.environ.get("VC_HYBRID_METRICS", "0"),
+                       VC_HYBRID_WARM_PROFILES=warm_profiles)
+            # Worker resolves permissions against actual hardware before loading a model.
+            prefs["hybrid_profile"] = prefs["hybrid_profiles"][0]
+        elif prefs["hybrid_profile_invalid"]:
             raise ValueError("Invalid Hybrid profile. Select a supported profile.")
         env["VC_HYBRID_PROFILE"] = prefs["hybrid_profile"]
+        parallel = "threads" if policy else os.environ.get("VC_HYBRID_PARALLEL")
+        if (policy or prefs["hybrid_profile"] == "cuda-vec") and parallel:
+            if parallel not in ("serial", "threads", "streams"):
+                raise ValueError("Invalid VC_HYBRID_PARALLEL mode")
+            env["VC_HYBRID_PARALLEL"] = parallel
+            warm = os.environ.get("VC_HYBRID_WARM_SLOTS", "").strip()
+            if warm and parallel in ("threads", "serial"):
+                slots = [part.strip() for part in warm.split(",")]
+                if (len(slots) > 4 or not all(part.isascii() and part.isdecimal()
+                        and len(part) <= 3 and int(part) < 500 for part in slots)
+                        or len(set(map(int, slots))) != len(slots)):
+                    raise ValueError("Invalid VC_HYBRID_WARM_SLOTS")
+                env["VC_HYBRID_WARM_SLOTS"] = ",".join(slots)
     for key, name in (("NUMBA_CACHE_DIR", "numba"), ("MPLCONFIGDIR", "matplotlib"),
                       ("TORCH_HOME", "torch"), ("HF_HOME", "hf"), ("TEMP", "tmp"),
                       ("TMP", "tmp"), ("CUDA_CACHE_PATH", "cuda")):
@@ -357,8 +430,14 @@ def _start(data, port, *, local_only=False):
            "--background-id", instance, "--port", str(port), "--data-dir", str(data)]
     if local_only:
         cmd.append("--local-only")
+    # This first hop is another vcctl. Validate only after it has locked and identified the plugin.
+    env = _env(data)
+    for name in ("POLICY", "OV_GPU", "ACCEL", "PARALLEL", "WARM_PROFILES", "WARM_SLOTS", "METRICS"):
+        key = "VC_HYBRID_" + name
+        if key in os.environ:
+            env[key] = os.environ[key]
     with log.open("ab") as stream:
-        proc = subprocess.Popen(cmd, cwd=ROOT, env=_env(data), stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                 stdout=stream, stderr=subprocess.STDOUT, creationflags=HIDDEN)
     try:
         status = _wait(port, instance, proc)
@@ -427,7 +506,8 @@ def _parser():
     for option in ("mode", "proxy", "python", "uv", "pypi"):
         settings.add_argument("--" + option)
     _, select, uninstall, profile = command("engines", "list select uninstall profile")
-    profile.add_argument("profile", choices=hybrid_profiles.BASE + hybrid_profiles.CUDA)
+    profile.add_argument("profile", choices=("auto",) + hybrid_profiles.BASE + hybrid_profiles.CUDA,
+                         help="Use auto to restore client selection on supported Hybrid packages.")
     for sub in (select, uninstall):
         sub.add_argument("engine", choices=offline.ENGINES)
     export, restore = command("bundle", "export import")
@@ -437,6 +517,8 @@ def _parser():
     recipe_plan, recipe_fetch = command("recipes", "plan fetch")
     for sub in (recipe_plan, recipe_fetch):
         sub.add_argument("--package", type=Path, required=True)
+        sub.add_argument("--variant", choices=hybrid_profiles.VARIANTS,
+                         help="Select the optional runtime components for a Hybrid 1.3+ recipe")
         sub.add_argument("--wheel-dir", type=Path)
         sub.add_argument("--wheel-lock", type=Path)
         sub.add_argument("--online", action="store_true")
@@ -551,10 +633,6 @@ def _execute(args):
     if args.group == "engines":
         if args.action == "profile":
             return _result(True, "OK", **hybrid_profiles.set_profile(data, args.profile))
-        if __package__:
-            from . import engines
-        else:
-            import engines
         if args.action == "list":
             return _result(True, "OK", engines=engines.list_engines(data))
         if args.action == "uninstall":
@@ -626,6 +704,8 @@ def _execute(args):
                     import recipes
                 options = dict(wheel_dir=args.wheel_dir, wheel_lock=args.wheel_lock,
                                network=network, online=args.online, **extra)
+                if args.variant is not None:
+                    options["variant"] = args.variant
                 package = args.package.absolute()
                 if args.action == "plan":
                     plan = recipes.plan(data, package, **options)
@@ -664,7 +744,12 @@ def _execute(args):
         except (KeyboardInterrupt, downloads.Cancelled):
             return _result(False, "CANCELLED", phase="cancelled", retryable=True)
     if args.group == "components":
-        return _result(True, "OK", packages=offline.scan(args.path.resolve(), data, tools_root=ROOT))
+        packages = offline.scan(args.path.resolve(), data, tools_root=ROOT)
+        try:
+            active = offline.status(data)["engine_id"]
+        except (ValueError, OSError):
+            active = ""  # A broken registry must not block local package discovery.
+        return _result(True, "OK", packages=engines.ordered_packages(packages, active))
     if args.group == "doctor":
         component = offline.status(data)
         if component["version"]:

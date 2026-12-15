@@ -88,19 +88,27 @@ def _pin(filename):
     return name, str(version)
 
 
-def _recipe(manifest):
+def _recipe(manifest, variant=None):
     name = offline.lock_file(manifest["engine"])
     if manifest["engine"] == "rvc-hybrid":
+        if variant in offline.HYBRID_CUDA_VARIANTS:
+            bundled = HYBRID_CATALOG.with_name("windows-hybrid-cuda.lock")
+            return name, bundled if bundled.is_file() else offline.ROOT / offline.HYBRID_CUDA_LOCK, HYBRID_CATALOG
         return name, offline.ROOT / name, HYBRID_CATALOG
     return name, LOCK, CATALOG
 
 
-def _catalog(pins, catalog=None):
+def _catalog(pins, catalog=None, *, excluded=None):
     result = {}
     for row in json.loads((catalog or CATALOG).read_bytes()):
         if row.keys() != {"filename", "size", "sha256"}:
             raise ValueError("Unexpected wheel recipe fields")
         pin = _pin(row["filename"])
+        # The Hybrid catalog contains both mutually exclusive ONNX Runtime builds.
+        if catalog == HYBRID_CATALOG and pin[0] in ("onnxruntime", "onnxruntime-gpu") and pin not in pins:
+            if excluded is not None:
+                excluded.add(pin)
+            continue
         digest = ANTLR_SOURCE["sha256"] if pin == ANTLR else row["sha256"]
         if pin in result or digest not in pins.get(pin, ()):
             raise ValueError(f"Recipe differs from dependency lock: {row['filename']}")
@@ -127,7 +135,7 @@ def _check_wheel(path, pin):
     raise ValueError(f"Expected wheel metadata for {pin[0]}=={pin[1]}")
 
 
-def _local_wheels(wheel_dir, pins, transfer):
+def _local_wheels(wheel_dir, pins, transfer, *, excluded=()):
     if wheel_dir is None:
         return {}
     root = wheel_dir.absolute()
@@ -137,6 +145,8 @@ def _local_wheels(wheel_dir, pins, transfer):
     for path in root.glob("*.whl"):
         transfer.check()
         pin = _pin(path.name)
+        if pin in excluded:
+            continue
         if pin not in pins or pin in local:
             raise ValueError(f"Unexpected or duplicate wheel: {path.name}")
         info = offline._plain(path)
@@ -155,7 +165,7 @@ def _cached(data, row):
     return downloads._valid(path, item.digest, item.size)
 
 
-def _prepare(data, source, network, transfer, wheel_dir, wheel_lock):
+def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
     transfer.check()
     manifest = source.manifest
     if not source.archive or manifest.get("kind") != "engine" or manifest["wheels"]:
@@ -166,8 +176,21 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock):
     if (sha256(raw).hexdigest() != manifest["runtime"]["lock_sha256"]
             or raw.replace(b"\r\n", b"\n") != trusted_lock.read_bytes().replace(b"\r\n", b"\n")):
         raise ValueError("Engine lock differs from the launcher recipe")
+    variants = offline.hybrid_variants(manifest["version"]) if manifest["engine"] == "rvc-hybrid" else ()
+    if variant is not None and variant not in variants:
+        raise ValueError("Select a supported variant of a Hybrid 1.3.0 or newer lightweight engine")
+    if variants:
+        variant = variant or "cpu"
+        _, trusted_lock, catalog = _recipe(manifest, variant)
     pins = offline_tools.locked_hashes(trusted_lock)
-    registered = _catalog(pins, catalog)
+    excluded = set()
+    registered = _catalog(pins, catalog, excluded=excluded if variants else None)
+    if variant in ("ov-only", "ort-only", "cuda-only"):
+        omit = {"onnxruntime", "flatbuffers"} if variant == "ov-only" else {"openvino", "openvino-telemetry"}
+        # A local wheelhouse can contain the complete set for several variants.
+        for pin in [pin for pin in pins if pin[0] in omit]:
+            excluded.add(pin)
+            del pins[pin], registered[pin]
     if ANTLR in registered:
         pins[ANTLR].add(registered[ANTLR]["sha256"])
     # A lock supplied explicitly by the operator only authorizes additional local files.
@@ -180,7 +203,7 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock):
             if pin == ANTLR and ANTLR_SOURCE["sha256"] in hashes:
                 hashes.add(registered[pin]["sha256"])
             pins[pin] = hashes
-    local = _local_wheels(wheel_dir, pins, transfer)
+    local = _local_wheels(wheel_dir, pins, transfer, excluded=excluded)
     rows, missing = [], []
     for pin, known in registered.items():
         transfer.check()
@@ -205,14 +228,15 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock):
                 cached=sum(row["cached"] for row in rows), downloaded=0,
                 download_bytes=sum(row["download_bytes"] for row in rows),
                 unresolved=missing, local_required=missing, ready=not missing,
-                mode=network.mode, source_id=network.pypi)
+                mode=network.mode, source_id=network.pypi,
+                **(dict(variant=variant, hybrid_variants=list(variants)) if variants else {}))
 
 
-def plan(data, package, *, wheel_dir=None, wheel_lock=None, online=False, network=None, transfer=None):
+def plan(data, package, *, wheel_dir=None, wheel_lock=None, online=False, network=None, transfer=None, variant=None):
     """Always local and read-only. Even online plans use the launcher's fixed catalog."""
     with offline._source(package.absolute()) as source:
         return _prepare(data, source, network or download_sources.load(data),
-                        transfer or downloads.Transfer(), wheel_dir, wheel_lock)
+                        transfer or downloads.Transfer(), wheel_dir, wheel_lock, variant)
 
 
 class _Progress:
@@ -252,13 +276,14 @@ def _acquire(data, row, online, network, progress):
     return result, origin
 
 
-def _metadata(source, wheels):
+def _metadata(source, wheels, variant=None):
     # Keep the release lock identity for lightweight updates and the other engine.
     # A local override has a different trust root and must use a separate runtime.
-    name, trusted_lock, catalog = _recipe(source.manifest)
+    name, trusted_lock, catalog = _recipe(source.manifest, variant)
     trusted = _catalog(offline_tools.locked_hashes(trusted_lock), catalog)
-    if all(row["sha256"] == trusted[row["name"], row["version"]]["sha256"] for row in wheels):
-        lock = source.metadata("payload/" + name, 4 * 1024**2)
+    if len(wheels) == len(trusted) and all(
+            row["sha256"] == trusted[row["name"], row["version"]]["sha256"] for row in wheels):
+        lock = trusted_lock.read_bytes() if variant == "cuda" else source.metadata("payload/" + name, 4 * 1024**2)
     else:
         lock = "".join(f"{row['name']}=={row['version']} --hash=sha256:{row['sha256']}\n"
                        for row in wheels).encode("ascii")
@@ -269,6 +294,7 @@ def _metadata(source, wheels):
         files["wheels/" + row["filename"]] = dict(size=row["size"], sha256=row["sha256"])
     index = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
     manifest = dict(source.manifest, wheels=True, files_sha256=sha256(index).hexdigest(),
+                    profile=variant or source.manifest["profile"],
                     runtime=dict(source.manifest["runtime"], lock_sha256=digest))
     offline._index(index, manifest)
     return lock, index, manifest
@@ -316,7 +342,7 @@ def _confirmed(plan, actual):
         return False
     if any(plan.get(key) != actual[key] for key in ("package", "sha256", "source_id", "mode", "count", "ready")):
         return False
-    if len(plan["wheels"]) != actual["count"]:
+    if plan.get("variant") != actual.get("variant") or len(plan["wheels"]) != actual["count"]:
         return False
     for before, row in zip(plan["wheels"], actual["wheels"]):
         if not isinstance(before, dict) or before.get("download_bytes") not in (row["download_bytes"], row["source_size"]):
@@ -341,13 +367,13 @@ def _space(data, output, source, wheels):
 
 
 def fetch(data, package, *, wheel_dir=None, wheel_lock=None, online=False, network=None,
-          transfer=None, output=None, plan=None):
+          transfer=None, output=None, plan=None, variant=None):
     """Only fetch explicitly requested files. This never installs or activates code."""
     network = network or download_sources.load(data)
     transfer = transfer or downloads.Transfer()
     transfer.check()
     with offline.lock(data), offline._source(package.absolute()) as source:
-        result = _prepare(data, source, network, transfer, wheel_dir, wheel_lock)
+        result = _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant)
         if plan is not None and not _confirmed(plan, result):
             raise ValueError("Recipe changed. Review a new plan before downloading.")
         if not result["ready"]:
@@ -357,7 +383,7 @@ def fetch(data, package, *, wheel_dir=None, wheel_lock=None, online=False, netwo
             raise ValueError("Expected a new .zip output")
         source.verify()
         rows = result["wheels"]
-        metadata = _metadata(source, rows)
+        metadata = _metadata(source, rows, result.get("variant"))
         if offline._plain(output, optional=True):
             with offline._source(output) as existing:
                 if existing.manifest != metadata[2]:
