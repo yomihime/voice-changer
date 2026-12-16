@@ -88,6 +88,28 @@ class OnnxRuntimeTest(unittest.TestCase):
             actual = pipeline.infer.call_args.args[0][0, :, 0]
             self.assertEqual(actual.tolist(), expected)
 
+    def test_long_history_is_not_trimmed_again_on_next_onnx_block(self):
+        pipeline = Pipeline(None, self.engine(), None, None, 48000, torch.device("cpu"), False)
+        pipeline.extractFeatures = Mock(return_value=torch.zeros(1, 165, 3))
+        pitch = torch.ones(1, 330)
+        pipeline.extractPitch = Mock(return_value=(pitch, pitch))
+        pipeline.infer = Mock(return_value=torch.zeros(14400))
+        _, history, features = pipeline.exec(0, torch.zeros(330 * 160), None, np.zeros((330, 3)), 0,
+                                              0., True, 3., 12, False, 0, out_size=14400)
+        self.assertEqual(len(history), 330)
+        self.assertEqual(len(features), 330)
+        self.assertGreaterEqual(pipeline.infer.call_args.args[0].shape[1], 30)
+        self.assertLess(pipeline.infer.call_args.args[0].shape[1], 330)
+
+    def test_explicit_source_inputs_match_decoder_length(self):
+        engine = self.engine()
+        engine.explicit_sources = True
+        engine.infer(self.features, self.length, self.pitch, self.pitch, self.sid, None)
+        feeds = engine.model.run.call_args.args[1]
+        self.assertEqual(feeds["noise"].shape, (1, 192, 5))
+        self.assertEqual(feeds["excitation"].shape, (1, 2400, 1))
+        self.assertEqual(feeds["phase"].shape, (1, 1, 1))
+
     def test_bounded_compute_pool(self):
         for provider in ("CUDAExecutionProvider", "CPUExecutionProvider"):
             options = DeviceManager.onnx_options([provider])

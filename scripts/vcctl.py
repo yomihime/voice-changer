@@ -99,6 +99,7 @@ def _read(path):
 def _hybrid_policy(data, plugin, prefs):
     """Old fixed-profile launches stay fixed. New packages let clients choose their own route."""
     policy = os.environ.get("VC_HYBRID_POLICY")
+    rocm = npu = False
     ov_mask = "000"
     graph = False
     if hybrid_profiles.supports_precision(plugin) and not prefs["hybrid_profile_saved"]:
@@ -113,6 +114,8 @@ def _hybrid_policy(data, plugin, prefs):
                 if not isinstance(native, dict) or not isinstance(native.get("policy"), str):
                     raise ValueError("Invalid saved Hybrid device policy")
                 policy = native["policy"]
+                rocm = native.get("rocm") is True
+                npu = native.get("npu") is True
                 ov_mask = native.get("ovGpu", "000")
                 graph = native.get("graph") is True
             else:
@@ -121,7 +124,32 @@ def _hybrid_policy(data, plugin, prefs):
     accel = os.environ.get("VC_HYBRID_ACCEL", "graph" if graph and policy != "111" else "off")
     if accel not in ("off", "static", "bound", "graph"):
         raise ValueError("Invalid VC_HYBRID_ACCEL")
-    return policy, accel, os.environ.get("VC_HYBRID_OV_GPU", ov_mask)
+    return (policy, accel, os.environ.get("VC_HYBRID_OV_GPU", ov_mask),
+            os.environ.get("VC_HYBRID_NPU", "1" if npu else "0"),
+            os.environ.get("VC_HYBRID_ROCM", "1" if rocm else "0"))
+
+
+def _hybrid_exporter(data):
+    # Only use the checkout or a registered local RVC installation. Never
+    # accept an executable path from a model, a client or the working directory.
+    python = ROOT / ".venv/Scripts/python.exe"
+    server = ROOT / "server"
+    if not (python.is_file() and (ROOT / ".venv/Lib/site-packages/torch").is_dir()
+            and (server / "model_converter/rvc/export.py").is_file()):
+        try:
+            records = offline._records(offline._state(data))
+            for engine in ("vcc", "rvc-official"):
+                if engine not in records:
+                    continue
+                plugin = offline._plugin(data, records[engine]["current"])
+                if offline.engine_id(plugin) == engine:
+                    python, server = offline.worker_python(plugin), offline.worker_dir(plugin)
+                    if (server / "voice_changer/RVC/onnxExporter/export2onnx.py").is_file():
+                        return str(python.resolve()), str(server.resolve())
+            return None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    return str(python.resolve()), str(server.resolve())
 
 
 def _env(data, plugin=None):
@@ -138,8 +166,12 @@ def _env(data, plugin=None):
                 env["HYBRID_CUDA_DLL_DIR"] = str(dlls)
         variant = offline.hybrid_variant(plugin)
         env["VC_HYBRID_VARIANT"] = variant
+        if (offline.worker_dir(plugin) / "prepare.py").is_file():
+            exporter = _hybrid_exporter(data)
+            if exporter:
+                env["VC_HYBRID_EXPORT_PYTHON"], env["VC_HYBRID_EXPORT_SERVER"] = exporter
         prefs = hybrid_profiles.details(data, variant=variant)
-        policy, accel, ov_mask = _hybrid_policy(data, plugin, prefs)
+        policy, accel, ov_mask, npu, rocm = _hybrid_policy(data, plugin, prefs)
         if accel != "off" and offline.is_hybrid_cuda(plugin):
             env["VC_HYBRID_ACCEL"] = accel
         if policy is not None:
@@ -149,8 +181,12 @@ def _env(data, plugin=None):
                 raise ValueError("Invalid Hybrid device policy")
             if not isinstance(ov_mask, str) or len(ov_mask) != 3 or not set(ov_mask) <= set("01"):
                 raise ValueError("Invalid OpenVINO GPU policy")
+            if rocm == "1" and variant != "ov-only" and (offline.worker_dir(plugin) / "rocm.py").is_file():
+                env["VC_HYBRID_ROCM"] = "1"
             if variant not in ("ort-only", "cuda-only") and (offline.worker_dir(plugin) / "ov_gpu.py").is_file():
                 env["VC_HYBRID_OV_GPU"] = ov_mask
+                if npu == "1":
+                    env["VC_HYBRID_NPU"] = "1"
             if not offline.is_hybrid_cuda(plugin):
                 if "2" in policy:
                     raise ValueError("CUDA is required by the execution policy")
@@ -163,7 +199,8 @@ def _env(data, plugin=None):
             env.update(VC_HYBRID_POLICY=policy, VC_HYBRID_METRICS=os.environ.get("VC_HYBRID_METRICS", "0"),
                        VC_HYBRID_WARM_PROFILES=warm_profiles)
             # Worker resolves permissions against actual hardware before loading a model.
-            prefs["hybrid_profile"] = prefs["hybrid_profiles"][0]
+            prefs["hybrid_profile"] = ("cuda-all" if offline.is_hybrid_cuda(plugin) and "1" not in policy
+                                       else prefs["hybrid_profiles"][0])
         elif prefs["hybrid_profile_invalid"]:
             raise ValueError("Invalid Hybrid profile. Select a supported profile.")
         env["VC_HYBRID_PROFILE"] = prefs["hybrid_profile"]
@@ -283,12 +320,12 @@ def _probe(root, data, plugin):
                 raise RuntimeError(f"Incompatible Worker. See {log}")
 
 
-def _activate(root, data, plan=None, **tools):
+def _activate(root, data, plan=None, *, rollback_engine=None, **tools):
     def check(plugin):
         _probe(root, data, plugin)
 
     if plan is None:
-        return offline.rollback(data, check)
+        return offline.rollback(data, check, rollback_engine)
     return offline.apply(data, plan, check, **tools)
 
 
@@ -297,8 +334,8 @@ def install(root: Path, package: Path, *, runtime=None):
     return _activate(root, data, offline.plan(data, package, root=root, runtime=runtime))
 
 
-def rollback(root: Path):
-    return _activate(root, data_root(root))
+def rollback(root: Path, engine=None):
+    return _activate(root, data_root(root), rollback_engine=engine)
 
 
 def _result(ok, code, **fields):
@@ -432,7 +469,7 @@ def _start(data, port, *, local_only=False):
         cmd.append("--local-only")
     # This first hop is another vcctl. Validate only after it has locked and identified the plugin.
     env = _env(data)
-    for name in ("POLICY", "OV_GPU", "ACCEL", "PARALLEL", "WARM_PROFILES", "WARM_SLOTS", "METRICS"):
+    for name in ("POLICY", "OV_GPU", "NPU", "ACCEL", "PARALLEL", "WARM_PROFILES", "WARM_SLOTS", "METRICS"):
         key = "VC_HYBRID_" + name
         if key in os.environ:
             env[key] = os.environ[key]
@@ -505,7 +542,11 @@ def _parser():
         sub.add_argument("--instance", type=UUID)
     for option in ("mode", "proxy", "python", "uv", "pypi"):
         settings.add_argument("--" + option)
-    _, select, uninstall, profile = command("engines", "list select uninstall profile")
+    _, select, uninstall, profile, dependencies = command("engines", "list select uninstall profile dependencies")
+    dependencies.add_argument("engine", choices=offline.ENGINES)
+    dependencies.add_argument("--expected", required=True)
+    dependencies.add_argument("--progress-file", type=Path)
+    dependencies.add_argument("--prepare", choices=("fixed", *offline.HYBRID_VARIANTS))
     profile.add_argument("profile", choices=("auto",) + hybrid_profiles.BASE + hybrid_profiles.CUDA,
                          help="Use auto to restore client selection on supported Hybrid packages.")
     for sub in (select, uninstall):
@@ -515,6 +556,8 @@ def _parser():
     restore.add_argument("--package", type=Path, required=True)
     restore.add_argument("--sha256")
     recipe_plan, recipe_fetch = command("recipes", "plan fetch")
+    recipe_plan.add_argument("--choices", action="store_true")
+    recipe_fetch.add_argument("--jobs", type=int, choices=(1, 2, 3), default=1)
     for sub in (recipe_plan, recipe_fetch):
         sub.add_argument("--package", type=Path, required=True)
         sub.add_argument("--variant", choices=hybrid_profiles.VARIANTS,
@@ -559,14 +602,17 @@ def _parser():
     plan.add_argument("--out", type=Path)
     plan.add_argument("--sha256", help="Trusted ZIP digest")
     plan.add_argument("--runtime", type=Path, help="Choose a matching offline runtime explicitly")
+    plan.add_argument("--detect", choices=("auto", "hybrid-all"))
     plan.add_argument("--runtime-sha256", help="Trusted runtime ZIP digest")
+    apply.add_argument("--dependency-of")
+    apply.add_argument("--progress-file", type=Path)
     apply.add_argument("--plan", type=Path, required=True)
     apply.add_argument("--python", type=Path, help="Local fallback interpreter for offline wheels")
     apply.add_argument("--uv", type=Path, help="Local fallback uv executable for offline wheels")
     mode = apply.add_mutually_exclusive_group()
     mode.add_argument("--background", action="store_true")
     mode.add_argument("--operation-id", help=argparse.SUPPRESS)
-    command("rollback")
+    command("rollback").add_argument("--engine", choices=offline.ENGINES, help="Defaults to the active engine")
     wait, = command("operations", "wait")
     wait.add_argument("--id", required=True)
     wait.add_argument("--timeout", type=int, default=900)
@@ -584,28 +630,52 @@ def _parser():
     return parser
 
 
+class _ProgressLog:
+    """Bounded, atomic UI snapshots. No URLs, command lines or proxy settings."""
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.state = dict(current=0, total=0, stage="prepare", item="", lines=[])
+        self.updated = 0
+        _write(path, {"current": 0, "total": 0}, replace=False)
+
+    def update(self, stage="", item="", amount=(0, 0), active=""):
+        with self.lock:
+            if stage:
+                self.state.update(stage=stage, item=item)
+                lines = self.state["lines"]
+                lines.append(f"{time.strftime('%H:%M:%S')}  [{stage}]  {item}")
+                del lines[:-600]
+            elif time.monotonic() - self.updated < .15:
+                return
+            if active:
+                self.state.update(stage="download", item=active)
+            self.state.update(current=amount[0], total=amount[1])
+            try:
+                _write(self.path, self.state)
+            except PermissionError:
+                return  # A Windows reader may still own the prior snapshot.
+            self.updated = time.monotonic()
+
+
 def _transfer_options(downloads, args):
     progress = getattr(args, "progress_file", None)
     cancel = getattr(args, "cancel_file", None)
     if not (progress or cancel):
         return {}
-    if progress:
-        _write(progress, {"current": 0, "total": 0}, replace=False)
+    journal = _ProgressLog(progress) if progress else None
 
     class FileTransfer(downloads.Transfer):
-        updated = 0
+        def event(self, stage, item):
+            if journal:
+                journal.update(stage, item, self.progress)
 
         def check(self):
             if cancel and cancel.exists():
                 self.cancelled.set()
             super().check()
-            if progress and time.monotonic() - self.updated >= .15:
-                done, total = self.progress
-                try:
-                    _write(progress, {"current": done, "total": total})
-                except PermissionError:
-                    return  # Windows reader still owns this snapshot.
-                self.updated = time.monotonic()
+            if journal:
+                journal.update(amount=self.progress, active=getattr(self, "active", ""))
 
     return {"transfer": FileTransfer()}
 
@@ -631,13 +701,21 @@ def _execute(args):
         return _result(True, "OK", launcher_api=1, worker_ipc=1, runtime=sys.version.split()[0])
     data = args.data_dir.resolve() if args.data_dir else data_root(ROOT)
     if args.group == "engines":
+        if args.action == "dependencies":
+            if __package__:
+                from . import recipes
+            else:
+                import recipes
+            return _result(True, "OK", **recipes.installed_dependencies(
+                data, args.engine, args.expected, prepare=args.prepare,
+                report=_ProgressLog(args.progress_file).update if args.progress_file else None))
         if args.action == "profile":
             return _result(True, "OK", **hybrid_profiles.set_profile(data, args.profile))
         if args.action == "list":
             return _result(True, "OK", engines=engines.list_engines(data))
         if args.action == "uninstall":
             return _result(True, "OK", component=engines.uninstall_engine(data, args.engine))
-        return _operation(data, lambda: engines.select_engine(data, args.engine, lambda path: _probe(ROOT, data, path)))
+        return _operation(data, lambda: engines.select_engine(data, args.engine))
     if args.group == "bundle":
         if __package__:
             from . import bundle
@@ -711,6 +789,8 @@ def _execute(args):
                     plan = recipes.plan(data, package, **options)
                     if args.out:
                         _write(args.out, dict(data_dir=str(data), plan=plan), replace=False)
+                    if args.choices:
+                        return _result(True, "OK", plan=plan, packages=recipes.choices(plan["engine"], plan["version"]))
                     return _result(True, "OK", plan=plan)
                 raw = args.plan.read_bytes()
                 if len(raw) > 4 * 1024**2:
@@ -718,6 +798,8 @@ def _execute(args):
                 saved = offline._json(raw)
                 if saved.get("data_dir") != str(data) or not isinstance(saved.get("plan"), dict):
                     raise ValueError("Invalid recipe plan")
+                if args.jobs > 1:
+                    options["jobs"] = args.jobs
                 result = recipes.fetch(data, package, plan=saved["plan"], output=args.out, **options)
                 return _result(True, "OK", recipe=result, package=str(result["output"]))
             if args.group == "resources":
@@ -760,18 +842,29 @@ def _execute(args):
     if args.group == "operations":
         return _wait_operation(data, args.id, args.timeout)
     if args.group == "rollback":
-        return _operation(data, lambda: _activate(ROOT, data))
+        return _operation(data, lambda: _activate(ROOT, data, rollback_engine=args.engine))
     if args.group == "install":
         if args.action == "plan":
-            plan = offline.plan(data, args.package.absolute(), root=ROOT, runtime=args.runtime)
+            package = args.package.absolute()
+            plan = offline.plan(data, package, root=ROOT, runtime=args.runtime, detect=args.detect)
+            selectable = plan.pop("selectable", False)
+            extra = {}
+            if args.detect:
+                extra["selectable"] = selectable
+                if plan.get("runtime_state") in ("recipe", "wheels"):
+                    paths = offline._tools().managed_paths(ROOT, data)
+                    extra["missing_tools"] = [key for key, candidates in paths.items()
+                                              if not any(p.is_file() for p in candidates)]
             if args.sha256 and plan["sha256"] != args.sha256.lower():
                 raise ValueError("Package SHA-256 mismatch")
             if args.runtime_sha256 and (plan.get("runtime_state") != "available"
                     or plan["runtime"]["sha256"] != args.runtime_sha256.lower()):
                 raise ValueError("Runtime SHA-256 mismatch or no runtime package selected")
+            if plan.get("runtime_state") == "recipe":
+                return _result(True, "OK", plan=plan, **extra)
             if args.out:
                 _write(args.out, {"data_dir": str(data), "plan": plan}, replace=False)
-            return _result(True, "OK", plan=plan,
+            return _result(True, "OK", plan=plan, **extra,
                            **_resource_options(data, plan.get("resources", offline.V1_RESOURCES)))
         saved = _read(args.plan)
         if (not isinstance(saved.get("data_dir"), str) or Path(saved["data_dir"]).resolve() != data
@@ -780,8 +873,16 @@ def _execute(args):
         tools = {key: getattr(args, key) for key in ("python", "uv") if getattr(args, key)}
         if any(not path.is_absolute() for path in tools.values()):
             raise ValueError("--python and --uv require absolute paths")
+        if args.dependency_of:
+            tools["dependency-of"] = args.dependency_of
+        if args.progress_file:
+            tools["progress-file"] = args.progress_file.absolute()
         if args.background:
             return _background_apply(data, saved, tools)
+        if args.dependency_of:
+            tools["dependency_of"] = tools.pop("dependency-of")
+        if args.progress_file:
+            tools["report"] = _ProgressLog(tools.pop("progress-file")).update
         return _operation(data, lambda: _activate(ROOT, data, saved["plan"], **tools), args.operation_id)
     if args.port is None:
         args.port = lan_control.read(data)["port"]

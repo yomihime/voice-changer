@@ -8,13 +8,13 @@ from pathlib import Path
 import sys
 from time import monotonic
 
-from PyQt6.QtCore import QEvent, QMimeData, QObject, QRunnable, QSignalBlocker, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QLocale, QEvent, QMimeData, QObject, QRunnable, QSignalBlocker, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QCloseEvent, QDesktopServices, QFont, QFontDatabase
 from PyQt6.QtWidgets import QApplication, QFileDialog, QSystemTrayIcon
 from qfluentwidgets import Action, ComboBox, FluentIcon, InfoBar, InfoBarPosition, MessageBox, SystemTrayMenu, Theme, setTheme, setThemeColor
 
 from .diagnostics import repair_available, run_diagnostic, sample_system, scan_environment
-from .i18n import Message
+from .i18n import Message, display_language
 from .runtime import (
     AudioSnapshot, EndpointState, Settings, ServerController, is_launcher, launcher_module,
     probe_endpoint, read_settings, save_settings,
@@ -237,6 +237,10 @@ class ServerWindow(ServerWindowView):
             + self.translated("离线预览，未启动服务或音频设备。")
         )
 
+    def apply_language(self, choice):
+        languages = QLocale.system().uiLanguages()
+        super().apply_language(display_language(choice, languages[0] if languages else ""))
+
     def _language_changed(self, index):
         self.settings = replace(self.settings, language=index)
         self.apply_language(index)
@@ -370,7 +374,7 @@ class ServerWindow(ServerWindowView):
         elif modern:
             note = "在客户端选择推理路线。当前安装的组件仅支持 CPU。"
         else:
-            note = "仅支持客户端音频。停止服务后可更改配置。CUDA 需兼容设备和驱动，NPU 仅供开发。"
+            note = "仅支持客户端音频。停止服务后可更改配置。CUDA 需兼容设备和驱动，NPU 为实验性选项。"
         self.profile_note.setText(note)
         self.profile_row.setVisible(bool(fixed))
         self.profile_note.setVisible(hybrid)
@@ -686,12 +690,9 @@ class ServerWindow(ServerWindowView):
     def _select_engine(self):
         if not self.select_engine_button.isEnabled():
             return
-        if __package__ == "server_gui":
-            import engines
-        else:
-            from .. import engines
+        engines = launcher_module("engines")
         key = self.engine_combo.currentData()
-        self._component_job(lambda: engines.select_engine(self.data_root, key, self._probe_engine),
+        self._component_job(lambda: engines.select_engine(self.data_root, key),
                             "正在验证并切换引擎…", "引擎已切换")
 
     def _apply_profile(self):
@@ -728,6 +729,14 @@ class ServerWindow(ServerWindowView):
             self._component_job(lambda: bundle.restore(self.data_root, Path(path), self._probe_engine, root=self.root),
                                 "正在校验、安装并验证插件…", "安装完成")
 
+    def _rollback_target(self):
+        status = self._components_state or {}
+        selected = self.engine_combo.currentData()
+        row = next((row for row in status.get("engines", []) if row["engine_id"] == selected), None)
+        if row is None or (selected == status.get("engine_id") and "can_rollback" not in row):
+            return status
+        return row
+
     def _change_component(self, rollback):
         vcctl = launcher_module("vcctl")
         button = self.rollback_button if rollback else self.install_button
@@ -735,7 +744,12 @@ class ServerWindow(ServerWindowView):
             return
         package = self.package_combo.currentData()
         if rollback:
-            title = Message("回退 {0} 并恢复对应配置？", self.active_engine.text())
+            target = self._rollback_target()
+            engine = target.get("engine_id")
+            label = _engine_name(target) if engine else self.active_engine.text()
+            if target.get("previous_version"):
+                label += f'  {target["version"]} → {target["previous_version"]}'
+            title = Message("回退 {0} 并恢复对应配置？", label)
             detail = "将恢复上一版本及其配置。当前设置可能改变，模型文件会保留。"
         elif package.get("hybrid_variant"):
             def plan_hybrid():
@@ -770,7 +784,10 @@ class ServerWindow(ServerWindowView):
 
         def change():
             if rollback:
-                vcctl.rollback(self.root)
+                if engine:
+                    vcctl.rollback(self.root, engine)
+                else:
+                    vcctl.rollback(self.root)
             elif package.get("runtime_path"):
                 vcctl.install(self.root, Path(package["path"]), runtime=Path(package["runtime_path"]))
             else:
@@ -1222,7 +1239,7 @@ class ServerWindow(ServerWindowView):
             control.setEnabled(available)
         package = self.package_combo.currentData()
         self.install_button.setEnabled(available and can_check and _installable(package))
-        self.rollback_button.setEnabled(bool(available and can_check and status["can_rollback"]))
+        self.rollback_button.setEnabled(bool(available and can_check and self._rollback_target().get("can_rollback")))
         multiple = self.engine_combo.count() > 1
         self.engine_combo.setVisible(multiple)
         self.engine_combo.setEnabled(available)

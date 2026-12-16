@@ -32,11 +32,42 @@ HYBRID_CUDA_LOCK = "server/requirements/windows-hybrid-cuda.lock"
 HYBRID_VARIANTS = ("cpu", "ov-only", "ort-only", "cuda-only", "cuda")
 HYBRID_CUDA_VARIANTS = ("cuda", "cuda-only")
 HYBRID_RESOURCES = ("content_vec_500.onnx", "rmvpe.onnx")
+RVC_CONVERTER = (
+    "server/model_converter/__init__.py",
+    "server/model_converter/__main__.py",
+    "server/model_converter/cli.py",
+    "server/model_converter/rvc/SynthesizerTrnMs256NSFsid_ONNX.py",
+    "server/model_converter/rvc/SynthesizerTrnMs256NSFsid_nono_ONNX.py",
+    "server/model_converter/rvc/SynthesizerTrnMs768NSFsid_ONNX.py",
+    "server/model_converter/rvc/SynthesizerTrnMs768NSFsid_nono_ONNX.py",
+    "server/model_converter/rvc/SynthesizerTrnMsNSFsidNono_webui_ONNX.py",
+    "server/model_converter/rvc/SynthesizerTrnMsNSFsid_webui_ONNX.py",
+    "server/model_converter/rvc/__init__.py",
+    "server/model_converter/rvc/attentions.py",
+    "server/model_converter/rvc/codec.py",
+    "server/model_converter/rvc/commons.py",
+    "server/model_converter/rvc/encoder.py",
+    "server/model_converter/rvc/export.py",
+    "server/model_converter/rvc/int8_graph.py",
+    "server/model_converter/rvc/models.py",
+    "server/model_converter/rvc/modules.py",
+    "server/model_converter/rvc/quantize.py",
+    "server/model_converter/rvc/stream_graph.py",
+    "server/model_converter/rvc/transforms.py",
+)
+BEATRICE_FILES = (
+    "hybrid/beatrice.py", "server/model_converter/beatrice/__init__.py",
+    "server/model_converter/beatrice/portable.py", "server/model_converter/beatrice/filters.npz",
+    *(f"server/model_converter/beatrice/rc0-{ms}.z" for ms in (80, 160, 200)),
+)
 HYBRID_FILES = (
+    "hybrid/beatrice_ov.py",
+    *BEATRICE_FILES,
+    *RVC_CONVERTER,
     "hybrid/__init__.py", "hybrid/worker.json", "hybrid/hybrid_worker.py", "hybrid/catalog.py",
     "hybrid/engine.py", "hybrid/runtime.py", "hybrid/stream.py", "hybrid/transport.py", "hybrid/library.py",
     "hybrid/scheduling.py", "hybrid/policy.py", "hybrid/cuda_binding.py", "hybrid/precision.py",
-    "hybrid/ov_gpu.py",
+    "hybrid/rocm.py", "hybrid/ov_gpu.py", "hybrid/prepare.py", "server/voice_changer/RVC/stream_graph.py",
     "server/const.py", "server/data/ModelSlot.py", "server/voice_changer/model_library.py",
     "server/voice_changer/model_families.py", "server/voice_changer/beatrice_library.py",
     "server/voice_changer/RVC/library_files.py", "server/voice_changer/RVC/onnx_tools.py",
@@ -168,6 +199,22 @@ def _index(raw, manifest):
         required = (REQUIRED - {"runtime/python.exe"}) | {LOCK_FILE}
         if hybrid:
             required = {*HYBRID_FILES, lock}
+            version = manifest["version"].split("+")[0]
+            if (tuple(map(int, version.split("-")[0].split("."))) < (1, 15, 0)
+                    or version in ("1.15.0-rc.1", "1.15.0-rc.2", "1.15.0-rc.3")):
+                required.discard("hybrid/beatrice_ov.py")
+            if (tuple(map(int, version.split("-")[0].split("."))) < (1, 15, 0)
+                    or version in ("1.15.0-rc.1", "1.15.0-rc.2")):
+                required.difference_update(BEATRICE_FILES)
+            if (tuple(map(int, version.split("-")[0].split("."))) < (1, 15, 0)
+                    or version == "1.15.0-rc.1"):
+                required.difference_update(RVC_CONVERTER)
+            if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 15, 0):
+                required.discard("hybrid/rocm.py")
+            if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 9, 0):
+                required.discard("server/voice_changer/RVC/stream_graph.py")
+            if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 8, 0):
+                required.discard("hybrid/prepare.py")
             if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 6, 0):
                 required.discard("hybrid/ov_gpu.py")
             if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 4, 0):
@@ -440,7 +487,7 @@ def _runtime_info(source, spec):
     return source.inspect()
 
 
-def plan(data: Path, package: Path, *, root=ROOT, runtime=None) -> dict:
+def plan(data: Path, package: Path, *, root=ROOT, runtime=None, detect=None) -> dict:
     """Pin the exact engine and, when needed, a separate runtime object."""
     path = package.absolute()
     with _source(path) as source:
@@ -461,6 +508,12 @@ def plan(data: Path, package: Path, *, root=ROOT, runtime=None) -> dict:
         mode, selected = _matching(data, manifest, _catalog(_candidates(folders)), planning=True)
     if mode == "conflict":
         raise ValueError("Multiple compatible VCC runtimes. Choose one with --runtime.")
+    if detect and not manifest["wheels"]:
+        # Metadata only. Never persist this as an applicable installation plan.
+        if manifest["engine"] == "rvc-hybrid" and hybrid_variants(manifest["version"]):
+            result["selectable"] = True
+        if mode == "missing" or (result.get("selectable") and detect == "hybrid-all"):
+            return dict(result, engine_id=manifest["engine"], runtime_state="recipe")
     if mode == "missing":
         if manifest["engine"] == "rvc-hybrid":
             raise ValueError("Missing Hybrid runtime. Prepare dependencies or use the full package with bundled wheels.")
@@ -569,7 +622,7 @@ def _location(data, item):
     return folder
 
 
-def _environment(data, binding, *, verify=False):
+def _environment(data, binding, *, verify=False, report=None):
     if (not isinstance(binding, dict) or not _matches(r"[a-f0-9]{12}", binding.get("id"))
             or binding.get("mode") not in ("prebuilt", "wheels")
             or not _matches(HASH, binding.get("digest"))):
@@ -596,13 +649,13 @@ def _environment(data, binding, *, verify=False):
         _plain(exe.parent)
         if verify:
             index = _read(folder / INDEX)
-            if not index or sha256(index).hexdigest() != binding["digest"] or _inventory(payload) != _json(index):
+            if not index or sha256(index).hexdigest() != binding["digest"] or _inventory(payload, report) != _json(index):
                 raise ValueError("installed wheel environment checksum mismatch")
     _plain(exe)
     return exe
 
 
-def _inventory(payload):
+def _inventory(payload, report=None):
     def digest(item):
         name, size = item
         with (payload / name).open("rb") as stream:
@@ -610,7 +663,12 @@ def _inventory(payload):
 
     # Bound outstanding work and memory while hashing the installed CUDA libraries.
     with ThreadPoolExecutor(max_workers=4) as pool:
-        return dict(pair for batch in batched(_walk(payload), 128) for pair in pool.map(digest, batch))
+        files = {}
+        for batch in batched(_walk(payload), 128):
+            files.update(pool.map(digest, batch))
+            if report and len(files) % 512 == 0:
+                report("verify", f"SHA-256 · {len(files):,} files")
+        return files
 
 
 def worker_python(plugin):
@@ -723,8 +781,8 @@ def _recover(data):
     pending = _json(raw)
     if pending.keys() != {"current", "settings", "target"}:
         raise ValueError("invalid pending transaction")
-    if pending["current"] == _state(data)["current"]:
-        engine = _engine(pending["current"])
+    engine = _engine(pending["current"])
+    if pending["current"] == _records(_state(data)).get(engine, {}).get("current"):
         content = _read(_settings(data, engine))
         digest = None if content is None else sha256(content).hexdigest()
         # A manual edit made after the interrupted rollback takes precedence.
@@ -756,7 +814,7 @@ def lock(data: Path):
         yield
 
 
-def _activate(data, item, probe, *, rollback=False, repair=False, selecting=False):
+def _activate(data, item, probe, *, rollback=False, repair=False, selecting=False, keep_active=None):
     records = _records(_state(data))
     engine = _engine(item)
     old = records.get(engine, {"current": None, "previous": None, "settings": None})
@@ -781,7 +839,7 @@ def _activate(data, item, probe, *, rollback=False, repair=False, selecting=Fals
                   dict(current=old["current"], settings=settings, target=old["settings"]))
             _restore(data, old["settings"], engine)
         records[engine] = dict(current=item, previous=previous, settings=settings)
-        _publish(data, records, engine)
+        _publish(data, records, keep_active or engine)
     finally:
         _recover(data)
     return status(data)
@@ -819,7 +877,7 @@ def _extract(source, folder, size):
     (folder / INDEX).write_bytes(source.index)
 
 
-def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, uv):
+def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, uv, report=None):
     spec = manifest["runtime"]
     selected = plan_dict.get("runtime")
     mode = plan_dict.get("runtime_state")
@@ -830,6 +888,8 @@ def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, 
             raise ValueError("runtime selection changed, create a new installation plan")
         if not selected or selected["spec"] != spec:
             raise ValueError("incompatible installed runtime")
+        if report:
+            report("reuse", "Verifying installed environment")
         _environment(data, selected, verify=True)
         return selected
 
@@ -839,6 +899,8 @@ def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, 
         with _source(Path(selected["path"])) as source:
             if _runtime_info(source, spec) != selected:
                 raise ValueError("runtime package changed since planning")
+            if report:
+                report("extract", "Unpacking offline runtime")
             _extract(source, folder, selected["size"])
             binding.update(mode="prebuilt", digest=sha256(source.header).hexdigest(),
                            version=source.manifest["version"])
@@ -848,7 +910,10 @@ def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, 
         tools = offline_tools.resolve(ROOT, python, uv, data=data)
         payload = folder / "p"
         payload.mkdir()
-        offline_tools.assemble(tools, plugin / "wheels", plugin / lock_file(manifest["engine"]), payload / "venv")
+        offline_tools.assemble(tools, plugin / "wheels", plugin / lock_file(manifest["engine"]),
+                               payload / "venv", **({"report": report} if report else {}))
+        if report:
+            report("verify", "Indexing installed files")
         # Retain the verified wheel set even after updating or removing its source engine.
         wheel_index = {}
         original = _json(_read(plugin.parent / INDEX))
@@ -864,7 +929,7 @@ def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, 
         wheel_meta = json.dumps(wheel_index, sort_keys=True).encode()
         (folder / "wheels.json").write_bytes(wheel_meta)
         binding["wheels_sha256"] = sha256(wheel_meta).hexdigest()
-        index = json.dumps(_inventory(payload), sort_keys=True).encode()
+        index = json.dumps(_inventory(payload, report), sort_keys=True).encode()
         (folder / INDEX).write_bytes(index)
         binding.update(mode="wheels", digest=sha256(index).hexdigest(),
                        python_source=tools["python_source"], uv_source=tools["uv_source"])
@@ -875,11 +940,13 @@ def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, 
     return binding
 
 
-def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None) -> dict:
+def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None, report=None, dependency_of=None) -> dict:
     if not isinstance(plan_dict, dict) or not isinstance(plan_dict.get("path"), str):
         raise ValueError("invalid installation plan")
     with lock(data), ExitStack() as staging:
         with _source(Path(plan_dict["path"]).absolute()) as source:
+            if report:
+                report("verify", "Checking package SHA-256")
             checked = source.inspect()
             manifest = source.manifest
             if manifest.get("kind") == "runtime":
@@ -893,7 +960,17 @@ def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None) -> dict:
                     checked["hybrid_variant"] = manifest["profile"]
             if checked != plan_dict:
                 raise ValueError("installation plan does not match package")
-            current = _records(_state(data)).get(manifest["engine"], {}).get("current")
+            state = _state(data)
+            current = _records(state).get(manifest["engine"], {}).get("current")
+            if dependency_of:
+                if not current or dependency_of != current["sha256"] or current["version"] != manifest["version"]:
+                    raise ValueError("Installed engine changed. Refresh Components.")
+                with _source(_location(data, current), installed=True) as prior:
+                    def code(files):
+                        return {k: v for k, v in files.items()
+                                if not k.startswith("wheels/") and k != lock_file(manifest["engine"])}
+                    if prior.inspect()["sha256"] != current["manifest"] or code(prior.files) != code(source.files):
+                        raise ValueError("Dependency update cannot replace worker code")
             same = current and current["sha256"] == checked["sha256"]
             repair = False
             if current:
@@ -916,18 +993,23 @@ def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None) -> dict:
                         sha256=checked["sha256"], manifest=sha256(source.header).hexdigest())
             if manifest["engine"] == "rvc-hybrid":
                 item["profile"] = manifest["profile"]
+            if report:
+                report("extract", f'{manifest["engine"]} {manifest["version"]}')
             _extract(source, folder, checked["size"])
         if manifest["format"] == 2:
             item["runtime"] = _prepare_environment(data, staging, manifest, folder / "p", checked,
-                                                   python=python, uv=uv)
+                                                   python=python, uv=uv, report=report)
             item["resources"] = manifest["resources"]
         _save(folder / "receipt.json", item)
-        result = _activate(data, item, probe, repair=repair)
+        if report:
+            report("probe", "Checking Host / Worker IPC")
+        result = _activate(data, item, probe, repair=repair,
+                           keep_active=_engine(state["current"]) if current else None)
         staging.pop_all()
         return result
 
 
-def _verified(data, item):
+def _verified(data, item, *, verify_runtime=True):
     folder = _location(data, item)
     with _source(folder, installed=True) as source:
         if (source.inspect()["sha256"] != item["manifest"] or source.manifest["engine"] != _engine(item)
@@ -937,14 +1019,18 @@ def _verified(data, item):
         if source.manifest["format"] == 2:
             if item.get("runtime", {}).get("spec") != source.manifest["runtime"]:
                 raise ValueError("installed runtime does not match engine")
-            _environment(data, item["runtime"], verify=True)
+            _environment(data, item["runtime"], verify=verify_runtime)
     return folder
 
 
-def rollback(data: Path, probe) -> dict:
+def rollback(data: Path, probe, engine=None) -> dict:
+    """Restore one engine and its settings without selecting an inactive engine."""
     with lock(data):
-        item = _state(data)["previous"]
-        if item is None:
+        state = _state(data)
+        active_id = _engine(state["current"])
+        record = _records(state).get(engine or active_id)
+        if not record or record["previous"] is None:
             raise RuntimeError("no previous engine installation")
+        item = record["previous"]
         _verified(data, item)
-        return _activate(data, item, probe, rollback=True)
+        return _activate(data, item, probe, rollback=True, keep_active=active_id)

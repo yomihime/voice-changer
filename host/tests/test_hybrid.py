@@ -25,16 +25,14 @@ ICON = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 def prepare_fixture(data, *, other_slot=False):
     plugin = data / "plugin"
     plugin.mkdir()
-    for name in ("worker.json", "hybrid_worker.py", "transport.py", "catalog.py", "library.py", "scheduling.py",
-                 "policy.py", "ov_gpu.py"):
-        shutil.copyfile(HYBRID / name, plugin / name)
-    for name in ("const.py", "data/ModelSlot.py", "voice_changer/model_library.py",
-                 "voice_changer/model_families.py", "voice_changer/beatrice_library.py",
-                 "voice_changer/RVC/library_files.py", "voice_changer/RVC/onnx_tools.py",
-                 "voice_changer/RVC/int8_graph.py"):
-        target = data / "server" / name
+    # Exercise the exact worker manifest so new runtime modules cannot go missing here.
+    from scripts.offline import HYBRID_FILES
+    for name in HYBRID_FILES:
+        if name == "hybrid/engine.py":
+            continue
+        target = plugin / Path(name).name if name.startswith("hybrid/") else data / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(HYBRID.parent / "server" / name, target)
+        shutil.copyfile(HYBRID.parent / name, target)
     shutil.copyfile(HYBRID / "tests/test_worker_fixture.py", plugin / "engine.py")
     slot = data / "model_dir/8"
     slot.mkdir(parents=True)
@@ -75,7 +73,9 @@ class HybridTest(unittest.TestCase):
         self.assertEqual(state["model_management"], {"version": 1})
         self.assertFalse(state["model"]["ready"])
         info = self.http.get("/info").raise_for_status().json()
-        self.assertEqual(info["clientCapabilities"]["modelFormats"], {"RVC": ["onnx"]})
+        self.assertEqual(info["clientCapabilities"]["modelFormats"],
+                         {"RVC": ["onnx"], "BeatriceV2": ["zip", "onnx"]})
+        self.assertTrue(info["clientCapabilities"]["hybridBeatrice"])
         self.assertTrue(info["clientCapabilities"]["coverUpload"])
         self.assertEqual(info["modelSlots"], [])
 

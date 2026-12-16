@@ -1,4 +1,18 @@
-# Updating the vendored Official RVC runtime
+# RVC Official の再構築
+
+リポジトリのルートでプロジェクトの Python を使います。通信は `--fetch` を明示したときだけ行います。利用者の起動時に上流を追跡しません。
+
+```powershell
+python -m scripts.build_official dist/official-pinned --fetch
+python -m scripts.build_official dist/official-candidate --fetch --latest
+python -m scripts.build_official dist/official-local --upstream E:/src/RVC
+```
+
+固定版はコミットと元ファイルの SHA-256 を確認し、適合用パッチを一時ディレクトリで適用して同梱版と照合します。最新候補は HEAD をコミットに固定し、版名に短縮 ID、マニフェストに完全な ID を記録します。取り込み対象の不足、ライセンスや依存リストの変更、パッチの衝突、Python 構文エラーで停止します。作業ツリーや既存の配布一覧は書き換えません。
+
+候補の自動公開は行いません。実モデルでの推論、音声、互換性を確認し、採用時のみ配布用の版を決めて更新一覧に登録します。
+
+## Updating the vendored Official RVC runtime
 
 1. Fetch `RVC-Project/Retrieval-based-Voice-Conversion-WebUI` into a separate
    checkout and choose an explicit 40-character commit. Never track a floating

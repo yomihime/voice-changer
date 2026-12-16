@@ -253,10 +253,16 @@ class Pipeline(object):
                 dry = F.interpolate(original.transpose(1, 2), scale_factor=2).transpose(1, 2)[:, :feats_len]
                 mix = torch.where(pitchf >= 1, 1.0, protect).unsqueeze(-1)
                 feats = (feats * mix + dry * (1 - mix)).to(feats.dtype)
+            # Keep the full history for the next block. Only the decoder input
+            # may discard the silent prefix. Reusing the shortened pitch track
+            # would trim the window a second time on every subsequent request.
+            history_feats, history_pitchf = feats, pitchf
             # apply silent front for inference
             if type(self.inferencer) in [OnnxRVCInferencer, OnnxRVCInferencerNono]:
                 npyOffset = math.floor(silence_front * 16000) // 360
-                feats = feats[:, npyOffset * 2 :, :]  # NOQA
+                needed = math.ceil(out_size * 100 / self.targetSR) if out_size else 1
+                start = min(npyOffset * 2, max(0, feats.shape[1] - needed))
+                feats = feats[:, start:, :]
 
             feats_len = feats.shape[1]
             if pitch is not None and pitchf is not None:
@@ -271,9 +277,9 @@ class Pipeline(object):
 
             # None signals that no index is installed. Avoid a device-to-host
             # copy of the entire feature history for those streams.
-            feats_buffer = feats.squeeze(0).detach().cpu() if feature is not None else None
+            feats_buffer = history_feats.squeeze(0).detach().cpu() if feature is not None else None
             if pitchf is not None:
-                pitchf_buffer = pitchf.squeeze(0).detach().cpu()
+                pitchf_buffer = history_pitchf.squeeze(0).detach().cpu()
             else:
                 pitchf_buffer = None
 

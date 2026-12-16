@@ -10,7 +10,7 @@ using System.Threading;
 
 namespace VoiceChanger {
     static class Install {
-        internal const string Meta="desktop-app.json", Center="VoiceChangerCenter.exe";
+        internal const string Meta="desktop-app.json", Center="update.exe", LegacyCenter="VoiceChangerCenter.exe";
         public static string Exe(string app) {
             if(app=="client") return "VoiceChangerNative.exe";
             if(app=="server") return "VoiceChangerServer.exe";
@@ -20,7 +20,8 @@ namespace VoiceChanger {
         public static bool Complete(string root,string app) {
             string[] files=app=="client" ? new[]{"licenses/VoiceChangerNative/THIRD-PARTY-NOTICES.txt"} :
                 new[]{"scripts/offline.py","scripts/native-setup.ps1","host/__main__.py","scripts/vcctl.py"};
-            return files.Concat(new[]{Exe(app),Center}).All(f=>File.Exists(Path.Combine(root,f)));
+            return files.Concat(new[]{Exe(app)}).All(f=>File.Exists(Path.Combine(root,f))) &&
+                   (File.Exists(Path.Combine(root,Center)) || File.Exists(Path.Combine(root,LegacyCenter)));
         }
         public static void Plain(string path) {
             var info=new FileInfo(Path.GetFullPath(path));
@@ -41,7 +42,7 @@ namespace VoiceChanger {
             return root;
         }
         static bool Owned(string name,string app) {
-            if(name==Meta || name==Center || name==Exe(app)) return true;
+            if(name==Meta || name==Center || name==LegacyCenter || name==Exe(app)) return true;
             if(app=="client") return name.StartsWith("licenses/VoiceChangerNative/",StringComparison.Ordinal);
             return new[]{"_support/","scripts/","host/","third_party/"}.Any(p=>name.StartsWith(p,StringComparison.Ordinal))
                || new[]{"LICENSE","LICENSE-CLA","LICENSE-NOTICE","Native-Notices.txt","StartServer.bat",
@@ -49,8 +50,9 @@ namespace VoiceChanger {
                   "server/requirements/windows-hybrid.lock"}.Contains(name);
         }
         public static Receipt Read(string root,string app,bool verify) {
-            var r=Catalog.Signed<Receipt>(Catalog.Manifest(Child(root,Meta)));
-            if(r.app!=app || r.protocol!=1 || r.sequence<1 || !r.files.ContainsKey(Exe(app)) || !r.files.ContainsKey(Center))
+            var r=Catalog.Decode<Receipt>(Catalog.Manifest(Child(root,Meta)));
+            if(r.app!=app || r.protocol!=1 || r.sequence<1 || !r.files.ContainsKey(Exe(app)) ||
+               r.files.ContainsKey(Center)==r.files.ContainsKey(LegacyCenter))
                 throw new InvalidDataException("Incompatible desktop package");
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var row in r.files) {
@@ -107,7 +109,7 @@ namespace VoiceChanger {
                 }
             }
             seen.Remove(Meta);
-            var receipt=Catalog.Signed<Receipt>(Catalog.Manifest(Child(stage,Meta)));
+            var receipt=Catalog.Decode<Receipt>(Catalog.Manifest(Child(stage,Meta)));
             if(!seen.SetEquals(receipt.files.Keys)) throw new InvalidDataException("Incomplete file list");
         }
 
@@ -138,7 +140,7 @@ namespace VoiceChanger {
             var prev=Work(root,id+"/old");
             var next=Read(Work(root,id+"/new"),app,false);
             var before=Work(root,id+"/previous.json");
-            Receipt prior=File.Exists(before)?Catalog.Signed<Receipt>(Catalog.Manifest(before)):null;
+            Receipt prior=File.Exists(before)?Catalog.Decode<Receipt>(Catalog.Manifest(before)):null;
             if(prior!=null && (prior.app!=app || prior.files.Keys.Any(n=>!Owned(n,app))))
                 throw new InvalidDataException("Invalid backup");
             var existed=new HashSet<string>(Catalog.Json.Deserialize<string[]>(File.ReadAllText(Work(root,id+"/existing.json"))));
@@ -169,7 +171,7 @@ namespace VoiceChanger {
             try {
                 Extract(archive,stage);
                 var next=Read(stage,app,true);
-                if(next.sequence!=index.sequence || next.version!=item.version)
+                if(!next.files.ContainsKey(Center) || next.sequence!=item.sequence || next.version!=item.version)
                     throw new InvalidDataException("Release metadata mismatch");
                 Test(stage,app);
                 using(Exclusive(root,".desktop/app.lock"))

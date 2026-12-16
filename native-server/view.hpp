@@ -10,23 +10,37 @@
 
 namespace vc {
 using Color = int;
+// Cherry, grape, mint, sky and honey. Stored indices are shared by light and dark modes.
+struct Accent {
+    int base, light, wash, shade, hover, nightHover, strong, soft, nav, active, background;
+};
+inline constexpr Accent accents[]{
+    {0xbf326b,0xffa6ca,0xffe7f0,0x562940,0xffd9e9,0x66344d,0xa72457,0xffc5df,0x36223b,0x603454,0xfff6fa},
+    {0x7643be,0xd3b5ff,0xefe6ff,0x433061,0xe6d8ff,0x513a72,0x6032a1,0xe5ceff,0x28213f,0x4d3873,0xf8f6ff},
+    {0x007662,0x71e7cc,0xdbf8ee,0x164840,0xcbf1e7,0x20564e,0x006052,0xa5f8e3,0x103436,0x20554e,0xf2fbf8},
+    {0x126eae,0x8fd6ff,0xe0f2ff,0x193f5d,0xd0ebff,0x24506b,0x115d90,0xb7eaff,0x142b44,0x244c70,0xf2f8ff},
+    {0x875400,0xffda64,0xffefb4,0x51401a,0xffe48b,0x665021,0x6e4300,0xffe99a,0x392c20,0x655026,0xfffbee}
+};
+inline constexpr int accentCount=int(sizeof(accents)/sizeof(accents[0]));
+inline int accentIndex=0;
 struct Palette {
     bool dark;
-    Color bg = dark ? 0x101b26 : 0xf2f7fc;
+    Accent tone=accents[accentIndex];
+    Color bg = dark ? 0x151824 : tone.background;
     Color paper = dark ? 0x192836 : 0xffffff;
     Color ink = dark ? 0xeff6ff : 0x142e47;
     Color muted = dark ? 0xacbfd0 : 0x536b81;
     Color line = dark ? 0x324a5d : 0xdce8f1;
-    Color accent = dark ? 0x67e8f2 : 0x00788a;
-    Color tint = dark ? 0x164555 : 0xdff6f8;
+    Color accent = dark ? tone.light : tone.base;
+    Color tint = dark ? tone.shade : tone.wash;
     Color green = dark ? 0x60dfbc : 0x087957;
     Color red = dark ? 0xff8da4 : 0xb32e49;
     Color disabled = dark ? 0x273947 : 0xe7edf3;
     Color solidText = dark ? 0x092536 : 0xffffff;
-    Color hover = dark ? 0x254b60 : 0xd6f2f7;
-    Color hoverPrimary = dark ? 0x9ff6fc : 0x006476;
-    Color nav = 0x10283d;
-    Color active = 0x1b455c;
+    Color hover = dark ? tone.nightHover : tone.hover;
+    Color hoverPrimary = dark ? tone.soft : tone.strong;
+    Color nav = tone.nav;
+    Color active = tone.active;
 };
 inline COLORREF rgb(Color c) { return RGB(c >> 16, (c >> 8) & 255, c & 255); }
 inline int fitDpi(int dpi,const RECT& work) {
@@ -50,7 +64,8 @@ inline HFONT font(int size, int weight, int language) {
 enum Style { Outline, Primary, Danger, Nav, Active, Soft, HeaderAction, ToggleOn, ToggleOff,
              CaptionMin, CaptionMax, CaptionClose,
              CaptionRestore, Selector, Choice, ChoiceOn, Check, CheckOn, DialogClose,
-             MenuEntry, MenuCurrent, TrayEntry, TrayCurrent, TrayExit };
+             MenuEntry, MenuCurrent, TrayEntry, TrayCurrent, TrayExit, SwatchCherry, SwatchGrape, SwatchMint, SwatchSky, SwatchHoney };
+static_assert(SwatchHoney-SwatchCherry+1==accentCount);
 struct Button {
     int id;
     Text label;
@@ -80,12 +95,18 @@ struct Surface {
         Graphics gfx(dc);
         gfx.SetSmoothingMode(SmoothingModeAntiAlias);
         GraphicsPath path;
-        int d = px(2 * radius);
-        path.AddArc(int(rect.left), int(rect.top), d, d, 180, 90);
-        path.AddArc(int(rect.right) - d - 1, int(rect.top), d, d, 270, 90);
-        path.AddArc(int(rect.right) - d - 1, int(rect.bottom) - d - 1, d, d, 0, 90);
-        path.AddArc(int(rect.left), int(rect.bottom) - d - 1, d, d, 90, 90);
-        path.CloseFigure();
+        const int width = rect.right - rect.left - 1, height = rect.bottom - rect.top - 1;
+        if (width <= 0 || height <= 0) return;
+        if (w == h && 2 * radius >= w) {
+            path.AddEllipse(int(rect.left), int(rect.top), width, height);
+        } else {
+            const int d = (std::min)(px(2 * radius), (std::min)(width, height));
+            path.AddArc(int(rect.left), int(rect.top), d, d, 180, 90);
+            path.AddArc(int(rect.right) - d - 1, int(rect.top), d, d, 270, 90);
+            path.AddArc(int(rect.right) - d - 1, int(rect.bottom) - d - 1, d, d, 0, 90);
+            path.AddArc(int(rect.left), int(rect.bottom) - d - 1, d, d, 90, 90);
+            path.CloseFigure();
+        }
         SolidBrush fill(opaque(color));
         gfx.FillPath(&fill, &path);
         if (line) {
@@ -177,13 +198,27 @@ struct Surface {
             FillRect(dc,pixels,brush);
             DeleteObject(brush);
         };
+        if (b.style>=SwatchCherry && b.style<=SwatchHoney) {
+            int index=b.style-SwatchCherry;
+            bool selected=index==accentIndex;
+            auto tone=accents[index];
+            background(p.paper);
+            box(b.x+1,b.y+1,b.w-2,b.h-2,hot?p.hover:selected?p.tint:p.paper,9,
+                focus?p.accent:selected?p.tint:p.line);
+            box(b.x+10,b.y+10,16,16,p.dark?tone.light:tone.base,8);
+            if (selected) box(b.x+15,b.y+15,6,6,p.paper,3);
+            label(b.x+31,b.y+down,b.w-37,b.h,b.label,selected?p.accent:p.ink,14,550,DT_CENTER);
+            return;
+        }
         if (b.style==ToggleOn || b.style==ToggleOff) {
             bool on=b.style==ToggleOn;
             auto fill=!b.enabled?p.disabled:hot?p.hover:p.paper;
             auto ink=b.enabled?(on?p.accent:p.ink):p.muted;
             background(p.paper);
             box(b.x+1,b.y+1,b.w-2,b.h-2,fill,9,focus?p.accent:0);
-            label(b.x+6,b.y+down,b.w-62,b.h,b.label,ink,14,500,DT_RIGHT);
+            auto caption=b.label;
+            if (b.w<150) caption=caption.substr(0,caption.rfind(L"   "));
+            label(b.x+6,b.y+down,b.w-62,b.h,caption,ink,14,500,DT_RIGHT);
             int x=b.x+b.w-46,y=b.y+(b.h-20)/2;
             box(x,y,38,20,on?p.accent:p.muted,10);
             box(x+(on?21:3),y+3,14,14,on?p.solidText:p.paper,7);
@@ -205,9 +240,17 @@ struct Surface {
             bool on=b.style==CheckOn;
             background(p.paper);
             box(b.x+1,b.y+1,b.w-2,b.h-2,hot?p.hover:p.paper,7,focus?p.accent:0);
-            box(b.x+9,b.y+9,18,18,on?p.accent:p.paper,5,on?p.accent:p.muted);
+            const auto mark=b.enabled?p.accent:p.muted;
+            box(b.x+9,b.y+9,18,18,on?mark:p.paper,5,on?mark:p.muted);
             if (on) label(b.x+9,b.y+8,18,19,L"✓",p.solidText,14,600,DT_CENTER);
-            label(b.x+37,b.y,b.w-43,b.h,b.label,p.ink,14);
+            auto tab=b.label.find(L'\t');
+            if (tab==Text::npos) label(b.x+37,b.y,b.w-43,b.h,b.label,p.ink,14);
+            else {
+                auto second=b.label.find(L'\t',tab+1);
+                label(b.x+37,b.y,245,b.h,b.label.substr(0,tab),p.ink,14,500);
+                label(b.x+288,b.y,120,b.h,b.label.substr(tab+1,second-tab-1),p.muted,13);
+                label(b.x+408,b.y,b.w-419,b.h,b.label.substr(second+1),b.enabled?p.accent:p.muted,13,500,DT_RIGHT);
+            }
             return;
         }
         if ((b.style>=CaptionMin && b.style<=CaptionRestore) || b.style==DialogClose) {
@@ -251,7 +294,7 @@ struct Surface {
         Color fill = !b.enabled ? p.disabled : nav ? (hot || selected ? p.active : p.nav)
             : primary ? (hot ? p.hoverPrimary : p.accent) : hot ? p.hover :
             soft ? (b.style == Danger ? (p.dark ? 0x462939 : 0xffeff3) : p.tint) : p.paper;
-        Color ink = !b.enabled ? p.muted : nav ? (selected ? 0x7ceaf2 : 0xd4e5f4)
+        Color ink = !b.enabled ? p.muted : nav ? (selected ? p.tone.light : 0xd4e5f4)
             : primary ? p.solidText : b.style == Danger ? p.red : soft ? p.accent : p.ink;
         background(nav ? p.nav : b.style==HeaderAction ? p.bg : p.paper);
         box(b.x + 1, b.y + 1, b.w - 2, b.h - 2, fill, 9, focus ? ink :

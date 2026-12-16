@@ -1,0 +1,37 @@
+# 安装包与更新
+
+[主页](../README.zh-CN.md) · [日本語](desktop-updates.md) · 简体中文 · [English](desktop-updates.en.md)
+
+从[发布页](https://github.com/yomihime/voice-changer/releases)选择 Windows x64 ZIP，解压至可写目录并保留文件结构。
+
+| 使用方式 | 压缩包 | 启动入口 |
+| --- | --- | --- |
+| 本机变声 | Desktop · `voice-changer-desktop-<version>-windows-x64.zip` | `Start.bat` |
+| 连接已有服务 | Client · `voice-changer-native-<version>-windows-x64.zip` | `VoiceChangerNative.exe` |
+| 单独提供服务 | Server · `voice-changer-server-native-<version>-windows-x64.zip` | `VoiceChangerServer.exe` |
+
+首次使用请先[准备运行环境](windows-setup.zh-CN.md)。只连接远端的客户端无需安装 Python。缺少另一端时可在更新窗口选择下载，或定位已有程序。
+
+## 选择引擎
+
+Desktop 包含两端应用。引擎和依赖在 Server「组件」中按需安装，一次运行一个引擎。
+
+| 引擎 | 适用场景 |
+| --- | --- |
+| **Hybrid** | 首次使用推荐。支持 RVC v2、Beatrice V2 rc.0 和跨电脑共享 RVC 推理。 |
+| **VCC Legacy** | 沿用传统 VCC 的音色表现与 RVC 设置。 |
+| **RVC Official** | 用上游 RVC 实现对比同一个音色。 |
+
+[准备模型](windows-setup.zh-CN.md) · [音质与性能](development/voice-score.zh-CN.md) · [备份](faq.zh-CN.md)
+
+## 引擎更新和回滚
+
+在 Server 的组件页选择获取引擎，确认来源和版本后下载。停止服务，再安装选中的 ZIP。更新其他已安装引擎不会改变当前选择。使用「回退」选择引擎，可恢复其上一次安装和对应设置，模型保留。
+
+## 更新应用
+
+Client 和 Server 分别显示各自的版本，源码构建显示「开发版」。引擎版本取自当前连接的服务，未连接或使用旧版服务时可能不显示。
+
+在 Client 顶栏 ⓘ 或 Server「关于」中选择「检查更新」。需要添加另一端时打开「应用管理」。
+
+Alpha 未签名，请核实来源。SHA-256 可以检查文件完整性，不能确认发布者身份。下载后关闭目标应用，更新 Server 前同时停止服务，再应用更新。可以暂缓更新。离线更新时将单体 ZIP 与配套的 `desktop.json` 放在同一目录。

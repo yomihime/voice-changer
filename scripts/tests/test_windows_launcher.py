@@ -52,7 +52,7 @@ class JsonServer:
                 self.end_headers()
                 try:
                     self.wfile.write(body)
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
 
             def log_message(self, *_args):
@@ -80,11 +80,12 @@ def ps_quote(value):
 
 
 def powershell(command, *, timeout=15):
+    command = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); " + command
     return subprocess.run(
         [str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
         cwd=ROOT,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         timeout=timeout,
         creationflags=HIDDEN,
     )

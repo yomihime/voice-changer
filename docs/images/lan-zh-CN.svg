@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1260" height="430" viewBox="0 0 1260 430" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+<title id="title">局域网远程变声</title>
+<desc id="desc">原声从客户端发往另一台电脑，经 Host 转给 Worker 推理，再返回客户端。</desc>
+<rect width="1260" height="430" rx="30" fill="#fff"/>
+<g font-family="Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <rect x="14" y="18" width="388" height="398" rx="26" fill="#e1eaf1" stroke="none" stroke-width="2"/><rect x="14" y="13" width="388" height="398" rx="26" fill="#e4f9f6" stroke="#bcebe4" stroke-width="2"/>
+  <rect x="660" y="18" width="586" height="398" rx="26" fill="#e1eaf1" stroke="none" stroke-width="2"/><rect x="660" y="13" width="586" height="398" rx="26" fill="#fff1f2" stroke="#ffdae1" stroke-width="2"/>
+  <g transform="translate(65 64) scale(1)"><rect x="-25" y="-19" width="50" height="33" rx="6" fill="#ffffff" stroke="#173554" stroke-width="3"/><rect x="-20" y="-14" width="40" height="22" rx="3" fill="#93ece0" stroke="none" stroke-width="2"/><path d="M-9 21H9M0 15v6" fill="none" stroke="#173554" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M-13 -5v4 M-9 -9v12 M-5 -6v6 M-1 -11v16 M3 -6v6 M7 -8v10 M11 -4v2" fill="none" stroke="#009994" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text x="109" y="74" text-anchor="start" font-size="28" font-weight="700" fill="#173554">游戏 / 通话电脑</text>
+  <g transform="translate(713 64) scale(1)"><rect x="-16" y="-23" width="32" height="46" rx="6" fill="#ffffff" stroke="#173554" stroke-width="3"/><rect x="-11" y="-18" width="22" height="12" rx="3" fill="#ffd9dd" stroke="none" stroke-width="2"/><path d="M-6 -12h6" fill="none" stroke="#e95070" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7" cy="-12" r="2" fill="#b53052" stroke="none" stroke-width="2"/><circle cx="0" cy="7" r="9" fill="#e95070" stroke="none" stroke-width="2"/><circle cx="0" cy="7" r="4" fill="#ffe2e9" stroke="none" stroke-width="2"/></g>
+  <text x="751" y="74" text-anchor="start" font-size="28" font-weight="700" fill="#173554">推理电脑</text>
+  <rect x="1094" y="42" width="121" height="42" rx="21" fill="#ffdee4" stroke="none" stroke-width="2"/>
+  <text x="1155" y="71" text-anchor="middle" font-size="23" font-weight="700" fill="#b53052">Server</text>
+  <rect x="38" y="115" width="340" height="269" rx="19" fill="#ffffff" stroke="none" stroke-width="2"/>
+  <text x="208" y="164" text-anchor="middle" font-size="34" font-weight="600" fill="#173554">Client</text>
+  <path d="M62 187h292" fill="none" stroke="#e3edf0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="91" cy="238" r="32" fill="#ddf8f3" stroke="none" stroke-width="2"/>
+  <g transform="translate(91 238) scale(0.91)"><rect x="-10" y="-24" width="20" height="31" rx="10" fill="#009994" stroke="none" stroke-width="2"/><path d="M-16 -5v3a16 16 0 0 0 32 0v-3 M0 14v7M-9 21h18" fill="none" stroke="#007671" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M-9 -14h7M-9 -7h6" fill="none" stroke="#b3fff4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text x="140" y="246" text-anchor="start" font-size="24" font-weight="600" fill="#173554">麦克风</text>
+  <circle cx="91" cy="330" r="32" fill="#ffebef" stroke="none" stroke-width="2"/>
+  <g transform="translate(91 330) scale(0.9)"><path d="M-19 4v-5a19 19 0 0 1 38 0v5" fill="none" stroke="#b53052" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><rect x="-22" y="0" width="13" height="19" rx="5" fill="#e95070" stroke="none" stroke-width="2"/><rect x="9" y="0" width="13" height="19" rx="5" fill="#e95070" stroke="none" stroke-width="2"/><path d="M-10 -15q10 -6 20 0" fill="none" stroke="#ffadb9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text x="140" y="338" text-anchor="start" font-size="23" font-weight="600" fill="#173554">主输出与监听</text>
+  <rect x="424" y="44" width="212" height="44" rx="22" fill="#eaf0f7" stroke="none" stroke-width="2"/>
+  <g transform="translate(451 65) scale(0.75)"><path d="M-8 0v-6a8 8 0 1 1 16 0v6" fill="none" stroke="#173554" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><rect x="-13" y="-3" width="26" height="20" rx="5" fill="#173554" stroke="none" stroke-width="2"/><path d="M0 4v5" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text x="542" y="74" text-anchor="middle" font-size="21" font-weight="700" fill="#173554">LAN · HTTPS</text>
+  <text x="530" y="157" text-anchor="middle" font-size="24" font-weight="600" fill="#007671">原始语音</text>
+  <path d="M461 196v6 M471 194v10 M481 188v22 M491 193v12 M501 183v32 M511 174v50 M521 190v18 M531 182v34 M541 193v12 M551 189v20 M561 180v38 M571 191v16 M581 185v28 M591 195v8 M601 197v4" fill="none" stroke="#009994" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="530" y="286" text-anchor="middle" font-size="23" font-weight="600" fill="#b53052">变声结果</text>
+  <rect x="684" y="115" width="205" height="269" rx="19" fill="#ffffff" stroke="none" stroke-width="2"/>
+  <rect x="974" y="115" width="248" height="269" rx="19" fill="#ffffff" stroke="none" stroke-width="2"/>
+  <text x="787" y="164" text-anchor="middle" font-size="33" font-weight="600" fill="#173554">Host</text>
+  <text x="1098" y="164" text-anchor="middle" font-size="33" font-weight="600" fill="#173554">Worker</text>
+  <circle cx="787" cy="241" r="55" fill="#eaf5ff" stroke="none" stroke-width="2"/>
+  <g transform="translate(787 241) scale(0.9)"><path d="M-42 -23h16q7 0 7 9v28q0 9 8 9h53M-42 23h14q9 0 9-9M-19 -13q0-10 10-10h51" fill="none" stroke="#2778b0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="-42" cy="-23" r="8" fill="#ffffff" stroke="#2778b0" stroke-width="4"/><circle cx="-42" cy="23" r="8" fill="#ffffff" stroke="#2778b0" stroke-width="4"/><circle cx="42" cy="-23" r="8" fill="#ffffff" stroke="#2778b0" stroke-width="4"/><circle cx="42" cy="23" r="8" fill="#ffffff" stroke="#2778b0" stroke-width="4"/><circle cx="-19" cy="0" r="13" fill="#2778b0" stroke="none" stroke-width="2"/><path d="M-24 -1l4 5 7-9" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <circle cx="1098" cy="241" r="55" fill="#ffedf0" stroke="none" stroke-width="2"/>
+  <g transform="translate(1098 241) scale(1)"><path d="M-18 -39v78M0 -39v78M18 -39v78M-39 -18h78M-39 0h78M-39 18h78" fill="none" stroke="#b53052" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="-31" y="-31" width="62" height="62" rx="9" fill="#fff2f1" stroke="#b53052" stroke-width="4"/><rect x="-25" y="-25" width="50" height="50" rx="6" fill="#e95070" stroke="none" stroke-width="2"/><path d="M-17 -3v6 M-11.4 -10v20 M-5.800000000000001 -5v10 M-0.20000000000000284 -15v30 M5.399999999999999 -8v16 M11 -11v22 M16.599999999999994 -3v6" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(1151 200) scale(1)"><path d="M0 -10Q0 0 9 0Q0 0 0 10Q0 0 -9 0Q0 0 0 -10" fill="#ffbc47" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(1040 268) scale(0.65)"><path d="M0 -10Q0 0 9 0Q0 0 0 10Q0 0 -9 0Q0 0 0 -10" fill="#ffbc47" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text x="787" y="328" text-anchor="middle" font-size="23" font-weight="500" fill="#45607b">配对与</text>
+  <text x="787" y="357" text-anchor="middle" font-size="23" font-weight="500" fill="#45607b">会话管理</text>
+  <text x="1098" y="328" text-anchor="middle" font-size="23" font-weight="500" fill="#45607b">模型推理</text>
+  <text x="1098" y="357" text-anchor="middle" font-size="21" font-weight="700" fill="#b53052">CPU / GPU</text>
+  <path d="M363 238H694" fill="none" stroke="#009994" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M682 229L694 238l-12 9" fill="none" stroke="#009994" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="363" cy="238" r="6" fill="#009994" stroke="none" stroke-width="2"/>
+  <path d="M694 330H363" fill="none" stroke="#e95070" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M375 321L363 330l12 9" fill="none" stroke="#e95070" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="694" cy="330" r="6" fill="#e95070" stroke="none" stroke-width="2"/>
+  <path d="M880 216H983" fill="none" stroke="#009994" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M971 207L983 216l-12 9" fill="none" stroke="#009994" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M983 269H880" fill="none" stroke="#e95070" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M892 260L880 269l12 9" fill="none" stroke="#e95070" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="931" y="250" text-anchor="middle" font-size="17" font-weight="700" fill="#45607b">IPC</text>
+</g>
+</svg>

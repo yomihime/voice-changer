@@ -4,6 +4,8 @@ The launcher chooses every index, filename and digest. The engine contributes
 code and a matching dependency lock, never build instructions or URLs.
 """
 from base64 import urlsafe_b64encode
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from threading import Lock, Event
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -165,23 +167,9 @@ def _cached(data, row):
     return downloads._valid(path, item.digest, item.size)
 
 
-def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
-    transfer.check()
-    manifest = source.manifest
-    if not source.archive or manifest.get("kind") != "engine" or manifest["wheels"]:
-        raise ValueError("Select an engine ZIP without bundled wheels")
-    package = source.inspect()
-    name, trusted_lock, catalog = _recipe(manifest)
-    raw = source.metadata("payload/" + name, 4 * 1024**2)
-    if (sha256(raw).hexdigest() != manifest["runtime"]["lock_sha256"]
-            or raw.replace(b"\r\n", b"\n") != trusted_lock.read_bytes().replace(b"\r\n", b"\n")):
-        raise ValueError("Engine lock differs from the launcher recipe")
-    variants = offline.hybrid_variants(manifest["version"]) if manifest["engine"] == "rvc-hybrid" else ()
-    if variant is not None and variant not in variants:
-        raise ValueError("Select a supported variant of a Hybrid 1.3.0 or newer lightweight engine")
-    if variants:
-        variant = variant or "cpu"
-        _, trusted_lock, catalog = _recipe(manifest, variant)
+def _selection(manifest, variant):
+    _, trusted_lock, catalog = _recipe(manifest, variant)
+    variants = manifest["engine"] == "rvc-hybrid" and offline.hybrid_variants(manifest["version"])
     pins = offline_tools.locked_hashes(trusted_lock)
     excluded = set()
     registered = _catalog(pins, catalog, excluded=excluded if variants else None)
@@ -193,6 +181,38 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
             del pins[pin], registered[pin]
     if ANTLR in registered:
         pins[ANTLR].add(registered[ANTLR]["sha256"])
+    return pins, registered, excluded
+
+
+def choices(engine, version):
+    """The UI can only select combinations backed by the launcher's own locks."""
+    variants = offline.hybrid_variants(version) if engine == "rvc-hybrid" else ()
+    groups = {}
+    for variant in variants or ("fixed",):
+        _, rows, _ = _selection(dict(engine=engine, version=version), variant)
+        for (name, release), wheel in rows.items():
+            entry = groups.setdefault(name, dict(name=name, version=release, size=wheel["size"], variants=[]))
+            entry["variants"].append(variant)
+    return list(groups.values())
+
+
+def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
+    transfer.check()
+    manifest = source.manifest
+    if not source.archive or manifest.get("kind") != "engine" or manifest["wheels"]:
+        raise ValueError("Select an engine ZIP without bundled wheels")
+    package = source.inspect()
+    name, trusted_lock, _ = _recipe(manifest)
+    raw = source.metadata("payload/" + name, 4 * 1024**2)
+    if (sha256(raw).hexdigest() != manifest["runtime"]["lock_sha256"]
+            or raw.replace(b"\r\n", b"\n") != trusted_lock.read_bytes().replace(b"\r\n", b"\n")):
+        raise ValueError("Engine lock differs from the launcher recipe")
+    variants = offline.hybrid_variants(manifest["version"]) if manifest["engine"] == "rvc-hybrid" else ()
+    if variant is not None and variant not in variants:
+        raise ValueError("Select a supported variant of a Hybrid 1.3.0 or newer lightweight engine")
+    if variants:
+        variant = variant or "cpu"
+    pins, registered, excluded = _selection(manifest, variant)
     # A lock supplied explicitly by the operator only authorizes additional local files.
     if wheel_lock is not None:
         offline._plain(wheel_lock)
@@ -232,6 +252,116 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
                 **(dict(variant=variant, hybrid_variants=list(variants)) if variants else {}))
 
 
+def _reuse_wheels(data, state, payload, selected, report=None):
+    """Reuse only exact catalog matches, including the rollback environment."""
+    roots = [payload]
+    for candidate in offline._installations(state):
+        binding = candidate.get("runtime", {})
+        if binding.get("mode") == "wheels" and offline._matches(r"[a-f0-9]{12}", binding.get("id")):
+            roots.append(data / "envs" / binding["id"])
+    for row in selected.values():
+        if report:
+            report("verify", row["filename"])
+        if _cached(data, row):
+            continue
+        for root in dict.fromkeys(roots):
+            path = root / "wheels" / row["filename"]
+            downloads._check_path(data, path)
+            if not downloads._valid(path, row["sha256"], row["size"]):
+                continue
+            target = downloads.Artifact(row["size"], row["sha256"], ()).cache_path(data)
+            with path.open("rb") as stream:
+                downloads._publish(target, iter(lambda: stream.read(262144), b""), row["sha256"], row["size"])
+            break
+
+
+def installed_dependencies(data, engine, expected, *, prepare=None, report=None):
+    """Inspect the installed release, even when it is not the active engine."""
+    with offline.lock(data):
+        state = offline._state(data)
+        item = offline._records(state).get(engine, {}).get("current")
+        if not item or item["sha256"] != expected:
+            raise ValueError("Installed engine changed. Refresh Components.")
+        folder = offline._location(data, item)
+        with offline._source(folder, installed=True) as source:
+            info = source.inspect()
+            manifest = source.manifest
+            if (info["sha256"] != item["manifest"] or manifest["engine"] != engine
+                    or manifest["version"] != item["version"]):
+                raise ValueError("Installed engine identity mismatch")
+            if manifest.get("kind") != "engine":
+                return dict(bundled=True)
+            if engine == "rvc-hybrid" and manifest["profile"] != item.get("profile"):
+                raise ValueError("Installed profile mismatch")
+            profile = manifest["profile"] if engine == "rvc-hybrid" else "fixed"
+            variants = offline.hybrid_variants(item["version"]) if engine == "rvc-hybrid" else ()
+            if not variants:
+                profile = "fixed"
+            name, base_lock, _ = _recipe(manifest)
+            lock_path = source.payload / name
+            raw = lock_path.read_bytes()
+            if (sha256(raw).hexdigest() != manifest["runtime"]["lock_sha256"]
+                    or item.get("runtime", {}).get("spec") != manifest["runtime"]):
+                raise ValueError("Installed dependency lock changed")
+            pins, registered, _ = _selection(manifest, profile)
+            installed = offline_tools.locked_hashes(lock_path)
+            # A locally pinned wheel or a different release must not silently
+            # migrate to the current launcher's recipe.
+            if installed.keys() != pins.keys() or any(
+                    not hashes <= pins[key] or
+                    (registered[key]["sha256"] not in hashes and key != ANTLR)
+                    for key, hashes in installed.items()):
+                return dict(bundled=True)
+            if prepare is None:
+                return dict(engine=engine, version=item["version"], variant=profile,
+                            packages=choices(engine, item["version"]))
+            if prepare not in (variants or ("fixed",)):
+                raise ValueError("Unsupported dependency selection")
+            if prepare == profile:
+                try:
+                    if report:
+                        report("verify", f"{engine} {item['version']}")
+                    offline._environment(data, item["runtime"], verify=True, report=report)
+                except (FileNotFoundError, ValueError):
+                    pass  # A fresh candidate can repair a damaged environment.
+                else:
+                    return dict(complete=True)
+            # Preserve the exact installed worker. Rebuild its lightweight form
+            # from indexed code only, never from a ZIP matching just the version.
+            lock = base_lock.read_bytes()
+            files = {k: v for k, v in source.files.items() if not k.startswith("wheels/")}
+            files[name] = dict(size=len(lock), sha256=sha256(lock).hexdigest())
+            index = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+            header = dict(manifest, wheels=False, files_sha256=sha256(index).hexdigest(),
+                          runtime=dict(manifest["runtime"], lock_sha256=files[name]["sha256"]))
+            if engine == "rvc-hybrid":
+                header["profile"] = "cpu"
+            offline._index(index, header)
+            directory = data / "cache/recipes"
+            downloads._check_path(data, directory)
+            directory.mkdir(parents=True, exist_ok=True)
+            transfer = downloads.Transfer()
+            with tempfile.TemporaryDirectory(dir=directory) as staging:
+                tmp = Path(staging) / "source.zip"
+                with zipfile.ZipFile(tmp, "x") as archive:
+                    for key, record in files.items():
+                        if key != name:
+                            with (source.payload / key).open("rb") as reader:
+                                _copy(archive, key, reader, record, transfer)
+                    for key, body in (("payload/" + name, lock), (offline.INDEX, index),
+                                      (offline.MANIFEST, json.dumps(header, sort_keys=True).encode())):
+                        archive.writestr(zipfile.ZipInfo(key), body)
+                digest = offline_tools._sha256(tmp)
+                package = directory / (digest + ".zip")
+                downloads._check_path(data, package)
+                if not downloads._valid(package, digest):
+                    tmp.replace(package)
+            # Full offline ZIPs need no original archive or second download.
+            _, selected, _ = _selection(manifest, prepare)
+            _reuse_wheels(data, state, source.payload, selected, report)
+            return dict(package=str(package), sha256=digest)
+
+
 def plan(data, package, *, wheel_dir=None, wheel_lock=None, online=False, network=None, transfer=None, variant=None):
     """Always local and read-only. Even online plans use the launcher's fixed catalog."""
     with offline._source(package.absolute()) as source:
@@ -240,21 +370,43 @@ def plan(data, package, *, wheel_dir=None, wheel_lock=None, online=False, networ
 
 
 class _Progress:
-    """Cumulative network bytes across individual downloads."""
+    """Each download owns one counter, including retries and range restarts."""
     def __init__(self, transfer, total):
-        self.transfer = transfer
-        self.total = total
+        self.transfer, self.total = transfer, total
+        self.lock, self.stop = Lock(), Event()
+        self.active = {}
         self.offset = 0
-        self.check = transfer.check
-        self.progress = (0, total)
+        transfer.progress = (0, total)
 
-    @property
-    def progress(self):
-        return self.transfer.progress
+    def file(self, row):
+        parent = self
 
-    @progress.setter
-    def progress(self, value):
-        self.transfer.progress = (self.offset + value[0], self.total)
+        class Counter:
+            progress_bytes = 0
+            event = staticmethod(parent.transfer.event)
+
+            def check(self):
+                parent.transfer.check()
+                if parent.stop.is_set():
+                    raise downloads.Cancelled("Another dependency failed")
+
+            @property
+            def progress(self):
+                return self.progress_bytes, parent.total
+
+            @progress.setter
+            def progress(self, value):
+                with parent.lock:
+                    parent.offset += value[0] - self.progress_bytes
+                    self.progress_bytes = value[0]
+                    parent.transfer.progress = (parent.offset, parent.total)
+                    key = row["name"]
+                    if value[0] < value[1]:
+                        parent.active[key] = f'{key} {row["version"]}'
+                    else:
+                        parent.active.pop(key, None)
+                    parent.transfer.active = "  ·  ".join(parent.active.values())
+        return Counter()
 
 
 def _acquire(data, row, online, network, progress):
@@ -271,8 +423,6 @@ def _acquire(data, row, online, network, progress):
         body = _antlr_wheel(result)
         result = wheel.cache_path(data)
         downloads._publish(result, (body,), wheel.digest, wheel.size)
-    if origin == "download":
-        progress.offset += artifact.size
     return result, origin
 
 
@@ -367,7 +517,7 @@ def _space(data, output, source, wheels):
 
 
 def fetch(data, package, *, wheel_dir=None, wheel_lock=None, online=False, network=None,
-          transfer=None, output=None, plan=None, variant=None):
+          transfer=None, output=None, plan=None, variant=None, jobs=1):
     """Only fetch explicitly requested files. This never installs or activates code."""
     network = network or download_sources.load(data)
     transfer = transfer or downloads.Transfer()
@@ -381,6 +531,7 @@ def fetch(data, package, *, wheel_dir=None, wheel_lock=None, online=False, netwo
         output = output.absolute() if output else Path(result["output"])
         if output.suffix.lower() != ".zip":
             raise ValueError("Expected a new .zip output")
+        transfer.event("verify", result["engine"] + " " + result["version"])
         source.verify()
         rows = result["wheels"]
         metadata = _metadata(source, rows, result.get("variant"))
@@ -388,6 +539,7 @@ def fetch(data, package, *, wheel_dir=None, wheel_lock=None, online=False, netwo
             with offline._source(output) as existing:
                 if existing.manifest != metadata[2]:
                     raise ValueError("Output exists and differs from this recipe")
+                transfer.event("reuse", "Offline ZIP · SHA-256")
                 existing.inspect()
                 existing.verify()
             transfer.check()
@@ -396,15 +548,44 @@ def fetch(data, package, *, wheel_dir=None, wheel_lock=None, online=False, netwo
             raise ValueError("Missing wheels. Supply --wheel-dir or explicitly allow --online.")
         _space(data, output, source, rows)
         progress = _Progress(transfer, result["download_bytes"])
-        paths = []
-        for row in rows:
-            transfer.check()
-            path, origin = _acquire(data, row, online, network, progress)
+        paths = [None] * len(rows)
+        completed = 0
+        lock = Lock()
+        transfer.event("prepare", f'{len(rows)} packages · {result["cached"]} cached · {network.pypi}')
+
+        def acquire(index):
+            nonlocal completed
+            row = rows[index]
+            counter = progress.file(row)
+            counter.check()
+            path, origin = _acquire(data, row, online, network, counter)
             _check_wheel(path, (row["name"], row["version"]))
-            paths.append(path)
+            paths[index] = path
             row.update(cached=True, source_cached=True, download_bytes=0, origin=origin)
-            result["downloaded"] += int(origin == "download")
+            with lock:
+                result["downloaded"] += int(origin == "download")
+                completed += 1
+                transfer.event("verified", f'{completed}/{len(rows)}  {row["name"]}=={row["version"]}  '
+                               f'({origin}, SHA-256 {row["sha256"][:12]}…)')
+
+        # Separate cache keys only. Keep local work and CLI defaults sequential.
+        if (jobs > 1 and online and len({row["source_sha256"] for row in rows}) == len(rows)):
+            with ThreadPoolExecutor(max_workers=min(jobs, 3)) as pool:
+                pending = [pool.submit(acquire, i) for i in range(len(rows))]
+                try:
+                    for future in as_completed(pending):
+                        future.result()
+                except BaseException:
+                    progress.stop.set()
+                    for future in pending:
+                        future.cancel()
+                    raise
+        else:
+            for i in range(len(rows)):
+                acquire(i)
         transfer.check()
+        transfer.progress = (0, 0)
+        transfer.event("assemble", f'{len(rows)} wheels · {result["engine"]}')
         _assemble(output, source, rows, paths, transfer, metadata)
         result.update(output=str(output), cached=len(rows), download_bytes=0, downloaded_bytes=progress.offset)
     return result

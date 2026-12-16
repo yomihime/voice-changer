@@ -35,6 +35,36 @@ logger = VoiceChangaerLogger.get_instance().getLogger()
 UPSTREAM_COMMIT = "81eed5e8f68b6bed1789f682fe78cdd324495afc"
 
 
+class _OnnxSynthesizer:
+    """Adapt the RVC v2 ONNX decoder to the pinned realtime net_g contract."""
+
+    def __init__(self, path, gpu, rate, cuda_graph, f0):
+        from voice_changer.RVC.inferencer.OnnxRVCInferencer import OnnxRVCInferencer
+        from voice_changer.RVC.inferencer.OnnxRVCInferencerNono import OnnxRVCInferencerNono
+        decoder = OnnxRVCInferencer if f0 else OnnxRVCInferencerNono
+        self.decoder = decoder().loadModel(str(path), gpu)
+        self.hop = rate // 100
+        # ORT manages a separate stream. Bypass Torch capture for this owner
+        # only. Upstream HuBERT, pitch and other sessions keep their own caches.
+        self._rvc_cuda_graph_cache = cuda_graph._GraphCache()
+        self._rvc_cuda_graph_cache.run = lambda key, function, inputs: function(*inputs)
+
+    def infer(self, feats, lengths, *args):
+        if len(args) == 6:
+            pitch, pitchf, speaker, skip, frames, output_frames = args
+        else:
+            speaker, skip, frames, output_frames = args
+            pitch = pitchf = None
+        n = skip + frames
+        if (output_frames != frames or n != feats.shape[1]
+                or (pitch is not None and (pitch.shape[1] != n or pitchf.shape[1] != n))):
+            raise RvcInferenceError("Invalid Official ONNX window")
+        audio = self.decoder.infer(feats, lengths, pitch, pitchf, speaker, None)
+        if audio.numel() != n * self.hop:
+            raise RvcInferenceError("Invalid Official ONNX output")
+        return (audio[skip * self.hop:].reshape(1, 1, -1),)
+
+
 class UpstreamRvcBackend:
     """VCClient adapter for official RVC's realtime inference core.
 
@@ -82,9 +112,9 @@ class UpstreamRvcBackend:
     def load_model(self) -> None:
         self._ready = False
         if self.config.slot.isONNX:
-            raise RvcBackendConfigError(
-                "Official backend supports PyTorch .pth RVC models only"
-            )
+            from voice_changer.RVC.library_files import official_onnx
+            if not official_onnx(vars(self.config.slot)):
+                raise RvcBackendConfigError("Unsupported Official RVC ONNX model")
         self._validate_f0_method(self.settings.f0Detector)
         model_path = self._model_path
         if not model_path.is_file():
@@ -119,6 +149,20 @@ class UpstreamRvcBackend:
                 cuda_graph=cuda_graph_enabled,
             )
             logger.info("[Voice Changer][RVC Backend] Loading Official backend")
+            kwargs = {}
+            if self.config.slot.isONNX:
+                from voice_changer.RVC.onnx_tools import inspect_onnx
+                validated = inspect_onnx(model_path, hybrid=True)
+                if (not official_onnx(vars(validated)) or validated.samplingRate != self.config.slot.samplingRate
+                        or validated.f0 != self.config.slot.f0):
+                    raise RvcBackendConfigError("Official ONNX metadata mismatch")
+                # Upstream exposes a preloaded-model path via last_rvc.
+                kwargs["last_rvc"] = SimpleNamespace(
+                    pth_path=str(model_path), version="v2", if_f0=int(validated.f0), is_half=is_half,
+                    tgt_sr=validated.samplingRate, n_spk=len(validated.speakers),
+                    model=realtime.load_hubert_model(self.device, is_half, str(hubert_path)),
+                    net_g=_OnnxSynthesizer(model_path, self.settings.gpu, validated.samplingRate, cuda_graph, validated.f0),
+                )
             self.engine = realtime.RVC(
                 self.settings.tran,
                 0,
@@ -129,6 +173,7 @@ class UpstreamRvcBackend:
                 hubert_path=str(hubert_path),
                 rmvpe_path=self.config.params.rmvpe,
                 speaker_id=self.settings.dstId,
+                **kwargs,
             )
             self.engine.change_speaker_id(self.settings.dstId)
         except (RvcModelLoadError, RvcIndexLoadError):

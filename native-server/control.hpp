@@ -115,6 +115,7 @@ struct Host {
 
 struct HybridLaunch {
     // ContentVec, F0, decoder. Bit 0 allows CPU, bit 1 CUDA.
+    bool npu=false,rocm=false;
     Text policy=L"333", slots, ovGpu; // Empty on pre-1.6 settings. Independent OpenVINO GPU permissions.
     bool metrics=false, warmCpu=false, warmCuda=false, warmAll=false, graph=false;
     bool ortCpu=false; // Installed runtime, never a persisted preference.
@@ -146,6 +147,8 @@ struct HybridLaunch {
     Json settings() const {
         Json result={{"policy",utf8(policy)},{"metrics",metrics},{"warmCpu",warmCpu},
                 {"warmCuda",warmCuda},{"warmAll",warmAll},{"graph",graph},{"warmSlots",utf8(slots)}};
+        if (rocm) result["rocm"]=true;
+        if (npu) result["npu"]=true;
         if (!ovGpu.empty()) result["ovGpu"]=utf8(ovGpu);
         return result;
     }
@@ -175,7 +178,7 @@ struct HybridLaunch {
     static void clearEnvironment(Args& vars) {
         vars.erase(std::remove_if(vars.begin(),vars.end(),[](const Text& v){
             for (auto key:{L"VC_HYBRID_PROFILE=",L"VC_HYBRID_PARALLEL=",L"VC_HYBRID_WARM_SLOTS=",
-                           L"VC_HYBRID_WARM_PROFILES=",L"VC_HYBRID_METRICS=",L"VC_HYBRID_POLICY=",L"VC_HYBRID_OV_GPU=",
+                           L"VC_HYBRID_WARM_PROFILES=",L"VC_HYBRID_METRICS=",L"VC_HYBRID_POLICY=",L"VC_HYBRID_OV_GPU=",L"VC_HYBRID_NPU=",L"VC_HYBRID_ROCM=",
                            L"VC_HYBRID_ACCEL="})
                 if (!_wcsnicmp(v.c_str(),key,wcslen(key))) return true;
             return false;
@@ -185,6 +188,8 @@ struct HybridLaunch {
         if (!valid()) throw std::runtime_error("Invalid Hybrid policy");
         clearEnvironment(vars);
         vars.push_back(L"VC_HYBRID_POLICY="+policy);
+        if (rocm) vars.push_back(L"VC_HYBRID_ROCM=1");
+        if (npu) vars.push_back(L"VC_HYBRID_NPU=1");
         if (!ovGpu.empty()) vars.push_back(L"VC_HYBRID_OV_GPU="+ovGpu);
         vars.push_back(metrics?L"VC_HYBRID_METRICS=1":L"VC_HYBRID_METRICS=0");
         vars.push_back(graph && canGraph()?L"VC_HYBRID_ACCEL=graph":L"VC_HYBRID_ACCEL=off");

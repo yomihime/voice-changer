@@ -16,10 +16,10 @@ inline void App::draw(Surface s, int width, int height) {
     }
     s.label(68,19,105,28,L"Voice",0xffffff,19,650);
     s.label(68,40,105,25,L"Changer",0xffffff,19,650);
-    s.label(22,79,145,22,L"S E R V E R",0x9bbaca,12,600);
+    s.label(22,79,145,22,L"S E R V E R",p.tone.light,12,600);
     int index=0;
     bool hybrid = isHybrid();
-    for (int i : {Panel,Policy,Sharing,Lan,Components,Logs,Settings,About}) {
+    for (int i : {Panel,Components,Policy,Sharing,Lan,Logs,Settings,About}) {
         if (i==Policy && !hybrid && page!=Policy) continue;
         if (i==Sharing && !hybrid && !poolOf(state).is_object() && page!=Sharing) continue;
         int step=hybrid || page==Policy ? 47 : 53;
@@ -39,7 +39,7 @@ inline void App::draw(Surface s, int width, int height) {
     s.label(x,20,w-490,48,name(page),p.ink,27,650);
     s.label(x+w-490,27,124,36,get(state,"lan").is_object()?L"HTTPS   /   LAN":
         !live && !field(lan,"ip").empty()?tr(L"下次启动 · LAN",L"次回起動 · LAN",L"Next start · LAN"):
-        events ? L"API v1   /   WS" : tr(L"本机服务",L"ローカル",L"Local server"),p.muted,14,500,DT_RIGHT);
+        tr(L"本机服务",L"ローカル",L"Local server"),p.muted,14,500,DT_RIGHT);
     button(QuickLanguage,x+w-352,24,38,HeaderAction,true,language==0?L"中":language==1?L"JA":L"EN");
     button(OpenClient,x+w-306,24,164,HeaderAction);
     for (int i=0;i<3;++i)
@@ -56,7 +56,7 @@ inline void App::draw(Surface s, int width, int height) {
     if (page==Sharing) drawSharing(s,x,w,bottom);
     if (page==Policy) drawPolicy(s,x,w);
     Text engine = field(comp,"version").empty() ? tr(L"尚未安装引擎",L"未インストール",L"No engine installed") :
-        field(comp,"engine_id") + L"   " + field(comp,"version");
+        engineTitle(comp);
     const Text runtimeName=hybrid?variantName(hybridVariant()):Text{};
     bool available = ready && !locked();
     bool missing = !ready || repairing;
@@ -64,12 +64,23 @@ inline void App::draw(Surface s, int width, int height) {
         card(84,147);
         s.box(x+23,107,52,52,p.tint,14);
         s.glyph(x+39,123,0,p.accent);
-        s.label(x+91,102,w-294,32,status,p.ink,22,600);
-        s.label(x+91,135,w-294,28,address + (live ? L"    /    PID " + field(state,"pid") : L""),p.muted,15);
+        s.label(x+91,102,w-294,32,checking && busy() && !live?
+            tr(L"正在准备",L"準備中",L"Getting ready"):status,p.ink,22,600);
+        s.label(x+91,135,w-294,28,address,p.muted,15);
         button(Toggle,x+w-177,111,154,host.alive() ? Danger : Primary,
                !busy() && (host.alive() ? !!host.input.h : hostReady && !live),{},46);
-        s.box(x+21,178,w-42,1,p.line);
-        desc(190,live && !own ? tr(L"此窗口无法控制外部实例。",L"外部のサーバーは操作できません。",L"This window can only observe an external server.") :
+        const auto stage=startupStage();
+        if (!stage.empty()) {
+            const auto time=progressStart?GetTickCount64()-progressStart:0;
+            int track=w-44,span=track/4;
+            int offset=int((track-span)*(1.-std::cos(double(time)/740.))*.5);
+            s.box(x+22,177,track,7,p.tint,3);
+            s.box(x+22+offset,177,span,7,p.accent,3);
+            s.label(x+22,189,w-180,28,stage+L" …",p.accent,15,600);
+            s.label(x+w-146,189,124,28,std::to_wstring(time/1000)+L" s",p.muted,14,500,DT_RIGHT);
+        } else {
+            s.box(x+21,178,w-42,1,p.line);
+            desc(190,live && !own ? tr(L"此窗口无法控制外部实例。",L"外部のサーバーは操作できません。",L"This window can only observe an external server.") :
              !ready ? tr(L"在组件页配置 Python 环境。",L"「構成」で Python を設定してください。",L"Set up Python in Components.") :
              !hostReady ? tr(L"服务检查失败，请在组件页修复引擎。",L"「構成」でエンジンを修復してください。",L"Server check failed. Repair the engine in Components.") :
              field(comp,"version").empty() ? tr(L"首次使用请在「组件」中安装 RVC Hybrid，也可以选择其他引擎。",
@@ -80,6 +91,7 @@ inline void App::draw(Surface s, int width, int height) {
                  (get(lan,"server_device")==true ? L"   /   Server Device" : L"") :
              hybrid ? hybridNote() :
              tr(L"在客户端选择模型、设备和音频路由。",L"モデルと音声デバイスはクライアントで選択します。",L"Choose models and audio devices in the client."));
+        }
         card(247,161);
         auto& worker = get(state,"worker");
         auto& model = get(state,"model");
@@ -88,7 +100,7 @@ inline void App::draw(Surface s, int width, int height) {
         Text condition = !live ? L"—" : mode == L"absent" ? tr(L"未配置",L"未設定",L"Not configured") :
             mode == L"failed" ? tr(L"故障",L"エラー",L"Failed") : mode == L"stopped" ?
             tr(L"已停止",L"停止中",L"Stopped") : workerReady ? tr(L"已就绪",L"準備完了",L"Ready") : status;
-        heading(260,L"Worker",133);
+        heading(260,tr(L"推理引擎",L"エンジン",L"Engine"),110);
         s.label(x+135,260,w-470,32,condition,mode == L"failed" ? p.red : workerReady ? p.green : p.muted,15,600);
         bool can = own && !busy() && !audio() && mode != L"absent" && mode != L"starting" && mode != L"stopping";
         button(Retry,x+w-299,258,86,Outline,can && !workerReady);
@@ -109,7 +121,7 @@ inline void App::draw(Surface s, int width, int height) {
         card(424,bottom-424);
         heading(440,runtimeName.empty()?engine:engine+L"   ·   "+runtimeName,w-210);
         desc(477,!field(worker,"error").empty() ? field(worker,"error") :
-            ready ? L"Python " + runtime + L"    /    " + field(comp,"runtime_id",L"Host") :
+            ready ? tr(L"管理引擎、依赖和模型权重",L"エンジンと必要なファイルを管理",L"Manage engines, dependencies and weights") :
             tr(L"未完成本机检查",L"ローカル確認待ち",L"Local checks pending"),w-210);
         button(GoComponents,x+w-174,451,151,Soft,true,name(Components));
         if (bottom >= 555) desc(516,field(doctor,"data_dir",cli.root.native()));
@@ -131,28 +143,32 @@ inline void App::draw(Surface s, int width, int height) {
             button(Folder,x+w-169,164,148,Outline,!busy());
         }
         card(230,180);
-        heading(243,engine,w-365);
-        button(Install,x+w-327,244,148,Outline,available);
-        button(GetEngine,x+w-169,244,148,Primary);
-        desc(276,!runtimeName.empty() ? runtimeName+L"   ·   "+rows(engines) :
-             rows(engines).empty() ? tr(L"默认推荐 RVC Hybrid。可安装本地包或手动获取引擎。",
-                 L"既定は RVC Hybrid です。ローカルから導入するか、エンジンを取得してください。",
-                 L"RVC Hybrid is the default. Install a local ZIP or choose Get engine.") : rows(engines));
+        heading(245,engine,w-365);
+        button(Install,x+w-327,244,148,Primary,available);
+        button(GetEngine,x+w-169,244,148,Outline,!busy());
+        desc(279,engines.empty()?tr(L"可安装 VCC、RVC Official 或 RVC Hybrid。",L"VCC、RVC Official、RVC Hybrid に対応しています。",
+                                     L"Install VCC, RVC Official or RVC Hybrid."):
+             tr(L"已安装",L"導入済み",L"Installed")+L"    "+rows(engines));
         int bw = (w-71)/4;
-        button(SelectEngine,x+20,312,bw,Outline,available && engines.size() > 1);
-        button(Rollback,x+30+bw,312,bw,Outline,available && get(comp,"can_rollback")==true);
-        button(RemoveEngine,x+40+bw*2,312,bw,Danger,available && !engines.empty());
-        button(Fetch,x+50+bw*3,312,bw,Soft,available);
+        button(Fetch,x+20,312,bw,Soft,available);
+        button(SelectEngine,x+30+bw,312,bw,Outline,available && engines.size()>1);
+        button(Rollback,x+40+bw*2,312,bw,Outline,available &&
+            std::any_of(engines.begin(),engines.end(),[](const auto& row){ return get(row,"can_rollback")==true; }));
+        button(RemoveEngine,x+50+bw*3,312,bw,Danger,available && !engines.empty());
+        auto missingFiles=rows(get(doctor,"missing_resources"));
         desc(366,live || host.alive() ? tr(L"停止服务后可修改组件。",L"構成を変更するには停止してください。",L"Stop the server to make changes.") :
-             tr(L"本地组件包",L"ローカルパッケージ",L"Local packages") + L"   " + std::to_wstring(packages.size()) +
-             L"    /    " + tr(L"缺少的权重",L"不足している重み",L"Missing weights") + L"   " +
-             (get(doctor,"missing_resources").empty() ? L"—" : rows(get(doctor,"missing_resources"))),
-             hybrid ? w-263 : 0);
+             !missingFiles.empty()?tr(L"缺少的权重",L"不足している重み",L"Missing weights")+L"   "+missingFiles:
+             !runtimeName.empty()?runtimeName:
+             engines.empty()?tr(L"选择 ZIP 后将自动识别所需依赖。",L"ZIP から依存関係を自動判別します。",L"Dependencies are detected from the ZIP."):
+             tr(L"点击「安装依赖」可检查或补装已安装引擎的依赖。",L"「依存関係を導入」で構成の確認や追加ができます。",
+                L"Use Dependencies to check or add packages for an installed engine."),hybrid?w-263:0);
         if (hybrid)
             button(GoPolicy,x+w-230,359,209,Soft,true,name(Policy));
         card(424,bottom-424);
         heading(436,tr(L"权重与离线迁移",L"重みとオフライン移行",L"Weights and offline transfer"));
-        button(Weight,x+20,475,149,Outline,available && !get(comp,"resources").empty());
+        const bool missingWeights=hybrid && !get(doctor,"missing_resources").empty();
+        button(Weight,x+20,475,149,missingWeights?Soft:Outline,available && !get(comp,"resources").empty(),
+               missingWeights?tr(L"补齐权重",L"重みを追加",L"Add weights"):name(Weight));
         button(Import,x+w-326,475,147,Outline,available);
         button(Export,x+w-169,475,148,Outline,available && !engines.empty());
         if (bottom >= 560) desc(524,tr(L"离线包不包含个人模型和设置。",L"個人のモデルと設定は含まれません。",L"Bundles exclude personal models and settings."));
@@ -212,11 +228,14 @@ inline void App::draw(Surface s, int width, int height) {
         s.label(x+23,120,140,22,tr(L"界面语言",L"表示言語",L"Language"),p.muted,13);
         s.label(x+174,120,149,22,tr(L"主题",L"テーマ",L"Theme"),p.muted,13);
         s.label(x+334,120,w-355,22,tr(L"关闭窗口时",L"ウィンドウを閉じたとき",L"When closing the window"),p.muted,13);
-        button(Language,x+20,144,140,Selector,true,languages[language],36);
+        button(Language,x+20,144,140,Selector,true,languageChoices()[languageChoice],36);
         button(Theme,x+171,144,149,Selector,true,themes()[theme],36);
         button(CloseMode,x+331,144,w-352,Selector,true,closeChoices()[int(closeAction)],36);
-        desc(190,address,w-212);
-        button(GoLan,x+w-170,185,148,Soft,true,name(Lan),34);
+        s.label(x+23,183,109,36,tr(L"配色",L"アクセント",L"Accent"),p.muted,14);
+        const int stride=(w-145)/accentCount;
+        auto colors=colorNames();
+        for (int i=0;i<accentCount;++i)
+            button(AccentChoice+i,x+133+i*stride,184,stride-8,Style(SwatchCherry+i),true,colors[i],36);
         card(244,bottom-244);
         heading(258,tr(L"下载来源与代理",L"ダウンロード元とプロキシ",L"Sources and proxy"));
         int bw = (w-64)/3;
@@ -239,13 +258,51 @@ inline void App::draw(Surface s, int width, int height) {
             button(ShowHostLog,x+172,101,142,readHostLog ? Soft : Outline);
             button(Folder,x+w-174,101,152);
         } else {
-            heading(98,title);
-            desc(133,L"Windows x64   /   Win32   /   WinHTTP   /   nlohmann/json 3.12.0");
-            button(ProjectLicense,x+20,171,145,showThird ? Outline : Soft,true,L"Voice Changer");
-            button(Notices,x+174,171,145,showThird ? Soft : Outline,true,L"nlohmann/json");
-            button(ManageApps,x+w-326,171,132);
-            button(CheckUpdates,x+w-185,171,165,Soft);
+            s.box(x+18,99,w-36,77,p.nav,12);
+            if (largeIcon) DrawIconEx(s.dc,s.px(x+33),s.px(110),largeIcon,s.px(54),s.px(54),0,nullptr,DI_NORMAL);
+            s.label(x+103,106,w-143,31,title,p.tone.light,21,650);
+            auto version=appVersion.empty()?tr(L"开发版",L"開発版",L"Development build"):L"v"+appVersion;
+            s.label(x+103,137,w-143,26,version+L"   ·   Windows x64   ·   Win32",0xffffff,14);
+            const int tab=(w-52)/3;
+            int pos=x+18;
+            for (auto id:{Overview,ProjectLicense,Notices}) {
+                button(id,pos,188,tab,aboutTab==id?Soft:Outline,true,{},36);
+                pos+=tab+8;
+            }
+            if (aboutTab==Overview) {
+                const int col=(w-44)/2;
+                auto item=[&](int i,Text key,const Text& value){
+                    const int xx=x+24+i%2*col,yy=234+(i/2)*52;
+                    s.label(xx,yy,col-6,21,key,p.muted,13);
+                    s.label(xx,yy+20,col-6,27,value,p.ink,16,600);
+                };
+                item(0,L"Host API v1",status);
+                item(1,L"Python",runtime.empty()?L"—":runtime);
+                item(2,live?tr(L"当前引擎",L"実行中のエンジン",L"Active engine"):
+                    tr(L"已选引擎",L"選択中のエンジン",L"Selected engine"),productEngine());
+                item(3,tr(L"推理设备",L"推論デバイス",L"Device"),deviceName());
+                desc(343,L"yomihime   ·   Based on VCClient by w-okada");
+                const int part=(w-68)/5;
+                int xx=x+18;
+                for (int id=ProjectHome;id<=ReportIssue;++id) {
+                    Text link=id==ProjectHome?L"GitHub":id==ClientHome?L"Client":id==HybridHome?L"Hybrid":name(id);
+                    button(id,xx,377,part,Outline,true,link,36);
+                    xx+=part+8;
+                }
+                desc(423,tr(L"模型和权重遵循各自的许可条款。",L"モデルと重みには個別の利用条件が適用されます。",
+                    L"Models and weights have their own license terms."));
+                button(CopyReport,x+18,bottom-60,185,Soft);
+            }
+            button(ManageApps,x+w-357,bottom-60,156);
+            button(CheckUpdates,x+w-192,bottom-60,174,Primary);
         }
+    }
+    if (page!=Panel && !startupStage().empty() && (!busy() || checking)) {
+        s.box(x,height-61,w,4,p.tint,2);
+        const int offset=int((w-w/4)*(1.-std::cos(double(GetTickCount64())/740.))*.5);
+        s.box(x+offset,height-61,w/4,4,p.accent,2);
+        s.label(x,height-54,w,42,startupStage()+L" …",p.accent,14,600);
+        return;
     }
     s.label(x,height-54,w-(cancelable ? 111 : 0),42,(busy() ? L"…  " : L"") + message + progress,
             failed ? p.red : p.muted,14,500);
@@ -307,7 +364,7 @@ inline void App::layout(Surface s,int width,int height,bool capture) {
     EnableWindow(warmBox,buttons.count(WarmCpu) && canEditPolicy());
     EnableWindow(portBox,ready && !locked() && lan.is_object());
     EnableWindow(proxyBox,!busy() && get(scratch,"mode")=="proxy");
-    int y = page==Logs ? 158 : 228;
-    place(memo,233,y,width-282,height-y-84,page==Logs || page==About);
+    int y = page==Logs ? 158 : 240;
+    place(memo,233,y,width-282,height-y-(page==Logs?84:138),page==Logs || (page==About && aboutTab!=Overview));
 }
 } // namespace vc

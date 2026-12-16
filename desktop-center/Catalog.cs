@@ -14,8 +14,9 @@ using System.Web.Script.Serialization;
 namespace VoiceChanger {
     // Signed UTF-8 payloads, independent of the JSON formatting of the envelope.
     public class Envelope { public string payload {get;set;} public string signature {get;set;} }
-    public class Trust { public string modulus {get;set;} public string exponent {get;set;} public string feed {get;set;} }
+    public class Trust { public bool unsignedAlpha {get;set;} public string modulus {get;set;} public string exponent {get;set;} public string feed {get;set;} }
     public class Item {
+        public long sequence {get;set;}
         public string version {get;set;}
         public int protocol {get;set;}
         public string name {get;set;}
@@ -59,8 +60,16 @@ namespace VoiceChanger {
                 using(var reader=new BinaryReader(file)) return reader.ReadBytes((int)file.Length);
             }
         }
-        public static T Signed<T>(byte[] bytes) {
+        public static T Decode<T>(byte[] bytes) {
             if (bytes.Length>2097152) throw new InvalidDataException("Manifest too large");
+            if(Key.unsignedAlpha) {
+                var json=Encoding.UTF8.GetString(bytes);
+                var marker=Json.Deserialize<Dictionary<string,object>>(json);
+                if(!marker.ContainsKey("unsignedAlpha") || !true.Equals(marker["unsignedAlpha"]) ||
+                   marker.ContainsKey("signature") || marker.ContainsKey("payload"))
+                    throw new InvalidDataException("Expected an unsigned Alpha manifest");
+                return Json.Deserialize<T>(json);
+            }
             var envelope=Json.Deserialize<Envelope>(Encoding.UTF8.GetString(bytes));
             byte[] data=Convert.FromBase64String(envelope.payload);
             var key=new RSAParameters { Modulus=Convert.FromBase64String(Key.modulus), Exponent=Convert.FromBase64String(Key.exponent) };
@@ -73,13 +82,17 @@ namespace VoiceChanger {
             return Json.Deserialize<T>(Encoding.UTF8.GetString(data));
         }
         public static Index Parse(byte[] bytes) {
-            var index=Signed<Index>(bytes);
-            if (index.schema!=1 || index.sequence<1 || index.platform!="windows-x64" ||
+            var index=Decode<Index>(bytes);
+            if ((index.schema!=1 && index.schema!=2) || index.sequence<1 || index.platform!="windows-x64" ||
                 index.components==null || (index.notes!=null && index.notes.Length>1200) ||
                 index.expires <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
                 throw new InvalidDataException("Expired or incompatible release catalog");
             foreach (var pair in index.components) {
                 var item=pair.Value;
+                if(index.schema==1)item.sequence=index.sequence;
+                if(item.sequence<1 || item.sequence>index.sequence ||
+                   !Regex.IsMatch(item.version,@"\A[0-9]+(\.[0-9]+)*(-[a-zA-Z0-9_.-]+)?\z"))
+                    throw new InvalidDataException("Invalid component version");
                 if (!Regex.IsMatch(pair.Key,@"\A(client|server|vcc|rvc-official|rvc-hybrid)\z") ||
                     !Regex.IsMatch(item.name,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]*\.zip\z") ||
                     !Regex.IsMatch(item.sha256,@"\A[a-f0-9]{64}\z") ||

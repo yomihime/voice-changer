@@ -9,6 +9,7 @@ from mods.log_control import VoiceChangaerLogger
 from voice_changer.Local.ServerDevice import ServerDevice, ServerDeviceCallbacks
 from voice_changer.ModelSlotManager import ModelSlotManager
 from voice_changer import beatrice_library
+from voice_changer.RVC.library_files import official_onnx
 from voice_changer.RVC.RVCModelMerger import RVCModelMerger
 from voice_changer.RVC.backend.config_mapping import SUPPORTED_UPSTREAM_F0_METHODS
 from voice_changer.VoiceChanger import VoiceChanger
@@ -133,8 +134,8 @@ class VoiceChangerManager(ServerDeviceCallbacks):
 
     def _supports_slot(self, slot):
         return not self.official_only or (
-            slot is not None and slot.voiceChangerType == "RVC" and not slot.isONNX
-            and slot.modelFile.lower().endswith(".pth")
+            slot is not None and slot.voiceChangerType == "RVC" and (
+                (not slot.isONNX and slot.modelFile.lower().endswith(".pth")) or official_onnx(vars(slot)))
         )
 
     def _model_preferences(self):
@@ -521,7 +522,7 @@ class VoiceChangerManager(ServerDeviceCallbacks):
             if key == "modelSlotIndex" and not self._supports_slot(
                 self.modelSlotManager.get_slot_info(self._slot_key(val))
             ):
-                raise ValueError("Official RVC requires a PyTorch RVC model")
+                raise ValueError("Official RVC requires a PTH or supported RVC v2 ONNX model")
         if key == "beatriceSelection":
             with self._model_registration_lock:
                 return self._select_beatrice(val)

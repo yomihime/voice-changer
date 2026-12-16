@@ -7,8 +7,8 @@ import sys
 from math import exp, sin
 from pathlib import Path
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
-from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QUrl
+from PyQt6.QtGui import QDesktopServices, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
@@ -238,7 +238,7 @@ class AboutDialog(MessageBoxBase):
         super().__init__(parent)
         tr = parent.translated
         self.setWindowTitle(tr("关于与许可证"))
-        self.widget.setFixedSize(650, 548)
+        self.widget.setFixedSize(670, 590)
         self.hideCancelButton()
         self.yesButton.setText(tr("确定"))
         self.yesButton.setFixedWidth(120)
@@ -256,7 +256,7 @@ class AboutDialog(MessageBoxBase):
         row.addWidget(brand_label(parent, 60))
         summary = layout(gap=6)
         row.addLayout(summary, 1)
-        name = label("Voice Changer   /   Server", "section")
+        name = label("Voice Changer Server   ·   Python GUI", "section")
         name.setStyleSheet("color: #67e8f2;")
         summary.addWidget(name)
         mode = tr("轻量版") if parent.launcher else (
@@ -266,6 +266,38 @@ class AboutDialog(MessageBoxBase):
         detail.setMinimumHeight(24)
         summary.addWidget(detail)
         self.viewLayout.addWidget(banner)
+        state = parent._endpoint
+        engine = {"rvc-hybrid": "Hybrid", "rvc-official": "RVC Official", "vcc": "VCC Legacy"}.get(
+            state.engine if state else "", "—")
+        if state and state.engine and state.engine_version:
+            engine += " " + state.engine_version
+        server = state.server_version if state and state.server_version else "—"
+        network = ("LAN" if state.lan else "local") if state and state.instance else "offline"
+        device = next((token for token in ("CUDA", "NPU", "GPU", "CPU", "ROCM")
+                       if state and token in state.device.upper()), "—")
+        self.diagnostics = (f"Voice Changer Server / Python GUI\nPython {sys.version.split()[0]}"
+                            f"\nHost API v1 / {network}\nServer: {server}\nEngine: {engine}\nDevice: {device}")
+        connection = {"local": tr("本机连接"), "offline": tr("未连接"), "LAN": "LAN HTTPS"}[network]
+        self.viewLayout.addWidget(label(f"Server  {server}    ·    {engine}    ·    {device}    ·    {connection}"))
+        credit = layout(row=True, gap=6)
+        credit.addWidget(label("yomihime   ·   Based on VCClient by w-okada", "muted"), 1)
+        self.releases = PushButton(tr("版本发布页"))
+        self.releases.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/yomihime/voice-changer/releases")))
+        credit.addWidget(self.releases)
+        self.viewLayout.addLayout(credit)
+        links = layout(row=True, gap=6)
+        self.viewLayout.addLayout(links)
+        root = "https://github.com/yomihime/voice-changer"
+        suffix = (".zh-CN", "", ".en")[parent.language]
+        for caption, url in (("GitHub", root), ("Client", root+"-client"), ("Hybrid", root+"-hybrid"),
+                             (tr("使用指南"), root+f"/blob/master/docs/README{suffix}.md"),
+                             (tr("反馈问题"), root+"/issues")):
+            link = PushButton(caption)
+            link.clicked.connect(lambda checked=False, target=url: QDesktopServices.openUrl(QUrl(target)))
+            links.addWidget(link)
+        self.copy_info = PushButton(Icon.COPY, tr("复制诊断信息"))
+        self.copy_info.clicked.connect(self._copy_info)
+        links.addWidget(self.copy_info)
         entries = list(license_documents(parent.root, parent.language))
         self.selector = ComboBox()
         self.selector.setAccessibleName(tr("选择组件许可证"))
@@ -280,6 +312,10 @@ class AboutDialog(MessageBoxBase):
         self.selector.currentIndexChanged.connect(lambda i: self.document.setPlainText(entries[i][1]))
         self.document.setPlainText(entries[0][1])
         self.viewLayout.addWidget(label(tr("模型和权重遵循各自的许可条款。"), "muted"))
+
+    def _copy_info(self):
+        QApplication.clipboard().setText(self.diagnostics)
+        self.copy_info.setText(self.parent().translated("已复制"))
 
 
 class ServerWindowView(FramelessMainWindow):
@@ -823,7 +859,7 @@ class ServerWindowView(FramelessMainWindow):
         if self.launcher:
             self.auto_client.setItemEnabled(1, False)
         self.language_combo = ComboBox()
-        self.language_combo.addItems(list(LANGUAGES))
+        self._choices(self.language_combo, [*LANGUAGES, "跟随系统"])
         self.bind_text(self.language_combo.setAccessibleName, "界面语言")
         self.theme_combo = ComboBox()
         self._choices(self.theme_combo, ["跟随系统", "浅色", "深色"])

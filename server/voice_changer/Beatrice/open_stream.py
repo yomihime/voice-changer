@@ -62,9 +62,9 @@ class _Excitation:
 class Stream:
     """One session with 240 ms of history, 60 ms lookahead and 10 ms overlap."""
 
-    def __init__(self, model_dir: Path, speaker: int = 0, pitch: float = 0):
+    def __init__(self, model_dir: Path, speaker: int = 0, pitch: float = 0, *, network_factory=Network):
         self._lock = threading.Lock()
-        self._network = Network(Path(model_dir))
+        self._network = network_factory(Path(model_dir))
         self.speaker_count = self._network.speaker_count
         self._blend = np.sin(np.linspace(0, np.pi / 2, _HOP, dtype=np.float32)) ** 2
         self.speaker = -1

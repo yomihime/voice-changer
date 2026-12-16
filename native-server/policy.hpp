@@ -67,6 +67,10 @@ inline void App::policyAction(int id) {
         if (!inference.canWarmCuda()) inference.warmCuda=false;
         if (!inference.canWarmAll()) inference.warmAll=false;
         if (!inference.canGraph()) inference.graph=false;
+    } else if (id==AllowRocm && hasRocm()) {
+        inference.rocm=!inference.rocm;
+    } else if (id==AllowNpu && hasNpu()) {
+        inference.npu=!inference.npu;
     } else if (id>=VecOv && id<=DecoderOv && hasOvGpu()) {
         if (inference.ovGpu.empty()) inference.ovGpu=L"000";
         auto& flag=inference.ovGpu[id-VecOv];
@@ -98,7 +102,11 @@ inline void App::drawPolicy(Surface s,int x,int w) {
                label+L"   "+(on?tr(L"开",L"オン",L"On"):tr(L"关",L"オフ",L"Off")),38);
     };
     s.box(x,84,w,207,p.paper,16,p.line);
-    s.label(x+22,95,w-44,30,tr(L"允许客户端使用的设备",L"クライアントに許可するデバイス",
+    if (hasRocm()) toggle(AllowRocm,x+w-254,87,232,available.rocm,true,
+        tr(L"ROCm · 实验性",L"ROCm · 試験提供",L"ROCm · Experimental"));
+    if (hasNpu()) toggle(AllowNpu,x+w-(hasRocm()?470:234),87,212,available.npu,true,
+        tr(L"NPU · 实验性",L"NPU · 試験提供",L"NPU · Experimental"));
+    s.label(x+22,95,w-(hasRocm()?494:268),30,hasRocm()?tr(L"设备权限",L"デバイスの許可",L"Device access"):tr(L"允许客户端使用的设备",L"クライアントに許可するデバイス",
             L"Devices available to clients"),p.ink,19,600);
     auto hint=damagedPreferences?repairPreferences():online() && !host.owns(state)?
         tr(L"此处仅显示本机启动设置。无法查看外部实例的推理策略。",
@@ -109,6 +117,18 @@ inline void App::drawPolicy(Surface s,int x,int w) {
             tr(L"引擎启动失败。请检查日志、CUDA 驱动和允许的设备。",
                L"起動できませんでした。ログ、CUDA ドライバー、許可したデバイスを確認してください。",
                L"Startup failed. Check the logs, CUDA driver and permitted devices."):
+        get(component(),"hybrid_beatrice_gpu")==true?
+            tr(L"Beatrice 默认优先 OpenVINO CPU。要使用核显，请在三个阶段都允许 OpenVINO GPU。",
+               L"Beatrice は OpenVINO CPU を優先します。内蔵 GPU は全段階で OpenVINO GPU を許可してください。",
+               L"Beatrice prefers OpenVINO CPU. For integrated graphics, allow OpenVINO GPU at all three stages."):
+        get(component(),"hybrid_beatrice_ov")==true?
+            tr(L"Beatrice 使用 OpenVINO CPU 时，需在全部阶段允许 CPU。客户端可选择推理方式。",
+               L"Beatrice で OpenVINO CPU を使うには、全段階で CPU を許可し、端末で選択します。",
+               L"For Beatrice, allow CPU at every stage and select OpenVINO CPU in the client."):
+        get(component(),"hybrid_beatrice")==true?
+            tr(L"Beatrice ONNX 需全程允许同一设备，默认 CPU，可选 CUDA。RVC 可分阶段设置。",
+               L"Beatrice ONNX は全段階で同じデバイスを許可します。既定は CPU、CUDA も選択可能です。",
+               L"Beatrice ONNX needs one device allowed at every stage. CPU is preferred, CUDA is optional."):
         hasPrecision() && available.graph && available.canWarmAll()?
             tr(L"支持 CUDA 的设备可在客户端选择五档精度。停止服务后可修改设置。",
                L"CUDA 対応環境では端末で精度を 5 段階から選べます。設定の変更は停止後に行えます。",

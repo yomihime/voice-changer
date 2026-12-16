@@ -31,12 +31,14 @@ inline void App::action(int id) {
     if (id == GoLan) id = Lan;
     if (id == GoPolicy) id = Policy;
     if (id >= Panel && id <= Policy) {
+        if(id==About) aboutTab=Overview;
         page = id;
         tick();
         InvalidateRect(win,nullptr,FALSE);
         return;
     }
     if (id>=SharedLimit && id<=SharedLast) return sharingAction(id);
+    if (id>=AccentChoice && id<=AccentLast) return setAppearance(AccentChoice,id-AccentChoice);
     if (id>=VecCpu && id<=ShareLoad) return policyAction(id);
     switch (id) {
     case MinimizeWindow: ShowWindow(win,SW_MINIMIZE); break;
@@ -53,9 +55,9 @@ inline void App::action(int id) {
         const auto task=id==GetEngine?L"engines":id==CheckUpdates?L"check":id==ManageApps?L"manage":
             client==desktop::Peer::Ready?L"open":L"download";
         if(!desktopApp.launch(task,language,port,cli.data))
-            note(tr(L"无法打开 VoiceChangerCenter.exe，请重新解压完整的服务端包。",
-                    L"VoiceChangerCenter.exe を開けません。サーバー一式を再展開してください。",
-                    L"Cannot open VoiceChangerCenter.exe. Extract the complete server ZIP again."),true);
+            note(tr(L"无法打开 update.exe，请重新解压完整的服务端包。",
+                    L"update.exe を開けません。サーバー一式を再展開してください。",
+                    L"Cannot open update.exe. Extract the complete server ZIP again."),true);
         nextProbe=0;
         break;
     }
@@ -79,6 +81,7 @@ inline void App::action(int id) {
                 }
                 HybridLaunch launch;
                 if (isHybrid() && !preparePolicy(launch)) break;
+                progressStart=GetTickCount64();
                 cli.start(host,port,saved+L","+(lanIp.empty()?L"off":lanIp)+(remoteDevice?L",1":L",0"),
                           hasPolicy() ? &launch : nullptr);
             }
@@ -102,30 +105,36 @@ inline void App::action(int id) {
         break;
     }
     case Install: {
-        Text file = pick(win,zipFilter,false,false,suggestedZip(false));
-        for (auto& item:packages)
-            if (!file.empty() && !locked() && get(item,"engine_id")=="rvc-hybrid" &&
-                get(item,"runtime_state")=="missing" && !_wcsicmp(field(item,"path").c_str(),file.c_str())) {
-                planRecipe(file);
-                return;
-            }
+        Text file = pick(win,zipFilter,false,false,suggestedZip());
         if (!file.empty() && !locked()) install(file);
         break;
     }
-    case Rollback:
-        if (ask(name(id) + L" ?") && !locked()) command(id,{L"rollback"});
+    case Rollback: {
+        Args options, ids;
+        for (auto& engine : engines) {
+            if (get(engine,"can_rollback") != true) continue;
+            options.push_back(engineTitle(engine) + L"  →  " + field(engine,"previous_version"));
+            ids.push_back(field(engine,"engine_id"));
+        }
+        int n = options.size() == 1 ? 0 : menu(id,options);
+        if (n >= 0 && ask(name(id) + L"  " + options[n] + L" ?") && !locked())
+            command(id,{L"rollback",L"--engine",ids[n]});
         break;
-    case Fetch: recipe(); break;
+    }
+    case Fetch: chooseDependencies(); break;
     case Uv:
     case Weight: resource(id); break;
     case SelectEngine:
     case RemoveEngine: {
-        Args options;
+        Args options, ids;
         for (auto& engine : engines)
-            if (id == RemoveEngine || get(engine,"active") != true) options.push_back(field(engine,"engine_id"));
+            if (id == RemoveEngine || get(engine,"active") != true) {
+                options.push_back(engineTitle(engine));
+                ids.push_back(field(engine,"engine_id"));
+            }
         int n = menu(id,options);
         if (n >= 0 && ask(name(id) + L"  " + options[n] + L" ?") && !locked())
-            command(id,{L"engines",id == SelectEngine ? L"select" : L"uninstall",options[n]});
+            command(id,{L"engines",id == SelectEngine ? L"select" : L"uninstall",ids[n]});
         break;
     }
     case Export:
@@ -164,15 +173,18 @@ inline void App::action(int id) {
             c.setup(method,file,settings,cancel,path);
             return Json();
         },[this](Json){check();});
+        trackTask(name(id));
         break;
     }
     case Cancel:
         if (cancelable) { write(cancelFile,true); note(name(Cancel) + L" …"); }
         break;
     case QuickLanguage:
-    case Language:
-        setAppearance(id,menu(id,languages,languages[language]));
+    case Language: {
+        const auto options=languageChoices();
+        setAppearance(id,menu(id,options,options[languageChoice]));
         break;
+    }
     case Theme: {
         auto options=themes();
         setAppearance(id,menu(id,options,options[theme]));
@@ -222,14 +234,24 @@ inline void App::action(int id) {
         }
         break;
     }
+    case Overview:
     case ProjectLicense:
-    case Notices: showThird = id == Notices; tick(); break;
+    case Notices: aboutTab=id; tick(); break;
+    case CopyReport:
+        if(copyText(win,diagnostics())) note(tr(L"已复制诊断信息",L"診断情報をコピーしました",L"Diagnostics copied"));
+        else note(tr(L"无法复制，请重试",L"コピーできません。もう一度お試しください",L"Could not copy. Try again."),true);
+        break;
+    case ProjectHome: case ClientHome: case HybridHome: case UserGuide: case ReportIssue:
+        if(reinterpret_cast<INT_PTR>(ShellExecuteW(win,L"open",product::url(id-ProjectHome,language),nullptr,nullptr,SW_SHOWNORMAL))<=32)
+            note(tr(L"无法打开浏览器",L"ブラウザーを開けません",L"Could not open browser"),true);
+        break;
     case ShowActions:
     case ShowHostLog: readHostLog = id == ShowHostLog; tick(); break;
     }
     InvalidateRect(win,nullptr,FALSE);
 }
 inline void App::tick() {
+    if (taskOpen) return;
     if (closing && !host.alive()) { DestroyWindow(win); return; }
     if (!registered && !closing && GetTickCount64()>=retryTray) trayIcon(true);
     if (!test && IsWindowVisible(win) && GetTickCount64()>=nextProbe) {
@@ -254,6 +276,7 @@ inline void App::tick() {
             progress.clear();
             cancelable = false;
         }
+        checking=false;
         auto callback = std::move(completed);
         auto future = std::move(job);
         try {
@@ -286,17 +309,38 @@ inline void App::tick() {
         std::to_wstring(events + 2*host.alive() + 4*!!host.input.h + 8*audio() + 16*busy());
     if (page==Sharing) view+=summary(get(state,"audio_session"));
     else view+=poolOf(state).is_object()?L"pool":L"";
+    if (!startupStage().empty() && IsWindowVisible(win) && !IsIconic(win)) {
+        if (!progressStart) progressStart=GetTickCount64();
+        // Redraw only the progress area between actual state changes.
+        RECT r{MulDiv(211,dpi,96),MulDiv(173,dpi,96),0,MulDiv(225,dpi,96)};
+        RECT clientArea{};
+        GetClientRect(win,&clientArea);
+        r.right=clientArea.right;
+        if (page!=Panel) {
+            r.top=clientArea.bottom-MulDiv(64,dpi,96);
+            r.bottom=clientArea.bottom;
+        }
+        InvalidateRect(win,&r,FALSE);
+    } else if (startupStage().empty()) progressStart=0;
     if (view != lastView) {
         lastView = view;
         InvalidateRect(win,nullptr,FALSE);
     }
-    if (page == Logs || page == About) {
+    if (page == Logs || (page == About && aboutTab!=Overview)) {
         Text text;
         if (page == Logs) {
             auto file = (cli.data.empty()?cli.root:cli.data) / ".runtime/launcher" /
                 (L"host-" + std::to_wstring(port) + L".log");
             text = readHostLog ? tail(file) : log;
-        } else text = tail(showThird ? bin / "Native-Notices.txt" : cli.root / "LICENSE");
+        } else if (aboutTab==ProjectLicense) {
+            text = tail(cli.root / "LICENSE");
+            auto extra = tail(cli.root / "LICENSE-NOTICE");
+            if (!extra.empty()) text += L"\r\n\r\nLICENSE-NOTICE\r\n"+extra;
+        } else {
+            text = tail(bin / "Native-Notices.txt");
+            auto rvc = tail(cli.root / "third_party/rvc/LICENSE");
+            if (!rvc.empty()) text += L"\r\n\r\nRVC\r\n"+rvc;
+        }
         if (text.empty()) text = tr(L"暂无内容",L"表示する内容がありません",L"No content available");
         if (text != content(memo)) {
             change(memo,text);

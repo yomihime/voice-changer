@@ -2,6 +2,7 @@
 #include "view.hpp"
 #include "popup.hpp"
 #include "desktop.hpp"
+#include "product.hpp"
 #include <commctrl.h>
 
 namespace vc {
@@ -16,7 +17,8 @@ enum Action {
     MinimizeWindow, MaximizeWindow, ClosePanel, LanMode, LanIp, DeviceAccess,
     SaveLan, RevertLan, CopyAddress, CopyPair, RotatePair, DisconnectLan, GoLan, Certificate,
     QuickLanguage, SharedLimit, SharedLan, SharedStop, SharedLast=SharedStop+4,
-    VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, ShareLoad
+    VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm, WarmCpu, WarmCuda, WarmAll, CudaGraph, ShareLoad, AccentChoice, AccentLast=AccentChoice+accentCount-1,
+    Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue
 };
 enum class CloseAction { Ask, Tray, Exit };
 inline const Args languages{L"简体中文",L"日本語",L"English"};
@@ -27,12 +29,21 @@ inline Text summary(const Json& record) {
     if (record.is_null() || record.is_discarded()) return L"";
     return wide(record.dump(2, ' ', false, Json::error_handler_t::replace));
 }
+inline Text engineLabel(const Text& id) {
+    if (id==L"rvc-hybrid") return L"Hybrid";
+    if (id==L"rvc-official") return L"RVC Official";
+    if (id==L"vcc") return L"VCC";
+    return id;
+}
+inline Text engineTitle(const Json& engine) {
+    return engineLabel(field(engine,"engine_id",field(engine,"engine",L"vcc")))+L"  "+field(engine,"version");
+}
 inline Text rows(const Json& values) {
     Text result;
     if (values.is_array()) for (auto& v : values) {
         if (!result.empty()) result += L"   ·   ";
         if (v.is_string()) result += wide(v.get<std::string>());
-        else result += field(v, "engine_id") + L" " + field(v, "version");
+        else result += engineTitle(v);
     }
     return result;
 }
@@ -60,15 +71,46 @@ struct App {
     HBRUSH brush{};
     HFONT face{};
     HICON smallIcon{}, largeIcon{};
-    int dpi = 96, page = Panel, language = 0, theme = 0, port = 18888;
+    int languageChoice = desktop::systemLanguage, language = desktop::displayLanguage(languageChoice);
+    int dpi = 96, page = Panel, theme = 0, port = 18888;
     CloseAction closeAction=CloseAction::Ask;
     bool registered = false, test = false, dark = false, readHostLog = false, menuOpen=false;
     ULONGLONG retryTray=0;
     std::function<BOOL(DWORD,NOTIFYICONDATAW*)> notify=Shell_NotifyIconW;
     bool events = false, ready = false, failed = false, closing = false;
     bool hostReady = false;
-    bool cancelable = false, showThird = false, repairing = false;
+    bool cancelable = false, repairing = false;
+    int aboutTab=Overview;
+    Text appVersion;
+    Text productEngine() const {
+        auto& list=get(state,"engines");
+        const auto& row=online() && list.is_array() && !list.empty()?list.front():component();
+        if (get(row,"installed")==false) return L"—";
+        auto name=product::engineName(utf8(field(row,"engine_id",field(row,"engine"))));
+        auto v=product::version(utf8(field(row,"version")));
+        return name.empty()?L"—":wide(name+(v.empty()?"":"  "+v));
+    }
+    Text deviceName() const {
+        return online()?wide(product::device(utf8(field(get(state,"model"),"device")))):L"—";
+    }
+    Text diagnostics() const {
+        const auto python=product::version(utf8(runtime));
+        return L"Voice Changer Server "+(appVersion.empty()?L"dev":appVersion)+
+            L"\r\nWindows x64 / Win32\r\nPython: "+(python.empty()?L"—":wide(python))+
+            L"\r\nHost API v1 / "+(!online()?L"offline":get(state,"lan").is_object()?L"LAN":L"local")+
+            L"\r\nEngine: "+productEngine()+L"\r\nDevice: "+deviceName();
+    }
     Text runtime, message, log, progress, stateKey, lastView;
+    bool checking=false;
+    ULONGLONG progressStart=0;
+    Text startupStage() const {
+        if (checking && busy()) return tr(L"检查运行环境",L"環境を確認中",L"Checking components");
+        if (host.alive() && host.input.h && !online())
+            return tr(L"正在启动服务",L"サービスを起動中",L"Starting server");
+        if (host.owns(state) && field(get(state,"worker"),"state")==L"starting")
+            return tr(L"正在加载推理引擎",L"エンジンを読込中",L"Loading engine");
+        return {};
+    }
     Json state, doctor, engines, packages, net, scratch;
     Json lan;
     Text lanIp;
@@ -80,7 +122,9 @@ struct App {
     std::shared_ptr<Monitor> monitor;
     std::map<int, Button> buttons;
     std::map<int, HWND> controls;
+    bool taskOpen=false;
     std::future<Json> job;
+    void trackTask(const Text& title, bool continueNext=false);
     std::function<void(Json)> completed;
     fs::path cancelFile, progressFile;
     UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
@@ -102,7 +146,13 @@ struct App {
         case Components: return tr(L"组件",L"構成",L"Components");
         case Logs: return tr(L"日志",L"ログ",L"Logs");
         case Settings: return tr(L"设置",L"設定",L"Settings");
-        case About: return tr(L"关于",L"情報",L"About");
+        case About: return tr(L"关于",L"製品情報",L"About");
+        case Overview: return tr(L"产品信息",L"製品情報",L"Overview");
+        case ProjectLicense: return tr(L"许可协议",L"ライセンス",L"License");
+        case Notices: return tr(L"第三方组件",L"外部コンポーネント",L"Third party");
+        case CopyReport: return tr(L"复制诊断信息",L"診断情報をコピー",L"Copy diagnostics");
+        case UserGuide: return tr(L"使用指南",L"使い方",L"User guide");
+        case ReportIssue: return tr(L"反馈问题",L"問題を報告",L"Report issue");
         case Lan: return tr(L"局域网",L"ネットワーク",L"Network");
         case Sharing: return tr(L"共享会话",L"共有セッション",L"Sessions");
         case Policy: return tr(L"推理策略",L"推論ポリシー",L"Inference");
@@ -130,7 +180,7 @@ struct App {
         case CheckUpdates: return tr(L"检查更新",L"更新を確認",L"Check for updates");
         case GetEngine: return tr(L"在线获取引擎",L"エンジンを取得",L"Get engine");
         case Save: return tr(L"保存下载设置",L"取得設定を保存",L"Save downloads");
-        case Install: return tr(L"安装本地包",L"ローカルから導入",L"Install local ZIP");
+        case Install: return tr(L"安装引擎 ZIP",L"ZIP から導入",L"Install ZIP");
         case Refresh: return tr(L"检查组件",L"構成を確認",L"Check setup");
         case Toggle: return host.alive() ? tr(L"停止服务",L"停止",L"Stop server") :
             tr(L"启动服务",L"起動",L"Start server");
@@ -143,7 +193,7 @@ struct App {
         case Quit: return tr(L"退出并停止自有服务",L"自分のサーバーを停止して終了",L"Quit and stop owned server");
         case Restore: return tr(L"显示主窗口",L"メイン画面を表示",L"Show main window");
         case Hide: return tr(L"收起到托盘",L"トレイに格納",L"Hide in tray");
-        case Fetch: return tr(L"获取依赖",L"依存関係を取得",L"Get dependencies");
+        case Fetch: return tr(L"安装依赖",L"依存関係を導入",L"Dependencies");
         case Folder: return tr(L"数据目录",L"データフォルダー",L"Data folder");
         case PythonFile: return tr(L"导入归档",L"アーカイブを指定",L"Import archive");
         case PythonLocal: return tr(L"选择解释器",L"Python を選択",L"Use existing");
@@ -197,6 +247,8 @@ struct App {
     bool hasPolicy() const {return isHybrid() && get(component(),"hybrid_policy_version")==1;}
     bool hasCuda() const {return get(component(),"hybrid_cuda")==true;}
     bool hasPrecision() const {return hasPolicy() && hasCuda() && get(component(),"hybrid_precision")==true;}
+    bool hasRocm() const {return hasPolicy() && get(component(),"hybrid_rocm")==true;}
+    bool hasNpu() const {return hasPolicy() && get(component(),"hybrid_npu")==true;}
     bool hasOvGpu() const {return hasPolicy() && get(component(),"hybrid_ov_gpu")==true;}
     HybridLaunch defaultPolicy() const {
         HybridLaunch value;
@@ -209,6 +261,8 @@ struct App {
     bool wholeCudaOnly() const {return hybridVariant()==L"cuda-only" && !hasStageOptions();}
     HybridLaunch packagePolicy() const {
         auto result=inference.forPackage(hasCuda(),hybridVariant(),hasStageOptions());
+        if (!hasRocm()) result.rocm=false;
+        if (!hasNpu()) result.npu=false;
         if (!hasOvGpu()) result.ovGpu.clear();
         return result;
     }
@@ -279,6 +333,10 @@ struct App {
         menuOpen=false;
         return result;
     }
+    Args colorNames() const {
+        return {tr(L"樱花",L"さくら",L"Cherry"),tr(L"葡萄",L"ぶどう",L"Grape"),
+                tr(L"薄荷",L"ミント",L"Mint"),tr(L"晴空",L"青空",L"Sky"),tr(L"蜂蜜",L"はちみつ",L"Honey")};
+    }
     Args themes() const {
         return {tr(L"跟随系统",L"システム",L"System theme"),tr(L"浅色",L"ライト",L"Light"),tr(L"深色",L"ダーク",L"Dark")};
     }
@@ -308,6 +366,8 @@ struct App {
         inference={};
         if (damagedPreferences || saved.contains("hybridPolicy")) {
             inference.policy=field(savedPolicy,"policy");
+            inference.rocm=get(savedPolicy,"rocm")==true;
+            inference.npu=get(savedPolicy,"npu")==true;
             if (savedPolicy.is_object() && savedPolicy.contains("ovGpu")) {
                 inference.ovGpu=field(savedPolicy,"ovGpu");
                 if (inference.ovGpu.empty()) inference.ovGpu=L"000";
@@ -326,7 +386,11 @@ struct App {
             }
         }
         change(warmBox,inference.slots);
-        if (get(saved,"language").is_number_unsigned() && get(saved,"language") <= 2) language=saved["language"];
+        const auto& choice=get(saved,"language");
+        languageChoice=choice.is_number_unsigned() && choice<=desktop::systemLanguage ?
+                       choice.get<int>() : desktop::systemLanguage;
+        language=desktop::displayLanguage(languageChoice);
+        accentIndex=get(saved,"accent").is_number_unsigned() && get(saved,"accent")<accentCount?saved["accent"].get<int>():0;
         if (get(saved,"theme").is_number_unsigned() && get(saved,"theme") <= 2) theme=saved["theme"];
         // The old nativeTray flag was written even without an explicit choice.
         auto value=field(saved,"nativeCloseAction");
@@ -352,10 +416,20 @@ struct App {
         InvalidateRect(win,nullptr,FALSE);
         return true;
     }
+    Args languageChoices() const {
+        auto options=languages;
+        options.push_back(tr(L"跟随系统",L"システムに従う",L"System"));
+        return options;
+    }
     void setAppearance(int id,int index) {
-        if (index<0 || index>2) return;
-        if (!savePreference(id==Theme?"theme":"language",index)) return;
-        (id==Theme?theme:language)=index;
+        if (index<0 || index>=(id==AccentChoice?accentCount:id==Theme?3:4)) return;
+        if (!savePreference(id==AccentChoice?"accent":id==Theme?"theme":"language",index)) return;
+        if (id==AccentChoice) accentIndex=index;
+        else if (id==Theme) theme=index;
+        else {
+            languageChoice=index;
+            language=desktop::displayLanguage(index);
+        }
         refreshTheme();
     }
     void note(const Text& text, bool error = false) {
@@ -513,6 +587,8 @@ struct App {
             note(tr(L"尚未配置 Python。请在组件页选择安装方式。",L"「構成」で Python を用意してください。",L"Choose a Python setup method in Components."));
             return;
         }
+        checking=true;
+        progressStart=GetTickCount64();
         run(name(Refresh), [c=cli] {
             auto v = c.call({L"version"});
             if (get(v,"launcher_api") != 1 || get(v,"worker_ipc") != 1)
@@ -544,57 +620,87 @@ struct App {
             args.insert(args.end(), {L"--online", L"--cancel-file",cancelFile.native(),
                                     L"--progress-file",progressFile.native()});
         }
-        run(name(id), [c=cli,args] {return c.call(args);}, [this,id,next](Json result) {
-            note(name(id) + L"   ✓");
+        Text label=id==Fetch?tr(L"安装依赖",L"依存関係の導入",L"Installing dependencies"):name(id);
+        run(label, [c=cli,args] {return c.call(args);}, [this,label,next](Json result) {
+            note(label + L"   ✓");
             if (next) next(result);
             else check();
         });
+        if (download || id==Uv || id==Weight) trackTask(label,bool(next));
     }
-    Text suggestedZip(bool dependencies) const {
+    Text suggestedZip() const {
         // vcctl orders the local catalog by active engine, or Hybrid on a fresh install.
         for (auto& item:packages) {
             const auto path=field(item,"path");
             if (!field(item,"error").empty() || get(item,"kind")=="runtime" ||
                 _wcsicmp(fs::path(path).extension().c_str(),L".zip")) continue;
-            if (dependencies && get(item,"runtime_state")!="missing" && get(item,"hybrid_variants").empty())
-                continue;
             return path;
         }
         return {};
     }
-    void install(const Text& package) {
+    void install(const Text& package,bool prepared=false,const Text& existing={}) {
         auto path = work / (uuid() + L".plan");
         run(name(Install), [c=cli,path,package] {
-            return c.call({L"install",L"plan",L"--package",package,L"--out",path.native()});
-        }, [this,path](Json j) {
+            return c.call({L"install",L"plan",L"--detect",L"auto",
+                           L"--package",package,L"--out",path.native()});
+        }, [this,path,package,prepared,existing](Json j) {
             auto& p = j["plan"];
+            if (locked()) return;
+            if (!get(j,"missing_tools").empty()) {
+                inform(tr(L"请先在「组件」准备下列工具，再安装引擎。",
+                          L"「構成」で次のツールを用意してから導入してください。",
+                          L"Set up these tools in Components before installing the engine.")+
+                       L"\n\n"+rows(get(j,"missing_tools")));
+                return;
+            }
+            if (get(p,"runtime_state")=="recipe") {
+                if (prepared) throw std::runtime_error("Incomplete dependency package");
+                return planRecipe(package,{},field(p,"sha256"));
+            }
+            if (get(j,"selectable")==true) {
+                int choice=menu(Install,{tr(L"使用匹配的本地环境",L"既存の環境を使用",L"Use local runtime"),
+                                         tr(L"选择其他推理组件",L"構成を変更",L"Choose components")});
+                if (choice<0 || locked()) return;
+                if (choice==1) return planRecipe(package,{},field(p,"sha256"));
+            }
             auto engine = field(p,"engine_id",L"vcc");
             const auto variant = field(p,"hybrid_variant");
-            auto components = variantName(variant);
+            auto components = variant==L"cuda"?Text(L"CUDA + OpenVINO + ORT"):variantName(variant);
             if (components.empty()) components = variant;
             if (!components.empty()) components += L"\n";
             bool update = std::any_of(engines.begin(),engines.end(),[&](const Json& row) {
                 return field(row,"engine_id") == engine;
             });
-            Text desc = (update ? tr(L"更新引擎",L"エンジンを更新",L"Update engine") : name(Install)) +
-                L" ?\n\n" + components + field(p,"path") + L"\n" + engine + L"   " + field(p,"version") +
+            const auto mode=field(p,"runtime_state");
+            auto kind=mode==L"reused"?tr(L"复用本机环境",L"既存の環境を再利用",L"Reuse local environment"):
+                      mode==L"available"?tr(L"使用配套离线环境",L"同梱の環境を使用",L"Use companion runtime"):
+                      tr(L"完整包 · 离线安装",L"完全版 · オフライン導入",L"Full package · Offline install");
+            auto missing=rows(j["missing_resources"]);
+            if (!missing.empty())
+                missing=tr(L"另需权重（可在「管理权重」补齐）",L"別途必要な重み（「重みを管理」から追加）",
+                           L"Additional files needed in Manage weights")+L"\n"+missing;
+            Text desc = (!existing.empty()?name(Fetch):update ? tr(L"更新引擎",L"エンジンを更新",L"Update engine") : name(Install)) +
+                L" ?\n\n" + engineTitle(p) + L"\n" + kind + L"\n" + components + field(p,"path") +
                 L"   ·   " + field(p,"size") + L" bytes\nSHA-256  " + field(p,"sha256") +
-                L"\n\nRuntime   " + field(p,"runtime_state") + L"\n" + field(get(p,"runtime"),"path") +
-                L"\n" + field(get(p,"runtime"),"sha256") + L"\n\n" + rows(j["missing_resources"]);
-            if (!ask(desc)) { note(name(Cancel)); return; }
-            command(Install,{L"install",L"apply",L"--plan",path.native(),L"--background"},false,
-                [this](Json result) {
-                    command(Install,{L"operations",L"wait",L"--id",field(result,"operation_id"),L"--timeout",L"7200"});
-                });
+                L"\n\n" + missing;
+            if (mode==L"available")
+                desc+=L"\n\nRuntime   "+field(get(p,"runtime"),"path")+L"\n"+field(get(p,"runtime"),"sha256");
+            if (!ask(desc) || locked()) { note(name(Cancel)); return; }
+            progressFile=work/(uuid()+L".json");
+            run(name(Install),[c=cli,path,file=progressFile,existing] {
+                Args args{L"install",L"apply",L"--plan",path.native(),L"--background",L"--progress-file",file.native()};
+                if (!existing.empty()) args.insert(args.end(),{L"--dependency-of",existing});
+                auto result=c.call(args);
+                return c.call({L"operations",L"wait",L"--id",field(result,"operation_id"),L"--timeout",L"7200"});
+            },[this](Json){check();});
+            trackTask(name(existing.empty()?Install:Fetch)+L"   ·   "+engineLabel(engine));
         });
+        trackTask(tr(L"识别安装包",L"パッケージを確認",L"Inspecting package"),true);
     }
-    void variantChoices(Popup& popup,const Args& variants) const;
     Text recipePrompt(const Json& plan,const Text& zip,const Text& variant) const;
-    void planRecipe(const Text& zip,const Text& variant={},const Text& digest={});
-    void recipe() {
-        Text zip=pick(win,zipFilter,false,false,suggestedZip(true));
-        if (!zip.empty() && !locked()) planRecipe(zip);
-    }
+    void planRecipe(const Text& zip,const Text& variant={},const Text& digest={},const Text& existing={});
+    void dependencies(const Json& engine,const Text& selection={});
+    void chooseDependencies();
     void resource(int id) {
         bool uv = id == Uv;
         Args names;
@@ -603,6 +709,9 @@ struct App {
             auto& list = get(get(doctor,"component"),"resources");
             for (auto& e : list) if (e.is_string()) names.push_back(wide(e.get<std::string>()));
         }
+        const auto& missing=get(doctor,"missing_resources");
+        if (!uv && isHybrid() && missing.is_array() && missing.size()==1 && missing.front().is_string())
+            names={wide(missing.front().get<std::string>())};
         int n = names.size() == 1 ? 0 : menu(id,names);
         if (n < 0) return;
         Text family = uv ? L"tools" : L"resources";
@@ -613,15 +722,20 @@ struct App {
                 Text info = key + L"   ·   " + field(p,"size") + L" bytes\n" + field(p,"url") +
                     L"\nSHA-256  " + field(p,"sha256") + L"\n\n" + field(net,"mode");
                 if (get(p,"installed") == true) { note(key + L"   ✓"); return; }
-                int mode = menu(id,{tr(L"本地导入",L"ローカルから導入",L"Import file"),
+                fs::path local=cli.root / "server/pretrain" / key;
+                bool found=!uv && isHybrid() && fs::is_regular_file(local);
+                int mode = menu(id,{found?tr(L"导入本机已有权重",L"既存の重みを導入",L"Import local weights"):
+                                     tr(L"本地导入",L"ローカルから導入",L"Import file"),
                     get(p,"cached") == true ? tr(L"使用缓存",L"キャッシュを使う",L"Use cache") :
                     tr(L"下载并安装",L"ダウンロードして導入",L"Download and install")});
                 if (mode < 0) { note(name(Cancel)); return; }
                 Args args{family,L"install",key};
                 if (!mode) {
-                    Text file = pick(win,uv ? zipFilter : L"Weights\0*.pt;*.onnx;*.json;*.bin\0\0");
+                    Text file = pick(win,uv ? zipFilter : L"Weights\0*.pt;*.onnx;*.json;*.bin\0\0",false,false,
+                                     found?local.native():Text{});
                     if (file.empty()) { note(name(Cancel)); return; }
                     args.insert(args.end(),{L"--archive",file});
+                    info=key+L"\n"+file+L"\n\nSHA-256  "+field(p,"sha256");
                 }
                 if (!ask(info)) { note(name(Cancel)); return; }
                 command(id,args,mode && get(p,"cached") != true);

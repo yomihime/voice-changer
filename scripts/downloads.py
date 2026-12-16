@@ -89,6 +89,9 @@ class Transfer:
         self.cancelled = Event()
         self.progress = (0, 0)
 
+    def event(self, stage, item):
+        """Optional progress sink for callers with a UI."""
+
     def check(self):
         if self.cancelled.is_set():
             raise Cancelled("Download cancelled")
@@ -239,12 +242,16 @@ def acquire(data, asset, *, online=False, archive=None, network=None, transfer=N
             for attempt in range(2):
                 try:
                     transfer.check()
+                    if asset.wheel:
+                        transfer.event("index", asset.wheel)
                     url = _wheel_url(client, source, asset.wheel, transfer) if asset.wheel else source
+                    transfer.event("download", f"{asset.wheel or 'artifact'} ({asset.size:,} B)")
                     _download(client, url, path, asset, transfer)
                     return path, "download"
                 except (httpx.TransportError, _Transient) as exc:
                     reason = str(exc) if isinstance(exc, _Transient) else type(exc).__name__
                     if not attempt:
+                        transfer.event("retry", f"{asset.wheel or 'artifact'} ({reason})")
                         time.sleep(.5)
                 except ValueError as exc:
                     reason = str(exc)

@@ -13,8 +13,10 @@ import threading
 import unittest
 import uuid
 import zipfile
+from unittest.mock import patch
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from scripts import build_desktop as desktop
@@ -84,7 +86,7 @@ class Stub {
     def apply(self, version, app="client", ok=True, index=None, archive=None):
         package = self.base / str(version)
         self.run_center("--action", "apply", "--app", app, "--root", self.root / app.title(),
-                        "--archive", archive or package / desktop.APP[app],
+                        "--archive", archive or package / desktop.release_zip(desktop.APP[app], str(version)),
                         "--index", index or package / "desktop.json", ok=ok)
 
     def test_hidden_engine_selector_preserves_active_or_recommends_hybrid(self):
@@ -99,6 +101,127 @@ class Stub {
                                              text=True, creationflags=subprocess.CREATE_NO_WINDOW)
             self.assertEqual(output.splitlines(), [expected, "rvc-hybrid", "vcc", "rvc-official"])
             self.assertEqual(files, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+
+    def test_legacy_updater_migrates_and_rolls_back(self):
+        self.apply(1)
+        receipt = self.target / "desktop-app.json"
+        data = json.loads(base64.b64decode(json.loads(receipt.read_bytes())["payload"]))
+        data["files"][desktop.OLD_CENTER] = data["files"].pop(desktop.CENTER)
+        receipt.write_bytes(desktop.signed(data, self.key))
+        updater = self.target / "update.exe"
+        old = self.target / desktop.OLD_CENTER
+        updater.rename(old)
+        (self.target / "fail-probe").touch()
+        self.apply(2, ok=False)
+        self.assertTrue(old.is_file())
+        self.assertFalse(updater.exists())
+        (self.target / "fail-probe").unlink()
+        self.apply(2)
+        self.assertTrue(updater.is_file())
+        self.assertFalse(old.exists())
+
+    def test_frozen_legacy_release(self):
+        feed = "https://desktop.invalid/desktop.json"
+        assets = "https://desktop.invalid/v1/"
+        name = "vcc-engine-1.2.0-windows-x64-cuda.zip"
+        first = self.root / "first"
+        first.mkdir()
+        with zipfile.ZipFile(first / name, "x") as z:
+            z.writestr("manifest.json", json.dumps(dict(engine="vcc", version="1.2.0", wheels=False, profile="cuda")))
+        with patch.dict(os.environ, VC_DESKTOP_NOTES="First", VC_VCC_RELEASE="first"):
+            desktop.assemble(first, config=(self.key, feed, assets, "1.0.0", 2))
+        original = first / desktop.INDEX
+        with patch.dict(os.environ, VC_DESKTOP_NOTES="Next", VC_VCC_RELEASE=str(original)):
+            desktop.assemble(self.root, config=(self.key, feed, "https://desktop.invalid/v2/", "2.0.0", 3))
+        entry = json.loads(base64.b64decode(json.loads((self.root / desktop.INDEX).read_bytes())["payload"]))
+        self.assertEqual(entry["components"]["vcc"]["url"], assets + name)
+        self.assertEqual(entry["components"]["vcc"]["sha256"], desktop.sha((first / name).read_bytes()))
+        self.assertFalse((self.root / name).exists())
+        envelope = json.loads(original.read_bytes())
+        envelope["payload"] = desktop.b64(b"{}")
+        original.write_text(json.dumps(envelope))
+        with self.assertRaises(InvalidSignature):
+            desktop.frozen_vcc(original, self.key)
+
+    def test_catalog_refresh_keeps_app_sequences(self):
+        raw = json.loads((self.base / "2/desktop.json").read_bytes())
+        catalog = json.loads(base64.b64decode(raw["payload"]))
+        index = self.root / "new.json"
+        index.write_bytes(desktop.signed(catalog | {"sequence": 9}, self.key))
+        self.apply(2, index=index)
+        catalog["components"]["client"]["sequence"] = 1
+        index.write_bytes(desktop.signed(catalog, self.key))
+        self.apply(2, index=index, ok=False)
+        index.write_bytes(desktop.signed(catalog | {"schema": 1}, self.key))
+        self.apply(2, index=index)
+
+    def test_alpha_independent_engine_release(self):
+        feed = "https://desktop.invalid/alpha/desktop.json"
+        assets = "https://desktop.invalid/first/"
+        first, update = self.root / "first", self.root / "update"
+        first.mkdir()
+        update.mkdir()
+        version = "0.1.0-alpha.1"
+        for app, name in desktop.APP.items():
+            shutil.copyfile(self.base / "1" / desktop.release_zip(name, "1"), first / name)
+
+        def engine(folder, key, ver):
+            profile = desktop.ENGINE_PROFILES[key]
+            path = folder / f"{key}-engine-{ver}-windows-x64-{profile}.zip"
+            with zipfile.ZipFile(path, "x") as z:
+                z.writestr("manifest.json", json.dumps(dict(engine=key, version=ver, wheels=False, profile=profile)))
+
+        for key in desktop.ENGINE_PROFILES:
+            engine(first, key, "1.0.0")
+        with patch.dict(os.environ, VC_DESKTOP_NOTES="First", VC_VCC_RELEASE="first"):
+            desktop.assemble(first, combined=True, config=(None, feed, assets, version, 2))
+        original = first / desktop.INDEX
+        before = json.loads(original.read_bytes())
+        self.assertTrue(before["unsignedAlpha"])
+        engine(update, "rvc-hybrid", "1.15.0")
+        with patch.dict(os.environ, VC_DESKTOP_NOTES="Hybrid", VC_DESKTOP_PREVIOUS=str(original)):
+            with patch.object(desktop, "compile_center", side_effect=AssertionError("unneeded build")):
+                desktop.assemble(update, catalog_only=True, config=(None, feed, assets+"next/", version, 3))
+                with self.assertRaisesRegex(ValueError, "sequence"):
+                    desktop.assemble(update, catalog_only=True, config=(None, feed, assets, version, 2))
+        index = update / desktop.INDEX
+        after = json.loads(index.read_bytes())
+        for key in ("client", "server", "rvc-official", "vcc"):
+            self.assertEqual(before["components"][key], after["components"][key])
+        self.assertEqual(after["components"]["rvc-hybrid"]["sequence"], 3)
+        self.assertEqual(len(list(update.glob("*.zip"))), 1)
+        client = first / desktop.release_zip(desktop.APP["client"], version)
+        self.apply(1, archive=client, index=index, ok=False)  # Signed updater never accepts Alpha.
+        self.center = self.root / "alpha.exe"
+        with zipfile.ZipFile(client) as z:
+            self.center.write_bytes(z.read(desktop.CENTER))
+        self.apply(1, archive=client, index=index)
+        self.assertEqual(self.marker.read_text(), "1")
+        self.apply(2, ok=False)
+        after["components"]["client"]["sha256"] = "0" * 64
+        index.write_text(json.dumps(after))
+        self.apply(1, archive=client, index=index, ok=False)
+
+    def test_alpha_requires_explicit_opt_in(self):
+        with patch.dict(os.environ, VC_DESKTOP_VERSION="0.1.0-alpha.1", VC_DESKTOP_SEQUENCE="2",
+                        VC_DESKTOP_FEED="https://example.invalid/desktop.json",
+                        VC_DESKTOP_ASSETS="https://example.invalid/first", VC_DESKTOP_SIGNING_KEY="",
+                        VC_DESKTOP_UNSIGNED_ALPHA=""):
+            with self.assertRaises(ValueError):
+                desktop.settings()
+            os.environ["VC_DESKTOP_UNSIGNED_ALPHA"] = "1"
+            self.assertIsNone(desktop.settings()[0])
+            os.environ["VC_DESKTOP_VERSION"] = "1.0.0"
+            with self.assertRaises(ValueError):
+                desktop.settings()
+
+    def test_versioned_names(self):
+        archive = desktop.release_zip(desktop.BUNDLE, "1.2.3-rc.1")
+        self.assertEqual(archive, "voice-changer-desktop-1.2.3-rc.1-windows-x64.zip")
+        with zipfile.ZipFile(self.base / "1" / desktop.release_zip(desktop.BUNDLE, "1")) as z:
+            for app in ("Client", "Server"):
+                self.assertIn(app + "/update.exe", z.namelist())
+                self.assertNotIn(app + "/" + desktop.OLD_CENTER, z.namelist())
 
     def test_upgrade_preserves_data_and_refuses_downgrade(self):
         self.apply(1)
@@ -136,9 +259,9 @@ class Stub {
         for field, value in (("platform", "other"), ("expires", 0)):
             index.write_bytes(desktop.signed(payload | {field: value}, self.key))
             self.apply(2, ok=False, index=index)
-        self.apply(2, ok=False, archive=self.base / "1" / desktop.APP["client"])
+        self.apply(2, ok=False, archive=self.base / "1" / desktop.release_zip(desktop.APP["client"], "1"))
         archive = self.root / "extra.zip"
-        shutil.copyfile(self.base / "2" / desktop.APP["client"], archive)
+        shutil.copyfile(self.base / "2" / desktop.release_zip(desktop.APP["client"], "2"), archive)
         with zipfile.ZipFile(archive, "a") as z:
             z.writestr("../escaped", "invalid")
         payload["components"]["client"].update(size=archive.stat().st_size, sha256=desktop.sha(archive.read_bytes()))
@@ -151,7 +274,7 @@ class Stub {
         self.apply(1)
         work = self.target / ".desktop"
         operation = work / uuid.uuid4().hex
-        with zipfile.ZipFile(self.base / "2" / desktop.APP["client"]) as z:
+        with zipfile.ZipFile(self.base / "2" / desktop.release_zip(desktop.APP["client"], "2")) as z:
             z.extractall(operation / "new")
         old = self.target / "desktop-app.json"
         shutil.copyfile(old, operation / "previous.json")
@@ -168,7 +291,7 @@ class Stub {
         self.apply(2)
 
     def test_bundle_and_engine_lock(self):
-        with zipfile.ZipFile(self.base / "1" / desktop.BUNDLE) as z:
+        with zipfile.ZipFile(self.base / "1" / desktop.release_zip(desktop.BUNDLE, "1")) as z:
             self.assertEqual({p.split("/")[0] for p in z.namelist()}, {"Client", "Server", "Start.bat"})
             z.extractall(self.root)
         server = self.root / "Server"
@@ -196,7 +319,7 @@ class Stub {
         tls.load_cert_chain(pem)
         requests = []
         # Add a large noncompressible part to ensure cancellation before EOF.
-        archive = self.base / "2" / desktop.APP["client"]
+        archive = self.base / "2" / desktop.release_zip(desktop.APP["client"], "2")
         with zipfile.ZipFile(archive) as z:
             package = self.root / desktop.APP["client"]
             with zipfile.ZipFile(package, "w") as out:
@@ -204,6 +327,7 @@ class Stub {
                     out.writestr(item, z.read(item))
                 out.writestr("licenses/VoiceChangerNative/sample", os.urandom(160000))
         desktop.assemble(self.root, config=(self.key, "", "https://desktop.invalid/", "2", 2))
+        package = self.root / desktop.release_zip(desktop.APP["client"], "2")
         payload = package.read_bytes()
         index = (self.root / "desktop.json").read_bytes()
 

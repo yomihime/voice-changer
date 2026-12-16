@@ -54,6 +54,7 @@ PACKAGE_SUPPORT_FILES = (
     "server/requirements/windows-gui.lock",
     "server/worker.json",
     "docs/server-gui.md",
+    "docs/server-reference.zh-CN.md",
     "docs/windows-setup.md",
 )
 PRIVATE_NAMES = {".agent-workspace", "agents.md", "agents.override.md", ".kagent", ".architecture-refactor"}
@@ -286,6 +287,9 @@ def application_files():
                   "voice_changer/RVC/embedder/whisper/assets/mel_filters.npz"))
     for name in ("data", "downloader", "mods", "restapi", "sio", "voice_changer", "tools"):
         files.extend((ROOT / "server" / name).rglob("*.py"))
+    for name in ("__init__.py", "__main__.py", "cli.py", "beatrice/__init__.py", "beatrice/network.py"):
+        files.append(ROOT / "server/model_converter" / name)
+    files.extend((ROOT / "server/model_converter/rvc").glob("*.py"))
     vendor = ROOT / "third_party/rvc"
     for pattern in ("**/*.py", "LICENSE", "README.upstream.md", "UPSTREAM.md", "vendor-manifest.json",
                     "configs/**/*.json", "i18n/locale/*.json", "patches/*.patch", "patches/*.md",

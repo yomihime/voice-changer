@@ -114,8 +114,25 @@ namespace VoiceChanger {
         static string Option(Dictionary<string,string> opts,string k,string def="") {return opts.ContainsKey(k)?opts[k]:def;}
         string[] componentIds;
         string Target {get{return componentIds[targets.SelectedIndex];}}
-        sealed class Registry { public Engine current {get;set;} }
-        sealed class Engine { public string engine_id {get;set;} }
+        sealed class Registry {
+            public Engine current {get;set;}
+            public Dictionary<string,Registry> inactive {get;set;}
+        }
+        sealed class Engine {
+            public string engine_id {get;set;}
+            public string version {get;set;}
+        }
+        string InstalledEngine(string id) {
+            var data=app=="server" || dataDir!="" || source!="" ? Data : Destination("server");
+            var path=Install.Child(data,"state/active.json");
+            if(!File.Exists(path)) return null;
+            var state=Catalog.Json.Deserialize<Registry>(Encoding.UTF8.GetString(Catalog.Manifest(path)));
+            Registry record;
+            if(state.current!=null && (state.current.engine_id??"vcc")==id)return state.current.version;
+            if(state.inactive!=null && state.inactive.TryGetValue(id,out record) && record.current!=null)
+                return record.current.version;
+            return null;
+        }
         int EngineIndex() {
             // Suggest an update to the active engine. Older VCC receipts omit engine_id.
             try {
@@ -216,7 +233,11 @@ namespace VoiceChanger {
         }
         public Center(string path,string id,Dictionary<string,string> opts) {
             app=id;root=path;peer=id=="client"?"server":"client";
-            source=Option(opts,"--source");lang=Option(opts,"--lang","en");action=Option(opts,"--action");
+            source=Option(opts,"--source");
+            var ui=System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+            var selected=Option(opts,"--lang",ui);
+            lang=selected=="zh" || selected=="en" ? selected : "ja";
+            action=Option(opts,"--action");
             dataDir=Option(opts,"--data-dir");
             if(dataDir!="") dataDir=Program.Local(dataDir);
             int.TryParse(Option(opts,"--port"),out port);
@@ -228,6 +249,7 @@ namespace VoiceChanger {
             MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedSingle;StartPosition=FormStartPosition.CenterScreen;
             LabelAt(T("组件与更新","コンポーネントと更新","Components and updates"),24,20,433,40,17,true);
             launch=ButtonAt(T("打开 ","開く  ","Open ")+Install.Display(peer),478,19,176,()=>{if(OpenPeer() && !busy) Close();},true,false);
+            if(Catalog.Key.unsignedAlpha)Text+=" · "+T("未签名 Alpha","未署名 Alpha","Unsigned Alpha");
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
             componentIds=new[]{peer,app,"rvc-hybrid","vcc","rvc-official"};
             targets.Items.AddRange(new[]{Install.Display(peer),Install.Display(app),"RVC Hybrid","VCC · Legacy","RVC Official"});
@@ -292,7 +314,7 @@ namespace VoiceChanger {
                     if(SourcePath(dir,id)) installed=T("源码版","ソース版","Source build");
                     else if(File.Exists(Path.Combine(dir,Install.Meta))) installed=Install.Read(dir,id,false).version;
                     else if(File.Exists(Path.Combine(dir,Install.Exe(id)))) installed=T("需要确认","要確認","Unverified");
-                } else installed="ZIP";
+                } else installed=InstalledEngine(id)??installed;
                 info.Text=installed+(item==null?"":"   →   "+item.version+"  ·  "+(item.size/1048576d).ToString("0.00")+" MiB");
                 detail.Text=dir;
             } catch(Exception ex){detail.Text=ex.Message;info.Text=T("需要修复","修復が必要","Repair required");}
@@ -313,8 +335,20 @@ namespace VoiceChanger {
         void SaveCatalog(byte[] bytes) {
             var index=Catalog.Parse(bytes);
             string file=Install.Child(root,".desktop/last-index.json");
-            if(File.Exists(file) && Catalog.Signed<Index>(Catalog.Manifest(file)).sequence>index.sequence)
-                throw new InvalidDataException("Stale release catalog");
+            if(File.Exists(file)) {
+                var previous=Catalog.Decode<Index>(Catalog.Manifest(file));
+                if(previous.sequence>index.sequence) throw new InvalidDataException("Stale release catalog");
+                if(previous.schema==2) {
+                    foreach(var pair in previous.components) {
+                        Item next;
+                        if(!index.components.TryGetValue(pair.Key,out next))continue;
+                        var old=pair.Value;
+                        if(next.sequence<old.sequence || (next.sequence==old.sequence &&
+                           (next.sha256!=old.sha256 || next.version!=old.version)))
+                            throw new InvalidDataException("Stale or conflicting component: "+pair.Key);
+                    }
+                }
+            }
             Install.Write(file,bytes);
             ready=null;
             catalog=index;raw=bytes;RefreshState();
@@ -333,7 +367,9 @@ namespace VoiceChanger {
             var item=Available(Target);
             bool current=false;
             if(item!=null && (Target==app || Target==peer) && File.Exists(Path.Combine(Destination(Target),Install.Meta)))
-                current=Install.Read(Destination(Target),Target,false).sequence>=catalog.sequence;
+                current=Install.Read(Destination(Target),Target,false).sequence>=item.sequence;
+            if(item!=null && Target!=app && Target!=peer)
+                current=InstalledEngine(Target)==item.version;
             Status(item==null?T("此组件尚未发布","配布なし","Component unavailable"):
                 current?T("当前已是最新版本","最新バージョンです","Already up to date"):
                 T("可以下载，应用前请先正常关闭目标程序。","取得できます。適用前に対象のアプリを終了してください。","Available. Close the target normally before applying.")+"\n"+catalog.notes);
@@ -342,7 +378,8 @@ namespace VoiceChanger {
             if(Available(Target)==null)await Inspect();
             var item=Available(Target);
             if(item==null || item.url=="")throw new IOException(T("没有可下载的版本","取得できるバージョンがありません","No downloadable version"));
-            if(!Confirm(item.name+"   "+item.version+"\n"+item.url+"\n"+item.size+" bytes\nSHA-256  "+item.sha256+
+            var warning=Catalog.Key.unsignedAlpha ? T("Alpha 未签名，请确认来源。","Alpha は未署名です。配布元を確認してください。","Unsigned Alpha. Verify the source.")+"\n" : "";
+            if(!Confirm(warning+item.name+"   "+item.version+"\n"+item.url+"\n"+item.size+" bytes\nSHA-256  "+item.sha256+
                "\n"+catalog.notes+"\n"+T("下载后需手动应用。更新程序前请先退出目标应用。","取得後、対象のアプリを終了して手動で適用してください。","Apply separately after closing the target app."))) {
                 Status(T("未下载","取得しませんでした","Download skipped"));return;
             }
@@ -444,7 +481,7 @@ namespace VoiceChanger {
             if(id!=readyId || ready==null || readyDir==null)return;
             var dir=readyDir;
             var latest=Catalog.Parse(Catalog.Manifest(Install.Child(root,".desktop/last-index.json")));
-            if(latest.sequence!=catalog.sequence || latest.components[id].sha256!=readyHash)
+            if(latest.components[id].sequence!=catalog.components[id].sequence || latest.components[id].sha256!=readyHash)
                 throw new InvalidDataException("The available version changed. Select the package again.");
             if(SourcePath(dir,id))return;
             if(!Confirm(T("应用到以下目录？","次の場所に適用しますか？","Apply to this folder?")+"\n"+dir))return;

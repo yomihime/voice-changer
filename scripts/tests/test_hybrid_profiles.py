@@ -72,6 +72,13 @@ class ProfileTests(unittest.TestCase):
         for settings, expected in (({}, "000"), ({"ovGpu": "101"}, "101")):
             path.write_text(json.dumps(dict(hybridPolicy=dict(policy="111", **settings))))
             self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_OV_GPU"], expected)
+        self.assertNotIn("VC_HYBRID_NPU", vcctl._env(self.data, self.plugin))
+        path.write_text(json.dumps(dict(hybridPolicy=dict(policy="111", npu=True))))
+        self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_NPU"], "1")
+        path.write_text(json.dumps(dict(hybridPolicy=dict(policy="111", rocm=True))))
+        self.assertNotIn("VC_HYBRID_ROCM", vcctl._env(self.data, self.plugin))
+        (self.plugin / "hybrid/rocm.py").touch()
+        self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_ROCM"], "1")
         with patch.dict(os.environ, VC_HYBRID_POLICY="111", VC_HYBRID_OV_GPU="xyz"):
             with self.assertRaisesRegex(ValueError, "OpenVINO GPU"):
                 vcctl._env(self.data, self.plugin)
@@ -82,7 +89,7 @@ class ProfileTests(unittest.TestCase):
         (self.plugin / "hybrid/policy.py").touch()
         self.assertNotIn("VC_HYBRID_POLICY", vcctl._env(self.data, self.plugin))
         (self.plugin / "hybrid/precision.py").touch()
-        for variant, initial, policy in (("cuda", "cpu", "333"), ("cuda-only", "ort", "333"),
+        for variant, initial, policy in (("cuda", "cuda-all", "333"), ("cuda-only", "cuda-all", "333"),
                                          ("cpu", "cpu", "111"), ("ort-only", "ort", "111")):
             self.receipt(profile=variant)
             env = vcctl._env(self.data, self.plugin)
@@ -228,7 +235,7 @@ class ProfileTests(unittest.TestCase):
                     profiles.set_profile(self.data, "cuda-vec")
                 with patch.dict(os.environ, VC_HYBRID_POLICY="333"):
                     env = vcctl._env(self.data, self.plugin)
-                    self.assertEqual(env["VC_HYBRID_PROFILE"], choices[0])
+                    self.assertEqual(env["VC_HYBRID_PROFILE"], "cuda-all" if variant == "cuda-only" else choices[0])
                     self.assertEqual(env["VC_HYBRID_POLICY"], "333" if variant == "cuda-only" else "111")
             with patch.object(profiles, "_check_device"):
                 profiles.set_profile(self.data, "cuda-all")

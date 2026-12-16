@@ -12,8 +12,136 @@ struct Popup {
     bool tray=false,confirm=false,closing=false;
     int firstChoice=0;
     bool closePrompt=false,remember=false,exitSelected=false;
-    bool variantPrompt=false;
-    int selectedVariant=0;
+    struct Dep {
+        Text name, version;
+        Json profiles;
+        double bytes;
+        bool has(const Text& key) const {
+            auto id=utf8(key);
+            return std::find(profiles.begin(),profiles.end(),id)!=profiles.end();
+        }
+    };
+    std::vector<Dep> deps;
+    Text selection, installed;
+    bool dependencyPrompt() const {return !deps.empty();}
+    struct MainDep { Text name,title,version; };
+    std::vector<MainDep> mainDeps;
+    static constexpr int detailsDeps=0, cancelDeps=1, applyDeps=2, depStart=3;
+    int minDeps() const {return depStart+int(mainDeps.size());}
+    int allDeps() const {return minDeps()+1;}
+    bool fixed() const {return selection==L"fixed";}
+    void setDependencies(const Json& packages,const Text& preset,bool existing) {
+        selection=preset;
+        if (existing) installed=preset;
+        for (const auto& pkg:packages) {
+            const auto& profiles=get(pkg,"variants");
+            if (!profiles.is_array() || profiles.empty()) throw std::runtime_error("Missing dependency profile");
+            deps.push_back({field(pkg,"name"),field(pkg,"version"),profiles,pkg.value("size",0.)});
+        }
+        if (deps.empty()) throw std::runtime_error("No dependency list");
+        auto add=[&](const Text& key,const Text& title) {
+            for (const auto& d:deps) if (d.name==key) mainDeps.push_back({key,title,d.version});
+        };
+        if (fixed()) add(L"torch",L"PyTorch  ·  CUDA");
+        add(L"onnxruntime",L"ONNX Runtime  ·  CPU");
+        add(L"onnxruntime-gpu",L"ONNX Runtime  ·  CUDA");
+        add(L"openvino",L"OpenVINO");
+        if (fixed()) {
+            add(L"torchcrepe",L"CREPE");
+            add(L"torchfcpe",L"FCPE");
+        }
+        mainDeps.push_back({L"",local(L"基础运行库",L"基本ライブラリ",L"Core libraries"),L""});
+    }
+    bool includes(const Text& name,const Text& profile) const {
+        if (profile.empty()) return false;
+        if (name.empty()) return true;
+        for (const auto& d:deps) if (d.name==name) return d.has(profile);
+        return false;
+    }
+    Text dependencyDetails() const {
+        Text result;
+        for (bool included:{true,false}) {
+            Text section;
+            for (const auto& d:deps) if (d.has(selection)==included) {
+                wchar_t size[48]{};
+                swprintf_s(size,L"   ·   %.2f MiB",d.bytes/1048576.);
+                section+=d.name+L"   "+d.version+size;
+                if (d.name==L"flatbuffers") section+=L"   ·   ONNX Runtime";
+                if (d.name==L"openvino-telemetry") section+=L"   ·   OpenVINO";
+                section+=L"\n";
+            }
+            if (section.empty()) continue;
+            result+=(included?local(L"已选依赖（含前置库）",L"選択中のパッケージと依存関係",L"Selected packages including prerequisites"):
+                       local(L"\n未选择",L"\n選択外",L"\nNot selected"))+L"\n"+section;
+        }
+        return result;
+    }
+    Button depRow(int i) const {
+        if (i==minDeps() || i==allDeps()) {
+            bool minimum=i==minDeps();
+            Text title=minimum?local(L"最小组合",L"最小構成",L"Minimum"):local(L"全部选择",L"すべて選択",L"Select all");
+            return {base+i,title,width-(minimum?252:133),68,111,34,
+                    selection==(minimum?L"ort-only":L"cuda")?Soft:Outline,true};
+        }
+        if (i==detailsDeps) return {base+i,local(L"依赖详情",L"依存関係の詳細",L"Dependency details"),
+                                   22,height-57,166,38,Soft,true};
+        if (i==cancelDeps) return {base+i,local(L"取消",L"キャンセル",L"Cancel"),width-286,height-57,100,38,Outline,true};
+        if (i==applyDeps) return {base+i,installed==selection?
+            local(L"检查并修复",L"確認と修復",L"Check & repair"):
+            local(L"查看安装计划",L"導入内容を確認",L"Review plan"),width-174,height-57,152,38,Primary,true};
+        const auto& d=mainDeps[i-depStart];
+        bool on=includes(d.name,selection);
+        bool required=fixed() || d.name.empty();
+        bool present=includes(d.name,installed);
+        Text status=required?local(L"必需",L"必須",L"Required"):local(L"可选",L"任意",L"Optional");
+        if (present && on) status=local(L"已安装",L"導入済み",L"Installed")+(required?L" · "+status:L"");
+        if (present && !on) status=local(L"将停用",L"無効に変更",L"Will disable");
+        if (d.name==L"onnxruntime" && includes(L"onnxruntime-gpu",selection))
+            status=local(L"由 CUDA 版提供",L"CUDA 版に含まれます",L"Included with CUDA");
+        if (!present && on && !installed.empty()) status=local(L"将添加",L"追加予定",L"Will add");
+        return {base+i,d.title+L"\t"+d.version+L"\t"+status,22,142+(i-depStart)*42,width-44,36,
+                on?CheckOn:Check,!required};
+    }
+    void pickDep(int i) {
+        if (!depRow(i).enabled) return;
+        if (i==cancelDeps) return finish(0);
+        if (i==applyDeps) return finish(1);
+        if (i==detailsDeps) {
+            Popup detail(dpi,language,dark);
+            detail.heading=depRow(i).label;
+            detail.body=dependencyDetails();
+            detail.logo=logo;
+            detail.show(window);
+            return;
+        }
+        if (i==minDeps()) selection=L"ort-only";
+        else if (i==allDeps()) selection=L"cuda";
+        else {
+            auto& name=mainDeps[i-depStart].name;
+            bool ov=includes(L"openvino",selection);
+            bool gpu=includes(L"onnxruntime-gpu",selection);
+            bool cpu=includes(L"onnxruntime",selection);
+            if (name==L"openvino") ov=!ov;
+            if (name==L"onnxruntime-gpu") {gpu=!gpu;cpu=false;}
+            if (name==L"onnxruntime") {cpu=!cpu;gpu=false;}
+            if (!ov && !gpu && !cpu) return; // At least one runtime must remain.
+            selection=gpu?(ov?L"cuda":L"cuda-only"):cpu?(ov?L"cpu":L"ort-only"):L"ov-only";
+        }
+        for (int k=0;k<count;++k) {
+            auto b=depRow(k);
+            HWND btn=GetDlgItem(window,b.id);
+            change(btn,b.label);
+            InvalidateRect(btn,nullptr,FALSE);
+        }
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    bool task=false, expanded=false, done=false, error=false, stopping=false;
+    int taskLimit=0;
+    double fraction=-1;
+    Text summaryLine, stage, amount, details;
+    HWND viewer{};
+    std::function<void()> poll, cancel;
+    ULONGLONG started=GetTickCount64();
     enum CloseRow { ToTray, ExitServer, Remember, CancelClose, ApplyClose, Dismiss };
     HICON logo{}; // Borrowed from the parent for the lifetime of this popup.
     int width=274,height=0,offset=0,count=0,initialFocus=0;
@@ -31,7 +159,7 @@ struct Popup {
     Popup(int scale,int lang,bool night):dpi(scale),language(lang),dark(night) {}
     ~Popup() { if (paper) DeleteObject(paper); if (face) DeleteObject(face); }
     int px(int unit) const { return MulDiv(unit,dpi,96); }
-    bool menu() const { return !closePrompt && !variantPrompt && body.empty(); }
+    bool menu() const { return !task && !closePrompt && !dependencyPrompt() && body.empty(); }
     Text local(const wchar_t* zh,const wchar_t* ja,const wchar_t* en) const {
         return language==0?zh:language==1?ja:en;
     }
@@ -53,8 +181,22 @@ struct Popup {
                   L"Don’t ask again (change in Settings or the tray menu)"),
             local(L"取消",L"キャンセル",L"Cancel"),applyLabel(),local(L"关闭",L"閉じる",L"Close")};
     }
+    void taskLabels() {
+        items={expanded ? local(L"收起详情",L"詳細を隠す",L"Hide details") :
+                          local(L"查看详情",L"詳細を表示",L"Show details"),
+               done ? local(L"关闭",L"閉じる",L"Close") :
+               stopping ? local(L"正在取消",L"中止中",L"Cancelling") :
+               cancel ? local(L"取消下载",L"取得を中止",L"Cancel download") :
+                        local(L"处理中",L"処理中",L"Working")};
+    }
     void measure(int limit) {
-        if (tray) {
+        if (task) {
+            taskLimit=limit;
+            taskLabels();
+            count=2;
+            width=580;
+            height=expanded?std::clamp(limit-32,302,474):214;
+        } else if (tray) {
             count=int(items.size());
             width=trayWidth;
             height=trayHeader+2*trayInset+trayRow*count+40;
@@ -62,10 +204,10 @@ struct Popup {
             width=484;
             height=344;
             count=int(items.size());
-        } else if (variantPrompt) {
-            count=int(items.size());
-            width=544;
-            height=130+(count-2)*76;
+        } else if (dependencyPrompt()) {
+            width=654;
+            height=222+int(mainDeps.size())*42;
+            count=minDeps()+(fixed()?0:2);
         } else if (menu()) {
             count=std::min(int(items.size()),std::clamp((limit-94)/40,1,10));
             width=274;
@@ -83,7 +225,10 @@ struct Popup {
         }
     }
     Button row(int i) const {
+        if (dependencyPrompt()) return depRow(i);
         const auto& text=items[offset+i];
+        if (task) return {base+i,text,i?width-180:22,height-58,158,38,i?(done?Primary:Outline):Soft,
+                          !i || done || (cancel && !stopping)};
         if (tray) {
             int y=trayHeader+trayInset+i*trayRow+(i>=firstChoice?30:0)+(i==count-1?10:0);
             return {base+i,text,trayInset,y,width-2*trayInset,trayRow,
@@ -98,11 +243,6 @@ struct Popup {
             case ApplyClose: return {base+i,text,width-156,286,136,40,exitSelected?Danger:Primary,true};
             case Dismiss: return {base+i,text,width-50,11,32,32,DialogClose,true};
             }
-        }
-        if (variantPrompt) {
-            if (i==count-1) return {base+i,text,width-172,height-56,152,40,Primary,true};
-            if (i==count-2) return {base+i,text,width-292,height-56,110,40,Outline,true};
-            return {base+i,text,20,64+i*76,width-40,70,selectedVariant==i?ChoiceOn:Choice,true};
         }
         if (menu()) return {base+i,text,8,8+i*40,width-16,40,
                             text==current?MenuCurrent:MenuEntry,true};
@@ -129,21 +269,61 @@ struct Popup {
             s.label(59,13,width-78,32,heading,p.ink,17,600);
             s.box(18,54,width-36,1,p.line);
             if (closePrompt) s.box(20,270,width-40,1,p.line);
+            if (dependencyPrompt()) {
+                double bytes=0;
+                for (const auto& d:deps) if (d.has(selection)) bytes+=d.bytes;
+                wchar_t amountText[64]{};
+                swprintf_s(amountText,L"   ·   %.1f MiB",bytes/1048576.);
+                s.label(23,65,width-282,38,local(L"已选组件",L"選択内容",L"Selected components")+amountText,p.accent,15,600);
+                s.label(23,105,width-46,25,fixed()?
+                    local(L"此引擎使用固定组合。前置库随组件一起安装。",
+                          L"このエンジンは固定構成です。関連ライブラリも一緒に導入します。",
+                          L"This engine requires a fixed set of components. Prerequisites are included."):
+                    local(L"至少选择一种运行时。CUDA 版已包含 CPU 支持，前置库会自动配套。",
+                          L"ランタイムを 1 つ以上選択。CUDA 版は CPU にも対応し、依存関係は自動選択されます。",
+                          L"Select at least one runtime. CUDA includes CPU support. Prerequisites are included."),p.muted,13);
+                s.box(22,134,width-44,1,p.line);
+                s.box(22,height-75,width-44,1,p.line);
+            }
+            if (task) {
+                const int span=width-48;
+                auto accent=error?p.red:done?p.green:p.accent;
+                s.label(24,65,220,26,stage,error?p.red:p.ink,16,600);
+                s.label(246,65,width-270,26,amount,p.muted,14,500,DT_RIGHT);
+                s.box(24,99,span,9,p.disabled,4);
+                if (fraction<0 && !done) {
+                    int phase=int((GetTickCount64()-started)%2400);
+                    int x=int((span-104)*std::abs(phase-1200)/1200.);
+                    s.box(24+x,99,104,9,accent,4);
+                } else if (fraction>0) s.box(24,99,std::max(8,int(span*fraction)),9,accent,4);
+                s.label(24,115,span,29,summaryLine,p.muted,14);
+                if (expanded) {
+                    s.box(22,151,width-44,height-226,p.paper,9,p.line);
+                    if (capture) s.label(34,160,width-68,height-245,details,p.ink,14,400,DT_WORDBREAK);
+                }
+            }
         }
         if (menu() && count<int(items.size()))
             s.label(10,height-32,width-20,24,L"↑   "+std::to_wstring(offset+1)+L" – "+
                 std::to_wstring(offset+count)+L"   /   "+std::to_wstring(items.size())+L"   ↓",
                 p.muted,13,500,DT_CENTER);
         if (capture) {
-            if (!menu() && !closePrompt && !variantPrompt) s.label(24,76,width-48,height-156,body,p.ink,15,400,DT_WORDBREAK);
+            if (!task && !menu() && !closePrompt && !dependencyPrompt()) s.label(24,76,width-48,height-156,body,p.ink,15,400,DT_WORDBREAK);
             for (int i=0;i<count;++i) {
                 auto b=row(i);
-                s.button(b,false,false,menu() ? (current.empty()?i==0:b.style==MenuCurrent) : !closePrompt && i==count-1);
+                s.button(b,false,false,menu() ? (current.empty()?i==0:b.style==MenuCurrent) : !closePrompt && !dependencyPrompt() && i==count-1);
             }
         }
     }
     void move(int delta) {
         int pos=GetDlgCtrlID(GetFocus())-base;
+        if (dependencyPrompt()) {
+            for (int step=1;step<=count;++step) {
+                int dest=(pos+step*delta+count)%count;
+                if (depRow(dest).enabled) {SetFocus(GetDlgItem(window,base+dest));break;}
+            }
+            return;
+        }
         int selected=std::clamp(offset+pos+delta,0,int(items.size())-1);
         int first=std::clamp(offset,selected-count+1,selected);
         if (first!=offset) {
@@ -194,15 +374,66 @@ struct Popup {
         }
         return DefSubclassProc(child,msg,w,l);
     }
+    void refreshTask(bool resize=false) {
+        if (resize) {
+            measure(taskLimit);
+            MONITORINFO mon{sizeof(mon)};
+            GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&mon);
+            int y=std::max<int>(mon.rcWork.top,std::min<int>((anchor.top+anchor.bottom-px(height))/2,
+                                                            mon.rcWork.bottom-px(height)));
+            RECT rect{};
+            GetWindowRect(window,&rect);
+            SetWindowPos(window,nullptr,rect.left,y,px(width),px(height),SWP_NOACTIVATE|SWP_NOZORDER);
+            SetWindowRgn(window,CreateRoundRectRgn(0,0,px(width)+1,px(height)+1,px(24),px(24)),TRUE);
+            if (expanded) MoveWindow(viewer,px(33),px(160),px(width-66),px(height-245),TRUE);
+            ShowWindow(viewer,expanded?SW_SHOWNA:SW_HIDE);
+        }
+        taskLabels();
+        for (int i=0;i<2;++i) {
+            auto b=row(i);
+            HWND child=GetDlgItem(window,base+i);
+            change(child,b.label);
+            if (resize) MoveWindow(child,px(b.x),px(b.y),px(b.w),px(b.h),TRUE);
+            EnableWindow(child,b.enabled);
+            InvalidateRect(child,nullptr,FALSE);
+        }
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void setDetails(const Text& value) {
+        if (details==value) return;
+        bool follow=!expanded || details.empty();
+        SCROLLINFO scroll{sizeof(scroll),SIF_ALL};
+        if (GetScrollInfo(viewer,SB_VERT,&scroll))
+            follow=follow || scroll.nPos+int(scroll.nPage)>=scroll.nMax-1;
+        DWORD a=0,b=0;
+        SendMessageW(viewer,EM_GETSEL,WPARAM(&a),LPARAM(&b));
+        auto top=SendMessageW(viewer,EM_GETFIRSTVISIBLELINE,0,0);
+        details=value;
+        SendMessageW(viewer,WM_SETREDRAW,FALSE,0);
+        SetWindowTextW(viewer,details.c_str());
+        SendMessageW(viewer,EM_SETSEL,a,b);
+        SendMessageW(viewer,EM_LINESCROLL,0,follow && a==b?100000:top);
+        SendMessageW(viewer,WM_SETREDRAW,TRUE,0);
+        if (!expanded) ShowWindow(viewer,SW_HIDE);
+        InvalidateRect(viewer,nullptr,TRUE);
+    }
     void click(int i) {
-        if (variantPrompt) {
-            if (i==count-2) return finish(0);
-            if (i==count-1) return finish(selectedVariant+1);
-            InvalidateRect(GetDlgItem(window,base+selectedVariant),nullptr,FALSE);
-            selectedVariant=i;
-            InvalidateRect(GetDlgItem(window,base+i),nullptr,FALSE);
+        if (task) {
+            if (!i) { expanded=!expanded; refreshTask(true); }
+            else if (done) finish(1);
+            else if (cancel && !stopping) {
+                try {cancel(); stopping=true;}
+                catch (const std::exception& e) {
+                    setDetails(details+wide(e.what())+L"\r\n");
+                    expanded=true;
+                    refreshTask(true);
+                    return;
+                }
+                refreshTask();
+            }
             return;
         }
+        if (dependencyPrompt()) return pickDep(i);
         if (!closePrompt) return finish(offset+i+1);
         if (i==CancelClose || i==Dismiss) return finish(0);
         if (i==ApplyClose) return finish(exitSelected?2:1);
@@ -216,7 +447,7 @@ struct Popup {
             InvalidateRect(GetDlgItem(window,base+index),nullptr,FALSE);
     }
     void finish(int result) {
-        if (closing) return;
+        if (closing || (task && !done)) return;
         closing=true;
         EndDialog(window,result);
     }
@@ -241,8 +472,17 @@ struct Popup {
         const int corner=px(tray?18:24);
         SetWindowRgn(hwnd,CreateRoundRectRgn(0,0,px(width)+1,px(height)+1,corner,corner),TRUE);
         auto module=GetModuleHandleW(nullptr);
-        initialFocus=variantPrompt?selectedVariant:confirm?1:0;
-        if (!menu() && !closePrompt && !variantPrompt) {
+        initialFocus=dependencyPrompt()?(fixed()?applyDeps:depStart):confirm?1:0;
+        if (task) {
+            face=font(px(14),400,language);
+            paper=CreateSolidBrush(rgb(Palette{dark}.paper));
+            viewer=CreateWindowExW(0,L"EDIT",details.c_str(),WS_CHILD|WS_TABSTOP|ES_MULTILINE|ES_READONLY|
+                WS_VSCROLL,0,0,0,0,hwnd,nullptr,module,nullptr);
+            SendMessageW(viewer,WM_SETFONT,WPARAM(face),TRUE);
+            SetWindowSubclass(viewer,editMenu,1,language+(dark?4:0));
+            if (poll) SetTimer(hwnd,2,120,nullptr);
+        }
+        if (!task && !menu() && !closePrompt && !dependencyPrompt()) {
             face=font(px(15),400,language);
             paper=CreateSolidBrush(rgb(Palette{dark}.paper));
             Text text;
@@ -263,6 +503,7 @@ struct Popup {
                 px(b.x),px(b.y),px(b.w),px(b.y+b.h)-px(b.y),hwnd,HMENU(INT_PTR(b.id)),module,nullptr);
             SetWindowSubclass(child,hoverButton,1,0);
             SetWindowSubclass(child,keys,2,DWORD_PTR(this));
+            if (!b.enabled) EnableWindow(child,FALSE);
         }
     }
     static INT_PTR CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
@@ -276,6 +517,9 @@ struct Popup {
         if (!self) return FALSE;
         auto& p=*self;
         switch (msg) {
+        case WM_TIMER:
+            if (w==2 && p.task && !p.done && p.poll) p.poll();
+            return TRUE;
         case WM_WINDOWPOSCHANGED:
             if (!p.preview && (reinterpret_cast<WINDOWPOS*>(l)->flags&SWP_SHOWWINDOW))
                 PostMessageW(hwnd,WM_APP+1,0,0);
@@ -306,7 +550,16 @@ struct Popup {
         case WM_PAINT: {
             PAINTSTRUCT paint{};
             auto dc=BeginPaint(hwnd,&paint);
-            p.paint({dc,p.dpi,p.language,{p.dark}});
+            if (p.task) {
+                auto mem=CreateCompatibleDC(dc);
+                auto bmp=CreateCompatibleBitmap(dc,p.px(p.width),p.px(p.height));
+                auto old=SelectObject(mem,bmp);
+                p.paint({mem,p.dpi,p.language,{p.dark}});
+                BitBlt(dc,0,0,p.px(p.width),p.px(p.height),mem,0,0,SRCCOPY);
+                SelectObject(mem,old);
+                DeleteObject(bmp);
+                DeleteDC(mem);
+            } else p.paint({dc,p.dpi,p.language,{p.dark}});
             EndPaint(hwnd,&paint);
             return TRUE;
         }
@@ -337,13 +590,45 @@ struct Popup {
             press(ToTray);
             ok=ok && !remember && !exitSelected && row(ToTray).style==ChoiceOn;
         }
-        if (variantPrompt) {
-            int initial=selectedVariant;
-            for (int i=0;i<count-2;++i) {
-                SendMessageW(GetDlgItem(dialog,base+i),BM_CLICK,0,0);
-                ok=ok && selectedVariant==i && row(i).style==ChoiceOn && !closing;
+        if (task) {
+            auto press=[&](int i){SendMessageW(GetDlgItem(dialog,base+i),BM_CLICK,0,0);};
+            press(0);
+            ok=ok && expanded && content(viewer)==details;
+            auto original=details;
+            setDetails(original+L"uv pip check\r\n");
+            ok=ok && content(viewer)==details;
+            setDetails(original);
+            press(0);
+            finish(0);
+            ok=ok && !expanded && !closing;
+            press(1);
+            ok=ok && stopping && !IsWindowEnabled(GetDlgItem(dialog,base+1));
+            stopping=false;
+            done=true;
+            refreshTask();
+            ok=ok && IsWindowEnabled(GetDlgItem(dialog,base+1));
+            done=false;
+            taskLabels();
+        }
+        if (dependencyPrompt()) {
+            auto initial=selection;
+            auto press=[&](int i){SendMessageW(GetDlgItem(dialog,base+i),BM_CLICK,0,0);};
+            ok=ok && dependencyDetails().find(deps.front().name)!=Text::npos;
+            if (!fixed()) {
+                press(minDeps());
+                ok=ok && selection==L"ort-only" && !includes(L"openvino-telemetry",selection);
+                press(allDeps());
+                ok=ok && selection==L"cuda" && includes(L"flatbuffers",selection) &&
+                    includes(L"openvino-telemetry",selection) && !includes(L"onnxruntime",selection);
+                press(depStart);
+                ok=ok && selection==L"cpu";
+                press(depStart);
+                ok=ok && selection==L"ov-only" && !includes(L"flatbuffers",selection);
+                press(depStart+1);
+                press(depStart+2);
+                ok=ok && selection==L"cuda-only" && !closing;
             }
-            selectedVariant=initial;
+            selection=initial;
         }
         DestroyWindow(dialog);
         return ok;
