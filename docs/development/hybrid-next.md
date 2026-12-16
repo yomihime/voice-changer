@@ -118,7 +118,7 @@ python -I -B scripts/diagnose_beatrice.py MODEL_DIR input.wav --ov-device GPU.0 
 
 ### AMD GPU（試験提供）
 
-1.15 開発版では、Server が許可したときだけ Worker が [MIGraphX とデバイスを検出](https://github.com/yomihime/voice-changer-hybrid/blob/55e1e300f71112bca524f74ffe871d8e1dca02ed/rocm.py)する。既定 GPU での専用セッションのみが対象。段ごとの `stageOptions` で `r` を提示し、`mix-r-o-o` は内容特徴量だけを ROCm、残りを ORT CPU で実行する。`mix-r-r-r` は全段を指定する。変換の初期化時に各対象段の割り当てを検証し、全演算が CPU に回った場合は失敗として扱う。実機での検証は未実施。NPU と同様、検出だけで正式対応とはしない。
+Server が許可したときだけ Worker が [MIGraphX とデバイスを検出](https://github.com/yomihime/voice-changer-hybrid/blob/2b3b6dd670cd4fcae7ee6ad168d1feee98e74395/rocm.py)する。先頭の対応 GPU を選び、専用セッションに割り当てる。プラグインの登録とデバイスの選択は独立して行う。段ごとの `stageOptions` で `r` を提示し、`mix-r-o-o` は内容特徴量だけを ROCm、残りを ORT CPU で実行する。`mix-r-r-r` は全段を指定する。変換の初期化時に各対象段の割り当てを検証し、全演算が CPU に回った場合は失敗として扱う。実機での検証は未実施。NPU と同様、検出だけで正式対応とはしない。
 
 [ONNX Runtime 1.23 で従来の ROCm EP が削除された](https://onnxruntime.ai/docs/execution-providers/ROCm-ExecutionProvider.html)ため、RVC の ONNX モデルは [MIGraphX](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/inference/onnxruntime.html) を第一候補とする。[Windows 版 PyTorch の対応表](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/windows/windows_compatibility.html)だけでは ONNX モデルの実行可否は判断できない。
 
