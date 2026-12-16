@@ -26,6 +26,10 @@ Windows 原生版还可以单独清理 GPU 缓存，清理后首次推理可能�
 局域网客户端可以选择已登记的音色。导入、编辑和删除模型需要在运行 Server 的电脑上打开 Client，通过本机连接操作。
 
 <a id="shared-lan"></a>
+## ROCm（实验性）
+
+仅用于 Hybrid 的 RVC 独占会话。单独准备好 MIGraphX 环境，在 Server 允许 ROCm，再到 Client 高级设置按阶段选择。检测不到兼容 GPU 时不可选。尚未在 AMD 显卡上验证。[诊断步骤](https://github.com/yomihime/voice-changer-hybrid/blob/2b3b6dd670cd4fcae7ee6ad168d1feee98e74395/BUILD.md#rocm)
+
 ## 多个客户端共用一个 Hybrid Worker
 
 使用支持共享的 Hybrid RVC 配置时，每个人都能单独选音色、调参数和清理自己的缓冲。配置兼容时，Worker 可以复用内容特征提取和音高估计模型，减少重复加载。

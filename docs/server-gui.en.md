@@ -26,6 +26,10 @@ This setup uses the client’s audio devices. Controlling audio devices on the s
 Over LAN you can select an existing voice. To import, edit or remove models, open Client on the server PC and connect locally.
 
 <a id="shared-lan"></a>
+## ROCm (experimental)
+
+For dedicated Hybrid RVC sessions, prepare a separate MIGraphX environment and allow ROCm in Server. Select the stages in Client advanced settings. The option requires a detected GPU. AMD hardware testing is pending. [Diagnostics](https://github.com/yomihime/voice-changer-hybrid/blob/2b3b6dd670cd4fcae7ee6ad168d1feee98e74395/BUILD.md#rocm)
+
 ## Share one Hybrid Worker across clients
 
 With a compatible Hybrid RVC configuration, each user can choose a voice, adjust settings and clear their own buffer. When settings match, the Worker can reuse the content and pitch models instead of loading a copy for each user.

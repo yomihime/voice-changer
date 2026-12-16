@@ -30,6 +30,10 @@ Windows 版では GPU キャッシュを別に削除できます。削除後は�
 LAN 経由では登録済みの声を選べます。モデルの追加・編集・削除は、サーバーと同じ PC で Client をローカル接続して行ってください。
 
 <a id="shared-lan"></a>
+## ROCm（試験対応）
+
+Hybrid の RVC 専用セッションで使えます。対応する MIGraphX 環境を別途用意し、Server で ROCm を許可してから、Client の詳細設定で対象の段を選びます。GPU が検出されない場合は選択できません。AMD 実機での動作は未確認です。[診断手順](https://github.com/yomihime/voice-changer-hybrid/blob/2b3b6dd670cd4fcae7ee6ad168d1feee98e74395/BUILD.md#rocm)
+
 ## 複数の Client で 1 つの Hybrid Worker を共有する
 
 共有に対応した Hybrid の RVC 設定では、各自で声を選び、パラメーターを調整し、自分のバッファーだけをクリアできます。設定に互換性があれば、Worker は特徴抽出と音高推定のモデルを共有して、重複した読み込みを減らします。
