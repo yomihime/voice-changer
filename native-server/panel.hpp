@@ -7,7 +7,7 @@
 
 namespace vc {
 enum Action {
-    Panel=1, Components, Logs, Settings, About, Lan, Sharing, Policy,
+    Panel=1, Components, Logs, Settings, About, Lan, Sharing, Policy, Storage,
     Toggle=10, Retry, WorkerStop, Restart, Refresh, Folder, GoComponents,
     PythonFile, PythonDownload, PythonLocal, Install, Rollback, SelectEngine,
     RemoveEngine, Import, Export, Fetch, Uv, Weight, Network, Save, Language,
@@ -18,7 +18,8 @@ enum Action {
     SaveLan, RevertLan, CopyAddress, CopyPair, RotatePair, DisconnectLan, GoLan, Certificate,
     QuickLanguage, SharedLimit, SharedLan, SharedStop, SharedLast=SharedStop+4,
     VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm, WarmCpu, WarmCuda, WarmAll, CudaGraph, ShareLoad, AccentChoice, AccentLast=AccentChoice+accentCount-1,
-    Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue, Converter
+    Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue, Converter,
+    ScanStorage, CleanSafe, CleanDownloads, CleanUnused, CleanGpu
 };
 enum class CloseAction { Ask, Tray, Exit };
 inline const Args languages{L"简体中文",L"日本語",L"English"};
@@ -111,7 +112,16 @@ struct App {
             return tr(L"正在加载推理引擎",L"エンジンを読込中",L"Loading engine");
         return {};
     }
-    Json state, doctor, engines, packages, net, scratch;
+    Json state, doctor, engines, packages, net, scratch, storage;
+    static Text amount(const Json& size) {
+        if (!size.is_number()) return L"—";
+        double mib=size.get<double>()/1048576.0;
+        wchar_t value[48]{};
+        if (mib>0 && mib<0.1) return L"< 0.1 MiB";
+        if (mib>=1024) swprintf_s(value,L"%.2f GiB",mib/1024);
+        else swprintf_s(value,L"%.1f MiB",mib);
+        return value;
+    }
     Json lan;
     Text lanIp;
     HybridLaunch inference;
@@ -144,6 +154,12 @@ struct App {
         switch (id) {
         case Panel: return tr(L"服务面板",L"サーバー",L"Server");
         case Components: return tr(L"组件",L"構成",L"Components");
+        case Storage: return tr(L"存储管理",L"ストレージ",L"Storage");
+        case ScanStorage: return tr(L"重新扫描",L"再スキャン",L"Scan again");
+        case CleanSafe: return tr(L"安全清理",L"まとめて削除",L"Safe cleanup");
+        case CleanDownloads: return tr(L"下载缓存",L"ダウンロード",L"Downloads");
+        case CleanUnused: return tr(L"过期组件",L"未使用の構成",L"Unused versions");
+        case CleanGpu: return tr(L"GPU 缓存",L"GPU キャッシュ",L"GPU cache");
         case Logs: return tr(L"日志",L"ログ",L"Logs");
         case Settings: return tr(L"设置",L"設定",L"Settings");
         case About: return tr(L"关于",L"製品情報",L"About");

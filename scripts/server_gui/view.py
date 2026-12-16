@@ -619,6 +619,8 @@ class ServerWindowView(FramelessMainWindow):
         return output
 
     def _components(self, column, header):
+        self.storage_button = self._caption(PushButton("存储管理"))
+        header.addWidget(self.storage_button)
         self.scan_button = self._caption(PushButton(Icon.SYNC, "重新扫描"))
         header.addWidget(self.scan_button)
         active = panel()

@@ -884,6 +884,14 @@ int exercise(App& app, const fs::path& output) {
         if (!render(L"install-details",task.width,task.height,[&](Surface s){task.paint(s,true);})) return 82;
         app.page=Components;
         if (!render(L"engine-options",900,600,[&](Surface s){app.layout(s,900,600,true);})) return 84;
+        if (!app.buttons.count(Storage)) return 110;
+        app.page=Storage;
+        app.storage={{"total",9000000000LL},{"bytes",{{"envs",7000000000LL},{"models",240000000}}},
+            {"counts",{{"safe",4},{"unused",2},{"downloads",2},{"gpu",0}}},
+            {"reclaimable",{{"safe",100000000},{"unused",40000000},{"downloads",60000000},{"gpu",0}}}};
+        if (!render(L"storage",900,600,[&](Surface s){app.layout(s,900,600,true);}) ||
+            !app.buttons.count(CleanSafe) || app.buttons.at(CleanGpu).enabled) return 111;
+        app.storage=nullptr;
         app.page=Policy;
         auto plan=recipeFixture();
         Popup choice(scale,lang,night);

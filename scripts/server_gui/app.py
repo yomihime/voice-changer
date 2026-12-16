@@ -202,6 +202,7 @@ class ServerWindow(ServerWindowView):
             self.folder_button.clicked.connect(lambda: self._choose_package(True))
             self.install_button.clicked.connect(lambda: self._change_component(False))
             self.rollback_button.clicked.connect(lambda: self._change_component(True))
+            self.storage_button.clicked.connect(self._storage)
             self.engine_combo.currentIndexChanged.connect(self._update_controls)
             self.select_engine_button.clicked.connect(self._select_engine)
             self.profile_combo.currentIndexChanged.connect(self._update_controls)
@@ -737,6 +738,25 @@ class ServerWindow(ServerWindowView):
             return status
         return row
 
+    def _storage(self):
+        if not self.storage_button.isEnabled():
+            return
+        storage = launcher_module("storage")
+
+        def preview(report):
+            self._update_controls()
+            detail = Message("服务数据 {0} MiB，预计可释放 {1} MiB。\n仅清理下载缓存和过期组件。保留模型、设置、回滚版本及 GPU 缓存。离线重装可能需要重新下载。",
+                             round(report["total"] / 1048576, 1),
+                             round(report["reclaimable"]["safe"] / 1048576, 1))
+            if not report["counts"]["safe"]:
+                self.outcome.show()
+                self.outcome.setText(self.translated(detail))
+            elif self._confirm("存储管理", detail, "安全清理", self.storage_button):
+                self._component_job(lambda: storage.manage(self.data_root, report["token"]),
+                                    "正在清理…", "清理完成")
+
+        self._submit(lambda: storage.manage(self.data_root), preview, operation="check")
+
     def _change_component(self, rollback):
         vcctl = launcher_module("vcctl")
         button = self.rollback_button if rollback else self.install_button
@@ -1240,6 +1260,7 @@ class ServerWindow(ServerWindowView):
         package = self.package_combo.currentData()
         self.install_button.setEnabled(available and can_check and _installable(package))
         self.rollback_button.setEnabled(bool(available and can_check and self._rollback_target().get("can_rollback")))
+        self.storage_button.setEnabled(available and can_check)
         multiple = self.engine_combo.count() > 1
         self.engine_combo.setVisible(multiple)
         self.engine_combo.setEnabled(available)

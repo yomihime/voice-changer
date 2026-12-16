@@ -877,6 +877,37 @@ def _extract(source, folder, size):
     (folder / INDEX).write_bytes(source.index)
 
 
+def _share_wheels(folder, binding, plugin):
+    """Only link immutable wheels of a newly staged plugin, never installed Python files."""
+    if binding.get("mode") != "wheels" or not (plugin / "wheels").is_dir():
+        return
+    raw = _read(folder / "wheels.json")
+    if not raw or sha256(raw).hexdigest() != binding.get("wheels_sha256"):
+        return
+    index = _json(raw)
+    requested = _json(_read(plugin.parent / INDEX))
+    _plain(folder / "wheels")
+    for path in (plugin / "wheels").iterdir():
+        name = "wheels/" + path.name
+        record = requested.get(name)
+        if not record or index.get(name) != record:
+            continue
+        source = folder / name
+        temp = path.with_suffix(".link")
+        try:
+            _plain(source)
+            with source.open("rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != record["sha256"]:
+                    continue
+            os.link(source, temp)
+        except OSError:
+            continue
+        try:
+            temp.replace(path)
+        except OSError:
+            temp.unlink()
+
+
 def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, uv, report=None):
     spec = manifest["runtime"]
     selected = plan_dict.get("runtime")
@@ -891,6 +922,7 @@ def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, 
         if report:
             report("reuse", "Verifying installed environment")
         _environment(data, selected, verify=True)
+        _share_wheels(data / "envs" / selected["id"], selected, plugin)
         return selected
 
     folder = _candidate(data, "envs", staging)

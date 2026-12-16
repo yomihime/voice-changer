@@ -208,6 +208,13 @@ MESSAGES = {
     "安装插件…": ("インストール…", "Install plugin…"),
     "更新插件…": ("更新…", "Update plugin…"),
     "回退版本…": ("前の版に戻す…", "Roll back…"),
+    "存储管理": ("ストレージ", "Storage"),
+    "安全清理": ("まとめて削除", "Safe cleanup"),
+    "正在清理…": ("削除中…", "Cleaning up…"),
+    "清理完成": ("削除しました", "Cleanup complete"),
+    "服务数据 {0} MiB，预计可释放 {1} MiB。\n仅清理下载缓存和过期组件。保留模型、设置、回滚版本及 GPU 缓存。离线重装可能需要重新下载。": (
+        "サーバーデータ {0} MiB、解放可能な容量 {1} MiB。\nダウンロードキャッシュと未使用の構成のみ削除します。モデル、設定、復元用の版と GPU キャッシュは保持します。再インストール時に再取得が必要な場合があります。",
+        "Server data {0} MiB, estimated savings {1} MiB.\nOnly downloads and unused components are removed. Models, settings, rollback versions and GPU cache are kept. Reinstalling may require downloading files again."),
     "插件不含模型和预训练权重。仅启动 Host 时无需安装插件。": (
         "モデルと事前学習済みの重みは別途用意してください。Host 単体ならプラグインは不要です。",
         "Models and pretrained weights are separate. Host can run without a plugin.",

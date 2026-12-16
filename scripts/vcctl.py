@@ -537,6 +537,9 @@ def _parser():
         return [commands.add_parser(key, parents=[common]) for key in action.split()]
 
     command("version")
+    _, clean = command("storage", "scan clean")
+    clean.add_argument("--token", required=True, help="Use the token from the latest storage scan")
+    clean.add_argument("--scope", choices=("safe", "downloads", "unused", "gpu"), default="safe")
     _, settings = command("settings", "get set")
     _, network, *actions = command("lan", "get set pair rotate disconnect")
     for sub in (network, settings):
@@ -709,6 +712,13 @@ def _execute(args):
     if args.group == "version":
         return _result(True, "OK", launcher_api=1, worker_ipc=1, runtime=sys.version.split()[0])
     data = args.data_dir.resolve() if args.data_dir else data_root(ROOT)
+    if args.group == "storage":
+        if __package__:
+            from . import storage
+        else:
+            import storage
+        report = storage.manage(data, getattr(args, "token", None), getattr(args, "scope", "safe"))
+        return _result(True, "OK", storage=report)
     if args.group == "engines":
         if args.action == "dependencies":
             if __package__:

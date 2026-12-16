@@ -197,13 +197,50 @@ inline void App::draw(Surface s, int width, int height) {
         if (hybrid)
             button(GoPolicy,x+w-230,359,209,Soft,true,name(Policy));
         card(424,bottom-424);
-        heading(436,tr(L"权重与离线迁移",L"重みとオフライン移行",L"Weights and offline transfer"));
+        heading(436,tr(L"权重与离线迁移",L"重みとオフライン移行",L"Weights and offline transfer"),w-210);
+        button(Storage,x+w-169,432,148,Soft,available);
         const bool missingWeights=hybrid && !get(doctor,"missing_resources").empty();
         button(Weight,x+20,475,149,missingWeights?Soft:Outline,available && !get(comp,"resources").empty(),
                missingWeights?tr(L"补齐权重",L"重みを追加",L"Add weights"):name(Weight));
         button(Import,x+w-326,475,147,Outline,available);
         button(Export,x+w-169,475,148,Outline,available && !engines.empty());
         if (bottom >= 560) desc(524,tr(L"离线包不包含个人模型和设置。",L"個人のモデルと設定は含まれません。",L"Bundles exclude personal models and settings."));
+    }
+    if (page == Storage) {
+        const auto& sizes=get(storage,"bytes");
+        const auto& free=get(storage,"reclaimable");
+        const auto& counts=get(storage,"counts");
+        auto size=[&](const char* key) { return sizes.is_object()?amount(sizes.value(key,0.0)):Text(L"—"); };
+        card(84,191);
+        heading(98,tr(L"服务数据",L"サーバーデータ",L"Server data")+L"    "+amount(get(storage,"total")),w-355);
+        button(GoComponents,x+w-316,99,138,Outline,!busy(),name(Components));
+        button(ScanStorage,x+w-169,99,148,Soft,available);
+        auto metric=[&](int row,int col,Text label,const char* key) {
+            int left=x+22+col*(w-40)/2, span=(w-40)/2-16;
+            s.label(left,148+row*36,span-112,30,label,p.muted);
+            s.label(left+span-112,148+row*36,112,30,size(key),p.ink,15,600,DT_RIGHT);
+        };
+        metric(0,0,tr(L"运行环境",L"実行環境",L"Environments"),"envs");
+        metric(0,1,tr(L"引擎",L"エンジン",L"Engines"),"plugins");
+        metric(1,0,tr(L"公共权重",L"共通の重み",L"Shared weights"),"resources");
+        metric(1,1,tr(L"模型库",L"モデル",L"Models"),"models");
+        metric(2,0,tr(L"工具",L"ツール",L"Tools"),"tools");
+        metric(2,1,tr(L"其他缓存",L"その他のキャッシュ",L"Other cache"),"cache");
+        card(289,bottom-289);
+        heading(301,tr(L"预计可释放",L"解放できる容量",L"Reclaimable")+L"    "+amount(get(free,"safe")),w-204);
+        button(CleanSafe,x+w-169,301,148,Primary,available && get(counts,"safe")>0);
+        auto option=[&](int y,int id,const char* key){
+            s.label(x+22,y,w-348,34,name(id),p.ink,16,550);
+            s.label(x+w-314,y,135,34,amount(get(free,key)),p.muted,15,500,DT_RIGHT);
+            button(id,x+w-156,y,135,Outline,available && get(counts,key)>0,tr(L"清理",L"削除",L"Clean"));
+        };
+        option(353,CleanDownloads,"downloads");
+        option(396,CleanUnused,"unused");
+        option(439,CleanGpu,"gpu");
+        desc(481,tr(L"安全清理保留模型、回滚版本和 GPU 缓存。",L"一括削除ではモデル・復元用の版・GPU キャッシュを保持します。",
+                    L"Safe cleanup keeps models, rollback versions and GPU cache."));
+        if (get(storage,"skipped")>0)
+            desc(510,tr(L"已跳过无法确认来源的目录。",L"確認できないフォルダーは保持しました。",L"Unverified folders were skipped."));
     }
     if (page == Lan) {
         auto& running=get(state,"lan");
