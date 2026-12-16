@@ -6,17 +6,26 @@ Extract the Windows x64 desktop ZIP to a writable folder and open `Start.bat`. C
 
 ## Prepare Server
 
-1. Set up Python and uv under Components. Start each download yourself.
-2. Choose RVC Hybrid and install the dependencies you need. You can also import a complete local ZIP.
-3. For RVC, add the ContentVec 500 and RMVPE weights. Start the service and wait until it is ready.
+1. Set up Python and uv in Components. You choose when to start each download.
+2. Choose **Get engine**, download **RVC Hybrid**, then use **Install ZIP**. To add packages later, open **Dependencies** and select the installed engine.
+3. For RVC, add the ContentVec 500 and RMVPE weights. Skip this step if you only use Beatrice.
+
+<a id="pth"></a>
+### Prepare for your model
+
+| Model file | Before starting the service |
+| --- | --- |
+| RVC v2 PTH | Choose **Components → PTH converter**. A ✓ means a conversion environment is already available. |
+| Compatible RVC v2 ONNX | Skip the converter. |
+| [Beatrice V2 rc.0 ZIP](hybrid.en.md#beatrice) | Install OpenVINO and start with CPU inference. |
+
+The standalone converter downloads up to 149 MiB of CPU packages. Hybrid creates an ONNX copy during import and keeps your PTH and optional index. You can use it without installing Legacy or Official.
 
 ## Set up Client
 
-1. Import a trusted RVC v2 PTH or ONNX model or a [Beatrice V2 rc.0 ZIP](hybrid.en.md#beatrice). If you lack a PTH conversion environment, use a compatible ONNX file.
+1. Start the service in Server. Once it is ready, use Client on the same PC to import a model you have permission to use.
 2. Choose your voice, microphone and main output. Use headphones for monitoring.
 3. Start conversion. If audio drops out, [adjust the block size or device](hybrid.en.md).
-
-**Using a PTH file**　Hybrid keeps the original PTH and optional index and creates an ONNX copy on first conversion. For the desktop build, install VCC Legacy or RVC Official and its dependencies on the server PC for conversion. Select Hybrid again and restart the service. You can skip this step with compatible ONNX files.
 
 **Connecting to another PC**　Choose an existing voice. Import models locally on the server PC.
 

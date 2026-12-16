@@ -990,7 +990,7 @@ int mainWindow(HINSTANCE instance, int show) {
     desktop::Instance guard;
     App app;
     app.bin=app.cli.root=app.desktopApp.root;
-    app.appVersion=wide(product::appVersion(app.bin,"server"));
+    app.release=product::appRelease(app.bin,"server");
     int count=0, port=0;
     auto args=CommandLineToArgvW(GetCommandLineW(),&count);
     fs::path render;

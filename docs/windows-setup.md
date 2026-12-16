@@ -6,22 +6,33 @@
 
 Windows x64 では `voice-changer-desktop-<version>-windows-x64.zip` を書き込み可能な場所に展開し、`Start.bat` を開きます。すでにサーバーがある場合は [クライアント単体](desktop-updates.md) でも使えます。
 
+Client と Server はシステムの言語に合わせて起動します。日本語・簡体字中国語・英語以外の場合は日本語になります。言語、明るさ、配色は各アプリの「設定」で変更でき、次回も引き継がれます。
+
 <a id="offline-launcher"></a>
 <a id="voice-changer-server-gui"></a>
 <a id="hybrid-のオフライン導入"></a>
 ### Server で準備する
 
-1. 「構成」で Python と uv を用意します。ダウンロードは自分で開始します。
-2. エンジンを選びます。初めてなら **RVC Hybrid** を選び、不足する依存関係を導入します。手元に完全版 ZIP がある場合は「ZIP から導入」を使えます。
-3. Hybrid で RVC を使う場合は「重みを追加」で ContentVec 500 と RMVPE を用意し、サービスを起動します。進捗表示が消え、準備完了になるまで待ちます。
+1. 「構成」で Python と uv を用意します。ファイルの取得は手動です。
+2. 「エンジンを取得」で **RVC Hybrid** を選び、「ZIP から導入」でインストールします。足りないパッケージは「依存関係を導入」から後で追加できます。
+3. RVC を使う場合は ContentVec 500 と RMVPE の重みを用意します。Beatrice だけなら不要です。
+
+<a id="pth"></a>
+### モデルに合わせて選ぶ
+
+| 手元のファイル | サービスを起動する前に |
+| --- | --- |
+| RVC v2 PTH | 「構成」→「PTH 変換」を選びます。✓ が付いていればそのまま使えます。 |
+| 対応する RVC v2 ONNX | 変換環境は不要です。 |
+| [Beatrice V2 rc.0 ZIP](hybrid.md#beatrice) | 初めてなら OpenVINO を導入し、CPU を選びます。 |
+
+PTH 変換を追加すると CPU 用パッケージを最大約 149 MiB 取得します。Legacy や Official の導入は不要です。Hybrid は登録時に ONNX を作成し、元の PTH と任意の index を残します。
 
 ### Client で試す
 
-1. 「モデル管理」で信頼できる RVC v2 の PTH または ONNX、または [Beatrice V2 rc.0 の ZIP](hybrid.md#beatrice) を登録します。PTH の変換環境がない場合は対応する ONNX を使ってください。
+1. Server でサービスを起動します。準備ができたら、同じ PC の Client で「モデル管理」を開き、利用許可のあるモデルを登録します。
 2. 変声する声を選び、マイクと出力先を指定します。自分の声を確認するにはモニターにヘッドホンを選びます。
 3. 変声を開始します。音が途切れる場合は [速度と音質を調整](hybrid.md) してください。
-
-**PTH を使う場合**　Hybrid は元の PTH と任意の index を残し、初回に ONNX を生成します。デスクトップ版では変換用に VCC Legacy または RVC Official とその依存関係を Server に導入し、Hybrid を選び直してサービスを再起動します。対応する ONNX を直接使う場合はこの作業は不要です。
 
 **別の PC に接続する場合**　登録済みの声を選びます。モデルの登録はサーバー側の PC で行います。
 

@@ -60,6 +60,11 @@ inline void App::draw(Surface s, int width, int height) {
     const Text runtimeName=hybrid?variantName(hybridVariant()):Text{};
     bool available = ready && !locked();
     bool missing = !ready || repairing;
+    const bool needsUv = ready && get(doctor,"uv_ready")==false;
+    const bool pthReady = get(doctor,"pth_export")==true;
+    const bool needsEngine = field(comp,"version").empty();
+    const bool needsWeights = !get(doctor,"missing_resources").empty();
+    const bool guide = !live && !host.alive() && (!ready || needsEngine || needsWeights);
     if (page == Panel) {
         card(84,147);
         s.box(x+23,107,52,52,p.tint,14);
@@ -92,6 +97,29 @@ inline void App::draw(Surface s, int width, int height) {
              hybrid ? hybridNote() :
              tr(L"在客户端选择模型、设备和音频路由。",L"モデルと音声デバイスはクライアントで選択します。",L"Choose models and audio devices in the client."));
         }
+        if (guide) {
+            int step = !ready || (needsEngine && needsUv) ? 0 : needsEngine ? 1 : 2;
+            card(247,161);
+            heading(259,tr(L"初次设置",L"初期設定",L"Getting started"));
+            const Text steps[] = {
+                tr(L"配置 Python 和 uv",L"Python と uv を用意",L"Set up Python and uv"),
+                tr(L"获取引擎并安装依赖",L"エンジンと依存関係を導入",L"Get an engine and install dependencies"),
+                tr(L"补齐权重并启动服务",L"重みを取得して起動",L"Get weights and start the service"),
+                tr(L"在客户端导入模型，选择设备并开始变声",L"クライアントでモデルと機器を選んで変換",L"Import a model and start conversion in Client")
+            };
+            for (int i=0;i<4;++i) {
+                int y=295+i*26;
+                auto color=i==step?p.accent:i<step?p.green:p.muted;
+                s.label(x+22,y,30,25,i<step?L"✓":std::to_wstring(i+1),color,15,650);
+                s.label(x+54,y,w-76,25,steps[i],i==step?p.ink:p.muted,15,i==step?600:400);
+            }
+            card(424,bottom-424);
+            heading(440,!ready?name(PythonDownload):step==0?name(Uv):step==1?name(GetEngine):name(Weight),w-213);
+            desc(477,step==0?tr(L"也可以选择本机环境。",L"既存の環境も選択できます。",L"You can also use local files."):
+                 step==1?tr(L"建议从 RVC Hybrid 开始。",L"まずは RVC Hybrid がおすすめです。",L"We recommend RVC Hybrid."):
+                 tr(L"仅在确认后下载所需文件。",L"確認後に必要なものだけ取得します。",L"Downloads start only after confirmation."),w-213);
+            button(GoComponents,x+w-174,451,151,Primary,!busy(),name(Components));
+        } else {
         card(247,161);
         auto& worker = get(state,"worker");
         auto& model = get(state,"model");
@@ -125,6 +153,7 @@ inline void App::draw(Surface s, int width, int height) {
             tr(L"未完成本机检查",L"ローカル確認待ち",L"Local checks pending"),w-210);
         button(GoComponents,x+w-174,451,151,Soft,true,name(Components));
         if (bottom >= 555) desc(516,field(doctor,"data_dir",cli.root.native()));
+        }
     }
     if (page == Components) {
         card(84,132);
@@ -137,9 +166,12 @@ inline void App::draw(Surface s, int width, int height) {
             button(PythonDownload,x+338,160,151,Outline,!locked());
             button(Network,x+w-139,160,118,Soft,!busy(),name(Settings));
         } else {
-            desc(130,field(doctor,"runtime"),w-201);
+            desc(130,needsUv?tr(L"安装依赖或 PTH 转换器前，请先配置 uv。",L"依存関係や PTH 変換の導入には uv が必要です。",
+                               L"Set up uv before installing dependencies or PTH conversion."):field(doctor,"runtime"),w-201);
             button(Repair,x+20,164,144,Outline,!locked(),tr(L"修复 Python",L"Python を修復",L"Repair Python"));
-            button(Uv,x+173,164,133,Outline,available);
+            button(Uv,x+173,164,133,needsUv?Primary:Outline,available);
+            button(Converter,x+316,164,163,pthReady?Soft:Outline,available && !pthReady && !needsUv,
+                   pthReady?L"PTH → ONNX  ✓":name(Converter));
             button(Folder,x+w-169,164,148,Outline,!busy());
         }
         card(230,180);
@@ -261,7 +293,8 @@ inline void App::draw(Surface s, int width, int height) {
             s.box(x+18,99,w-36,77,p.nav,12);
             if (largeIcon) DrawIconEx(s.dc,s.px(x+33),s.px(110),largeIcon,s.px(54),s.px(54),0,nullptr,DI_NORMAL);
             s.label(x+103,106,w-143,31,title,p.tone.light,21,650);
-            auto version=appVersion.empty()?tr(L"开发版",L"開発版",L"Development build"):L"v"+appVersion;
+            auto version=release.version.empty()?tr(L"开发版",L"開発版",L"Development build"):L"v"+wide(release.version);
+            if (!release.date.empty()) version+=L"   ·   "+wide(release.date);
             s.label(x+103,137,w-143,26,version+L"   ·   Windows x64   ·   Win32",0xffffff,14);
             const int tab=(w-52)/3;
             int pos=x+18;

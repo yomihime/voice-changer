@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <wincrypt.h>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -21,7 +22,21 @@ inline std::string version(const std::string& value) {
     if (pos<value.size() && (pos+1==value.size() || (value[pos]!='-' && value[pos]!='+'))) return {};
     return value;
 }
-inline std::string appVersion(const std::filesystem::path& bin,const char* app) {
+struct Release {
+    std::string version, date;
+};
+
+inline std::string localDate(const nlohmann::json& publishedAt) {
+    if (!publishedAt.is_number_integer()) return {};
+    const auto seconds=publishedAt.get<__time64_t>();
+    std::tm local{};
+    char date[11]{};
+    if (seconds<=0 || _localtime64_s(&local,&seconds)!=0 ||
+        !std::strftime(date,sizeof date,"%Y-%m-%d",&local)) return {};
+    return date;
+}
+
+inline Release appRelease(const std::filesystem::path& bin,const char* app) {
     std::ifstream input(bin/"desktop-app.json",std::ios::binary|std::ios::ate);
     auto size=input.tellg();
     if (size<=0 || size>1024*1024) return {};
@@ -37,7 +52,9 @@ inline std::string appVersion(const std::filesystem::path& bin,const char* app) 
         doc=nlohmann::json::parse(bytes,nullptr,false);
     }
     if (!doc.is_object() || doc["app"]!=app || !doc["version"].is_string()) return {};
-    return version(doc["version"].get<std::string>());
+    auto label=version(doc["version"].get<std::string>());
+    if (label.empty()) return {};
+    return {label,localDate(doc["publishedAt"])};
 }
 inline std::string engineName(const std::string& id) {
     if (id=="vcc") return "VCC Legacy";

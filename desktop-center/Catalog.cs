@@ -29,7 +29,6 @@ namespace VoiceChanger {
         public string platform {get;set;}
         public int schema {get;set;}
         public long sequence {get;set;}
-        public long expires {get;set;}
         public Dictionary<string,Item> components {get;set;}
     }
     public class Receipt {
@@ -84,9 +83,8 @@ namespace VoiceChanger {
         public static Index Parse(byte[] bytes) {
             var index=Decode<Index>(bytes);
             if ((index.schema!=1 && index.schema!=2) || index.sequence<1 || index.platform!="windows-x64" ||
-                index.components==null || (index.notes!=null && index.notes.Length>1200) ||
-                index.expires <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-                throw new InvalidDataException("Expired or incompatible release catalog");
+                index.components==null || (index.notes!=null && index.notes.Length>1200))
+                throw new InvalidDataException("Incompatible release catalog");
             foreach (var pair in index.components) {
                 var item=pair.Value;
                 if(index.schema==1)item.sequence=index.sequence;

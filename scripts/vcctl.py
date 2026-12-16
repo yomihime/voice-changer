@@ -130,6 +130,13 @@ def _hybrid_policy(data, plugin, prefs):
 
 
 def _hybrid_exporter(data):
+    if __package__:
+        from . import converter_env
+    else:
+        import converter_env
+    dedicated = converter_env.interpreter(data)
+    if dedicated:
+        return str(dedicated), str((ROOT / "server").resolve())
     # Only use the checkout or a registered local RVC installation. Never
     # accept an executable path from a model, a client or the working directory.
     python = ROOT / ".venv/Scripts/python.exe"
@@ -555,6 +562,8 @@ def _parser():
     export.add_argument("--out", type=Path, required=True)
     restore.add_argument("--package", type=Path, required=True)
     restore.add_argument("--sha256")
+    converter = command("converter", "install")[0]
+    converter.add_argument("--online", action="store_true")
     recipe_plan, recipe_fetch = command("recipes", "plan fetch")
     recipe_plan.add_argument("--choices", action="store_true")
     recipe_fetch.add_argument("--jobs", type=int, choices=(1, 2, 3), default=1)
@@ -586,7 +595,7 @@ def _parser():
     tool_fetch.add_argument("--online", action="store_true")
     for sub in (wheel, tool_plan, tool_install, tool_fetch):
         sub.add_argument("--source", help="Override the saved source for this resource")
-    for sub in (wheel, tool_plan, tool_install, tool_fetch, resource_install, recipe_plan, recipe_fetch):
+    for sub in (wheel, tool_plan, tool_install, tool_fetch, resource_install, recipe_plan, recipe_fetch, converter):
         sub.add_argument("--progress-file", type=Path)
         sub.add_argument("--cancel-file", type=Path)
         sub.add_argument("--proxy", help="HTTP or HTTPS proxy URL (forces proxy-only mode)")
@@ -759,7 +768,7 @@ def _execute(args):
             net.client_options()
             sources.save(data, net)
         return _result(True, "OK", settings=asdict(net))
-    if args.group in ("tools", "packages", "resources", "recipes"):
+    if args.group in ("tools", "packages", "resources", "recipes", "converter"):
         if __package__:
             from . import downloads, download_sources
         else:
@@ -775,6 +784,12 @@ def _execute(args):
             extra = _transfer_options(downloads, args)
             if extra:
                 extra["transfer"].check()
+            if args.group == "converter":
+                if __package__:
+                    from . import converter_env
+                else:
+                    import converter_env
+                return _result(True, "OK", **converter_env.install(data, network, online=args.online, **extra))
             if args.group == "recipes":
                 if __package__:
                     from . import recipes
@@ -833,10 +848,16 @@ def _execute(args):
             active = ""  # A broken registry must not block local package discovery.
         return _result(True, "OK", packages=engines.ordered_packages(packages, active))
     if args.group == "doctor":
+        if __package__:
+            from . import offline_tools
+        else:
+            import offline_tools
+        uv_ready = any(path.is_file() for path in offline_tools.managed_paths(ROOT, data)["uv"])
         component = offline.status(data)
         if component["version"]:
             offline.active(data, verify=not args.quick)
         return _result(True, "OK", verified=bool(component["version"] and not args.quick), data_dir=str(data), component=component,
+                       uv_ready=uv_ready, pth_export=bool(_hybrid_exporter(data)),
                        runtime=sys.executable, **_resource_options(data, component["resources"]),
                        free_bytes=shutil.disk_usage(next(p for p in (data, *data.parents) if p.exists())).free)
     if args.group == "operations":

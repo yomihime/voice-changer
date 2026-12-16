@@ -143,6 +143,18 @@ class Stub {
         with self.assertRaises(InvalidSignature):
             desktop.frozen_vcc(original, self.key)
 
+    def test_legacy_expiry_is_ignored_without_weakening_integrity_checks(self):
+        raw = json.loads((self.base / "2/desktop.json").read_bytes())
+        catalog = json.loads(base64.b64decode(raw["payload"]))
+        catalog.pop("publishedAt", None)
+        for item in catalog["components"].values():
+            item.pop("publishedAt", None)
+        index = self.root / "legacy.json"
+        index.write_bytes(desktop.signed(catalog | {"expires": 1}, self.key))
+        self.apply(2, index=index)
+        self.apply(1, ok=False)
+        self.apply(2, index=index, archive=self.base / "1" / desktop.release_zip(desktop.APP["client"], "1"), ok=False)
+
     def test_catalog_refresh_keeps_app_sequences(self):
         raw = json.loads((self.base / "2/desktop.json").read_bytes())
         catalog = json.loads(base64.b64decode(raw["payload"]))
@@ -173,13 +185,14 @@ class Stub {
 
         for key in desktop.ENGINE_PROFILES:
             engine(first, key, "1.0.0")
-        with patch.dict(os.environ, VC_DESKTOP_NOTES="First", VC_VCC_RELEASE="first"):
+        with patch.dict(os.environ, VC_DESKTOP_NOTES="First", VC_VCC_RELEASE="first", VC_DESKTOP_PUBLISHED_AT="1704067200"):
             desktop.assemble(first, combined=True, config=(None, feed, assets, version, 2))
         original = first / desktop.INDEX
         before = json.loads(original.read_bytes())
         self.assertTrue(before["unsignedAlpha"])
         engine(update, "rvc-hybrid", "1.15.0")
-        with patch.dict(os.environ, VC_DESKTOP_NOTES="Hybrid", VC_DESKTOP_PREVIOUS=str(original)):
+        with patch.dict(os.environ, VC_DESKTOP_NOTES="Hybrid", VC_DESKTOP_PREVIOUS=str(original),
+                        VC_DESKTOP_PUBLISHED_AT="1735689600"):
             with patch.object(desktop, "compile_center", side_effect=AssertionError("unneeded build")):
                 desktop.assemble(update, catalog_only=True, config=(None, feed, assets+"next/", version, 3))
                 with self.assertRaisesRegex(ValueError, "sequence"):
@@ -189,6 +202,14 @@ class Stub {
         for key in ("client", "server", "rvc-official", "vcc"):
             self.assertEqual(before["components"][key], after["components"][key])
         self.assertEqual(after["components"]["rvc-hybrid"]["sequence"], 3)
+        self.assertNotIn("expires", after)
+        self.assertEqual(after["publishedAt"], 1735689600)
+        self.assertEqual(after["components"]["rvc-hybrid"]["publishedAt"], 1735689600)
+        for app in ("client", "server"):
+            item = after["components"][app]
+            self.assertEqual(item["publishedAt"], 1704067200)
+            with zipfile.ZipFile(first / item["name"]) as archive:
+                self.assertEqual(json.loads(archive.read("desktop-app.json"))["publishedAt"], 1704067200)
         self.assertEqual(len(list(update.glob("*.zip"))), 1)
         client = first / desktop.release_zip(desktop.APP["client"], version)
         self.apply(1, archive=client, index=index, ok=False)  # Signed updater never accepts Alpha.
@@ -256,7 +277,7 @@ class Stub {
         raw["payload"] = desktop.b64(b"{}")
         index.write_text(json.dumps(raw))
         self.apply(2, ok=False, index=index)
-        for field, value in (("platform", "other"), ("expires", 0)):
+        for field, value in (("platform", "other"), ("sequence", 0)):
             index.write_bytes(desktop.signed(payload | {field: value}, self.key))
             self.apply(2, ok=False, index=index)
         self.apply(2, ok=False, archive=self.base / "1" / desktop.release_zip(desktop.APP["client"], "1"))

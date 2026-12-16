@@ -240,6 +240,7 @@ def launcher_files(*, native=False):
     for name in (*LICENSES, "third_party/rvc/LICENSE", "scripts/offline.py", "scripts/offline_tools.py", "scripts/vcctl.py",
                  LOCK, offline.HYBRID_LOCK,
                  "scripts/hybrid_profiles.py", "scripts/windows-hybrid-wheels.json",
+                 "scripts/converter_env.py", "scripts/windows-converter-wheels.json",
                  "scripts/engines.py", "scripts/recipes.py", "scripts/windows-cuda-wheels.json", "scripts/bundle.py",
                  "scripts/downloads.py", "scripts/download_sources.py", "scripts/runtime-versions.json", "scripts/lan_control.py",
                  "scripts/server_gui.py", "scripts/server_gui/__init__.py", "scripts/server_gui/app.py",

@@ -1,6 +1,6 @@
-# Windows 版の配布方針案
+# Windows 版の配布方針
 
-[ビルド・署名・復旧](../updates-reference.md) · [利用者向けの選び方](../desktop-updates.md)
+[初回 Alpha の準備](alpha.md) · [ビルド・署名・復旧](../updates-reference.md) · [利用者向けの選び方](../desktop-updates.md)
 
 ## ダウンロード画面
 
@@ -56,7 +56,7 @@ ZIP 名にはバージョンを入れる。OS や CPU に依存する場合は�
 
 ## 何を個別に更新するか
 
-- **[Hybrid](https://github.com/yomihime/voice-changer-hybrid)** は独立したリポジトリで管理する。[変換モジュール](hybrid-next.md)は現リポジトリ内で管理し、RVC の変換コードを同梱する。変換用 Python 環境の個別導入は今後の課題。元の PTH と任意の index は保存し、変換した ONNX は再生成可能な派生ファイルとして扱う。
+- **[Hybrid](https://github.com/yomihime/voice-changer-hybrid)** は独立したリポジトリで管理する。[変換モジュール](hybrid-next.md)は現リポジトリ内で管理し、RVC の変換コードを同梱する。PTH 変換には任意の CPU 専用環境を追加できる。元の PTH と任意の index は保存し、変換した ONNX は再生成可能な派生ファイルとして扱う。
 - **Official** は[上流からの再構築](../rvc-upstream-update.md)に対応。並行処理、入出力、機器管理、必要な互換処理は本プロジェクトで保守する。
 - **Beatrice V2 rc.0** の ONNX 処理と重みを含まないテンプレートは、初回は Hybrid に同梱する。1.15.0 から OpenVINO CPU が優先され、内蔵 GPU も選べる。従来の PyTorch 版 `beatrice-open` は Legacy にのみ同梱して初回で更新を終了する。Hybrid は ONNX 版を使う。将来独立して配布する場合は、Hybrid と互換性を確認できる任意コンポーネントとして扱う。公式 DLL、音声モデル、学習機能は同梱しない。
 - **CUDA、OpenVINO、ROCm** は実行環境。デバイスごとのエンジン ZIP を増やさない。ROCm は試験提供で、標準の Windows 用依存関係には含めない。
@@ -66,7 +66,7 @@ ZIP 名にはバージョンを入れる。OS や CPU に依存する場合は�
 
 初回は親リポジトリの `v<desktop-version>` に単体 ZIP とエンジンを集約する。Client は親が参照するコミットからビルドする。リリースノートには対応する Client のコミット、各エンジンのバージョンと互換条件を記載する。Client 側に同じ ZIP を再掲しない。
 
-初回の Alpha は未署名。ZIP の SHA-256、サイズ、ファイル一覧と展開先を検証する。取得は利用者の操作で始まり、確認時に未署名であることを表示する。署名版とは一覧の形式と取得先を分ける。初回のバージョンと URL は公開時に確定する。
+初回の Alpha は未署名。ZIP の SHA-256、サイズ、ファイル一覧と展開先を検証する。取得は利用者の操作で始まり、確認時に未署名であることを表示する。署名版とは一覧の形式と取得先を分ける。初回は [v0.1.0-alpha.1](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1) とし、[公開手順](alpha.md)に従って固定 URL の一覧を最後に更新する。
 
 ## 差分配布
 
@@ -78,7 +78,7 @@ ZIP 名にはバージョンを入れる。OS や CPU に依存する場合は�
 | Hybrid | サブモジュールの `VERSION` と固定コミットから軽量 ZIP を作成 |
 | Official | 固定コミットを再構築。最新 HEAD は検証用の候補として分離 |
 | Legacy と Beatrice-open | 初回の固定 URL を保持。タグ、リリース、アセットを削除・上書きしない |
-| 更新一覧 | 90 日の期限前に再生成。先に ZIP を配置し、一覧は最後に公開 |
+| 更新一覧 | ZIP の配置後に公開。定期的な再生成は不要 |
 
 更新・復元はサービス停止中に行う。各エンジンの直前の導入状態と設定を別々に保持する。新しい候補は Host と Worker の検査が成功してから反映する。詳細は [ビルド手順](../updates-reference.md) を参照。
 

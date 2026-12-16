@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('Start', 'Build')][string]$Action,
     [switch]$ServerOnly, [switch]$ClientOnly, [switch]$NativeOnly, [switch]$DryRun,
     [switch]$Console, [switch]$Gui, [switch]$Tauri, [switch]$WithTauri,
-    [switch]$NativeServer, [switch]$PythonLauncher, [switch]$OfficialOnly, [switch]$HybridOnly, [switch]$HybridCudaOnly, [switch]$Bundle, [switch]$Desktop,
+    [switch]$NativeServer, [switch]$PythonLauncher, [switch]$OfficialOnly, [switch]$HybridOnly, [switch]$HybridCudaOnly, [switch]$Bundle, [switch]$Desktop, [switch]$Alpha,
     [switch]$Lightweight, [switch]$Offline, [switch]$LauncherOnly, [switch]$PluginOnly, [switch]$RuntimeOnly,
     [string]$WheelDir, [string]$WheelLock, [string]$HybridWheelDir,
     [ValidateRange(1, 65535)][int]$Port = 18888,
@@ -25,6 +25,18 @@ $bootstrap = Join-Path $PSScriptRoot 'windows.ps1'
 $stamp = Join-Path $root '.runtime/client-build.sha256'
 $nativeBuilder = Join-Path $frontend 'native/Build.bat'
 $nativeZip = 'voice-changer-native-windows-x64.zip'
+if ($Alpha) {
+    if ($Action -ne 'Build' -or $WithTauri -or $Console -or $Gui -or $Browser) { throw 'Use Build.bat -Alpha alone.' }
+    if ($env:VC_DESKTOP_SIGNING_KEY -or $env:VC_DESKTOP_PREVIOUS) { throw 'First unsigned Alpha requires a clean publishing environment.' }
+    $Desktop = $true
+    $env:VC_DESKTOP_VERSION = '0.1.0-alpha.1'
+    $env:VC_DESKTOP_SEQUENCE = '2'
+    $env:VC_DESKTOP_UNSIGNED_ALPHA = '1'
+    $env:VC_DESKTOP_FEED = 'https://raw.githubusercontent.com/yomihime/voice-changer/updates/alpha/windows-x64/desktop.json'
+    $env:VC_DESKTOP_ASSETS = "https://github.com/yomihime/voice-changer/releases/download/v$env:VC_DESKTOP_VERSION"
+    $env:VC_DESKTOP_NOTES = 'Windows x64 Alpha 1. Unsigned portable desktop with Hybrid 1.15.0 and optional CPU PTH conversion.'
+    $env:VC_VCC_RELEASE = 'first'
+}
 $zipVersion = if ($env:VC_DESKTOP_VERSION) { $env:VC_DESKTOP_VERSION } else { '0.0.0-local' }
 
 . (Join-Path $PSScriptRoot 'windows-launcher.ps1')
@@ -342,7 +354,7 @@ try {
     if ($Action -eq 'Build') {
         if ($withNative) { Build-NativeClient }
         if ($withNative -or $withServer) { Complete-DesktopPackages }
-        if ($Desktop) {
+        if ($Desktop -and !$Alpha) {
             # Keep StartClient and Desktop Center on the same path, preserving user settings.
             $dev = Join-Path $frontend 'build/native-x64'
             New-Item -ItemType Directory -Path $dev -Force | Out-Null
@@ -352,6 +364,10 @@ try {
             (Get-VCFileSha256 $_.FullName) + '  ' + $_.Name
         }
         Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS') -Value $hashes -Encoding ASCII
+        if ($Alpha) {
+            & "$root/.venv/Scripts/python.exe" -E -s -B "$PSScriptRoot/alpha.py" verify $output
+            if ($LASTEXITCODE) { throw 'Alpha package audit failed.' }
+        }
         Write-Host "Build complete: $output" -ForegroundColor Green
         exit 0
     }

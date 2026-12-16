@@ -18,7 +18,7 @@ enum Action {
     SaveLan, RevertLan, CopyAddress, CopyPair, RotatePair, DisconnectLan, GoLan, Certificate,
     QuickLanguage, SharedLimit, SharedLan, SharedStop, SharedLast=SharedStop+4,
     VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm, WarmCpu, WarmCuda, WarmAll, CudaGraph, ShareLoad, AccentChoice, AccentLast=AccentChoice+accentCount-1,
-    Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue
+    Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue, Converter
 };
 enum class CloseAction { Ask, Tray, Exit };
 inline const Args languages{L"简体中文",L"日本語",L"English"};
@@ -81,7 +81,7 @@ struct App {
     bool hostReady = false;
     bool cancelable = false, repairing = false;
     int aboutTab=Overview;
-    Text appVersion;
+    product::Release release;
     Text productEngine() const {
         auto& list=get(state,"engines");
         const auto& row=online() && list.is_array() && !list.empty()?list.front():component();
@@ -95,7 +95,7 @@ struct App {
     }
     Text diagnostics() const {
         const auto python=product::version(utf8(runtime));
-        return L"Voice Changer Server "+(appVersion.empty()?L"dev":appVersion)+
+        return L"Voice Changer Server "+(release.version.empty()?L"dev":wide(release.version))+
             L"\r\nWindows x64 / Win32\r\nPython: "+(python.empty()?L"—":wide(python))+
             L"\r\nHost API v1 / "+(!online()?L"offline":get(state,"lan").is_object()?L"LAN":L"local")+
             L"\r\nEngine: "+productEngine()+L"\r\nDevice: "+deviceName();
@@ -203,6 +203,7 @@ struct App {
         case Restart: return tr(L"重启",L"再起動",L"Restart");
         case ShowActions: return tr(L"操作记录",L"操作履歴",L"Activity");
         case ShowHostLog: return tr(L"服务日志",L"サーバーログ",L"Host log");
+        case Converter: return tr(L"PTH 转换器",L"PTH 変換",L"PTH converter");
         case Uv: return tr(L"管理 uv",L"uv を管理",L"Manage uv");
         case Weight: return tr(L"管理权重",L"重みを管理",L"Manage weights");
         default: return title;
