@@ -55,6 +55,25 @@ class HybridLifecycle(unittest.TestCase):
         plan = offline.plan(self.data, path, root=self.root)
         return offline.apply(self.data, plan, probe or Mock())
 
+    def test_converter_required_only_for_new_hybrid_builds(self):
+        missing = "server/model_converter/rvc/export.py"
+        for version in ("1.14.0", "1.15.0-rc.1"):
+            with offline._source(archive(self.root / f"{version}.zip", hybrid(version, wheels=False, omit=missing))) as source:
+                source.inspect()
+        damaged = archive(self.root / "damaged.zip", hybrid(build_offline.HYBRID_VERSION, wheels=False, omit=missing))
+        with self.assertRaisesRegex(ValueError, "incomplete"), offline._source(damaged) as source:
+            source.inspect()
+
+    def test_beatrice_openvino_required_from_rc4(self):
+        member = "hybrid/beatrice_ov.py"
+        for version in ("1.15.0-rc.2", "1.15.0-rc.3"):
+            old = archive(self.root / f"{version}.zip", hybrid(version, wheels=False, omit=member))
+            with offline._source(old) as source:
+                source.inspect()
+        damaged = archive(self.root / "damaged.zip", hybrid(build_offline.HYBRID_VERSION, wheels=False, omit=member))
+        with self.assertRaisesRegex(ValueError, "incomplete"), offline._source(damaged) as source:
+            source.inspect()
+
     def test_three_engines_independent_configs_and_profiles(self):
         legacy = self.install(split())
         self.install(official())
@@ -127,6 +146,12 @@ class HybridLifecycle(unittest.TestCase):
         row = next(r for r in offline.scan(self.root, self.data) if r["path"] == str(package))
         self.assertEqual(row["runtime_state"], "reused")
         self.assertIn("cuda-only", row["hybrid_variants"])
+        auto = offline.plan(self.data, package, root=self.root, detect="auto")
+        self.assertEqual(auto["runtime_state"], "reused")
+        self.assertTrue(auto["selectable"])
+        all_components = offline.plan(self.data, package, root=self.root, detect="hybrid-all")
+        self.assertEqual(all_components["runtime_state"], "recipe")
+        self.assertTrue(all_components["selectable"])
 
     def test_lightweight_install_without_runtime_explains_hybrid_dependencies(self):
         with self.assertRaisesRegex(ValueError, "Hybrid.*dependencies.*wheels"):
@@ -155,6 +180,66 @@ class HybridLifecycle(unittest.TestCase):
                 self.assertNotEqual(first["runtime_id"], repaired["runtime_id"])
                 first = repaired
         offline.active(self.data, verify=True)
+
+    def test_dependency_checklist_matches_every_locked_plan(self):
+        for engine in ("vcc", "rvc-official"):
+            options = recipes.choices(engine, "1.1.0")
+            self.assertTrue(options)
+            self.assertTrue(all(p["variants"] == ["fixed"] for p in options))
+        cpu = self.root / build_offline.HYBRID
+        build_offline.build(cpu, build_offline.hybrid_files(), kind="engine", hybrid="cpu")
+        options = recipes.choices("rvc-hybrid", build_offline.HYBRID_VERSION)
+        totals = {}
+        for variant in offline.HYBRID_VARIANTS:
+            plan = recipes.plan(self.data, cpu, variant=variant)
+            expected = {(row["name"], row["version"], row["size"]) for row in plan["wheels"]}
+            actual = {(row["name"], row["version"], row["size"]) for row in options if variant in row["variants"]}
+            self.assertEqual(actual, expected)
+            totals[variant] = sum(row[2] for row in actual)
+        self.assertEqual(min(totals, key=totals.get), "ort-only")
+        self.assertEqual(max(totals, key=totals.get), "cuda")
+
+    def test_reuse_verified_wheel_from_previous_environment(self):
+        self.install(hybrid("1.6.0", with_openvino=True))
+        previous = offline._state(self.data)["current"]["runtime"]
+        self.install(hybrid("1.6.0", profile="cuda", with_openvino=True))
+        state = offline._state(self.data)
+        path = self.data / "envs" / previous["id"] / "wheels" / "onnxruntime-1.0-py3-none-any.whl"
+        pin = dict(filename=path.name, size=path.stat().st_size, sha256=offline_tools._sha256(path))
+        wrong = dict(pin, sha256="0"*64)
+        recipes._reuse_wheels(self.data, state, offline.active(self.data), {"bad": wrong, "good": pin})
+        self.assertFalse(recipes._cached(self.data, wrong))
+        self.assertTrue(recipes._cached(self.data, pin))
+
+    def test_inactive_dependency_change_is_pinned_and_does_not_select_engine(self):
+        self.install(hybrid("1.6.0", with_openvino=True))
+        expected = offline.status(self.data)["sha256"]
+        self.install(split())
+        active = offline.status(self.data)
+        path = archive(self.root / "new.zip", hybrid("1.6.0", profile="cuda", with_openvino=True))
+        plan = offline.plan(self.data, path, root=self.root)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            offline.apply(self.data, plan, Mock(), dependency_of="0"*64)
+        with self.assertRaisesRegex(RuntimeError, "probe"):
+            offline.apply(self.data, plan, Mock(side_effect=RuntimeError("probe")), dependency_of=expected)
+        self.assertEqual(offline.status(self.data), active)
+        offline.apply(self.data, plan, Mock(), dependency_of=expected)
+        self.assertEqual(offline.status(self.data), active)
+        other = next(e for e in engines.list_engines(self.data) if e["engine_id"] == "rvc-hybrid")
+        self.assertEqual(other["hybrid_variant"], "cuda")
+        self.assertFalse(other["active"])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            recipes.installed_dependencies(self.data, "rvc-hybrid", expected)
+
+    def test_dependency_change_cannot_replace_worker_code(self):
+        self.install(hybrid("1.6.0", with_openvino=True))
+        previous = offline.status(self.data)
+        path = archive(self.root / "other.zip", hybrid("1.6.0", profile="cuda", with_openvino=True,
+                                                       worker="another_worker.py"))
+        with self.assertRaisesRegex(ValueError, "cannot replace worker code"):
+            offline.apply(self.data, offline.plan(self.data, path, root=self.root), Mock(),
+                          dependency_of=previous["sha256"])
+        self.assertEqual(offline.status(self.data), previous)
 
     def test_variants_have_distinct_pins_and_no_torch(self):
         locks = offline.ROOT / "server/requirements"

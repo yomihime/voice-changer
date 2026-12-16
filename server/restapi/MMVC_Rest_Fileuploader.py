@@ -81,7 +81,7 @@ class MMVC_Rest_Fileuploader:
             info = self.voiceChangerManager.get_info()
             info["clientCapabilities"] = {
                 "safeModelRegistration": True, "audioEpoch": True,
-                "modelFormats": {"RVC": ["pth"]} if getattr(self.voiceChangerManager, "official_only", False) is True
+                "modelFormats": {"RVC": ["pth", "onnx"]} if getattr(self.voiceChangerManager, "official_only", False) is True
                 else model_formats(),
             }
             model_dir = self.voiceChangerManager.params.model_dir

@@ -116,7 +116,13 @@ def snapshot(root, number):
             # pipeline, resolve only the leaf under the registered slot.
             require(isinstance(name, str), "invalid_file")
             files[kind] = folder / filename(kind, PureWindowsPath(name).name)
-    for path in files.values():
+    observed = list(files.values())
+    if params.get("hybridFile"):
+        require(params["voiceChangerType"] == "RVC" and "model" in files
+                and params["hybridFile"] == files["model"].with_suffix(".hybrid.onnx").name,
+                "invalid_file")
+        observed.append(folder / params["hybridFile"])
+    for path in observed:
         try:
             info = safe_stat(path)
             digest.update(str((info.st_ino, info.st_mtime_ns, info.st_size)).encode())
@@ -346,6 +352,9 @@ class ModelLibrary:
             self.upload.stage.cleanup()
             self.upload = None
 
+    def beatrice_enabled(self):
+        return "BeatriceV2" in model_formats()
+
     def begin(self, lease, data):
         number, files = slot_number(data.get("slot")), data.get("files")
         family = data.get("family", "RVC")
@@ -369,7 +378,7 @@ class ModelLibrary:
             require("model" in names and revision is None)
             require(Path(names["model"]).suffix.lower()[1:] in FAMILIES[family].formats, "unsupported_model")
             if family == "BeatriceV2":
-                require(family in model_formats(), "beatrice_unavailable")
+                require(self.beatrice_enabled(), "beatrice_unavailable")
                 require(sizes["model"] <= 384 * CHUNK, "invalid_file")
                 require("index" not in names, "invalid_index")
             self.empty(number)
@@ -418,6 +427,39 @@ class ModelLibrary:
         except Exception as exc:
             raise LibraryError("invalid_" + kind) from exc
 
+    def prepare_slot(self, files, model):
+        """Keep the imported file canonical. A derived graph is rebuildable."""
+        params = asdict(model)
+        if (params.get("voiceChangerType") != "RVC" or model.samplingRate not in (32000, 40000, 48000)
+                or model.embChannels != 768 or model.embOutputLayer != 12
+                or model.useFinalProj or (not model.isONNX and not getattr(model, "can_prepare_stream", False))
+                or (model.isONNX and (model.precision != "fp32" or not model.f0 or model.samplingRate != 48000))):
+            return params
+        from voice_changer.RVC.onnx_tools import convert_onnx, inspect_onnx
+        from voice_changer.RVC.stream_graph import prepare_stream_graph
+        source = files["model"]
+        destination = source.with_suffix(".hybrid.onnx")
+        with tempfile.TemporaryDirectory(dir=source.parent) as temp:
+            graph = source
+            if not model.isONNX:
+                graph = Path(temp) / "export.onnx"
+                convert_onnx(source, graph, "fp32")
+            try:
+                if model.f0 and model.samplingRate == 48000:
+                    prepare_stream_graph(graph, destination)
+                else:
+                    graph.rename(destination)
+            except ValueError:
+                # An already prepared graph or an alternative ONNX export can
+                # still be played directly, without an additional cache file.
+                if model.isONNX and not destination.exists():
+                    return params
+                raise
+            require(0 < safe_stat(destination).st_size <= SIZES["model"], "invalid_onnx")
+            inspect_onnx(destination, hybrid=True)
+            params["hybridFile"] = destination.name
+        return params
+
     def commit(self, upload, data):
         files = upload.files
         if "calibration" in files:
@@ -436,7 +478,14 @@ class ModelLibrary:
         model = self.inspect(files, upload.family)
         if "model" in files:
             folder = Path(upload.stage.name)
-            save_params(folder, {**asdict(model), **fields})
+            if getattr(self.manager.params, "official_only", False) is True:
+                require(upload.family is rvc and (not model.isONNX or rvc.official_onnx(asdict(model))),
+                        "unsupported_model")
+            try:
+                params = self.prepare_slot(files, model)
+            except (ValueError, RuntimeError, KeyError, ImportError, OSError) as exc:
+                raise LibraryError("pth_export_failed" if not model.isONNX else "invalid_onnx", 422) from exc
+            save_params(folder, {**params, **fields})
             folder.rename(self.empty(upload.slot))
         else:
             slot = self.current(upload.slot, upload.revision)

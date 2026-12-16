@@ -176,7 +176,7 @@ class PackageTests(unittest.TestCase):
                                            "--hybrid-wheel-dir", str(wheels)]):
             builder.main()
         self.assertEqual([call.args[0] for call in cuda.call_args_list], [None, None])
-        hybrid.assert_called_once_with(wheels, cuda=False)
+        hybrid.assert_called_once_with(wheels, cuda=False, source=builder.HYBRID_ROOT)
         app.assert_called_once_with(native.BINARY_DIR, output, offline=True, include_uv=True)
         with patch.object(builder, "runtime_files", return_value=[]):
             inputs = list(native.sources(native.BINARY_DIR, offline=True, include_uv=True))

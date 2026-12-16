@@ -8,6 +8,13 @@
 #include <string>
 
 namespace desktop {
+// Keep persisted values 0..2 stable. Store the mode, not the detected language.
+inline constexpr int systemLanguage = 3;
+inline int displayLanguage(int choice, LANGID ui=GetUserDefaultUILanguage()) {
+    if (choice>=0 && choice<systemLanguage) return choice;
+    const auto primary=PRIMARYLANGID(ui);
+    return primary==LANG_CHINESE?0:primary==LANG_ENGLISH?2:1;
+}
 namespace fs = std::filesystem;
 enum class Peer { Missing, Incomplete, Ready };
 inline constexpr UINT activate = WM_APP + 449;
@@ -67,7 +74,7 @@ struct App {
     const fs::path root,source,center;
     explicit App(bool isClient, const fs::path& dir=imageDirectory())
         : client(isClient), root(fs::path(dir).make_preferred()), source(sourceTree(root,client)),
-          center(((source.empty()?root:source/".runtime/desktop")/"VoiceChangerCenter.exe").make_preferred()) {}
+          center(((source.empty()?root:source/".runtime/desktop")/"update.exe").make_preferred()) {}
 
     Peer peer() const {
         const auto name=client?L"VoiceChangerServer.exe":L"VoiceChangerNative.exe";
@@ -100,7 +107,7 @@ struct App {
         if(!localPath(exe)) return Peer::Incomplete;
         auto dir=exe.parent_path();
         if(!fs::exists(exe,ec)) return Peer::Missing;
-        if(!nativeImage(exe) || !file(dir/"VoiceChangerCenter.exe") ||
+        if(!nativeImage(exe) || (!file(dir/"update.exe") && !file(dir/"VoiceChangerCenter.exe")) ||
            !file(dir/"desktop-app.json")) return Peer::Incomplete;
         bool complete=client ? file(dir/"scripts/vcctl.py") && file(dir/"scripts/offline.py") &&
                               file(dir/"scripts/native-setup.ps1") &&
@@ -203,12 +210,12 @@ public:
 
 template<class ShowWarning>
 inline int redirect(const App& app,Start state,ShowWarning showWarning) {
-    if(state==Start::Focused || (state==Start::Recover && app.launch(L"recover",2))) return 0;
-    auto lang=PRIMARYLANGID(GetUserDefaultUILanguage());
+    if(state==Start::Focused || (state==Start::Recover && app.launch(L"recover",displayLanguage(systemLanguage)))) return 0;
+    const auto lang=displayLanguage(systemLanguage);
     const bool busy=state==Start::Updating;
-    const wchar_t* msg=lang==LANG_CHINESE?
+    const wchar_t* msg=lang==0?
         (busy?L"正在切换版本，请稍后重试。":L"无法打开窗口。请重试，或重新解压完整程序包。"):
-        lang==LANG_JAPANESE?
+        lang==1?
         (busy?L"バージョンを切り替え中です。後でもう一度お試しください。":L"起動できません。再試行するか、パッケージ全体を再展開してください。"):
         (busy?L"An update is being applied. Try again shortly.":L"Cannot open the window. Try again or extract the complete package.");
     showWarning(msg);

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scripts import engines, offline
 from scripts.tests.test_offline import archive
@@ -59,6 +59,53 @@ class EngineLifecycle(unittest.TestCase):
         self.assertEqual(offline.rollback(self.data, Mock())["version"], "1.0.0")
         self.assertEqual(offline._settings(self.data, "rvc-official").read_bytes(), b"official one")
         self.assertEqual(offline._settings(self.data).read_bytes(), b"vcc one")
+
+    def test_only_legacy_bundles_beatrice_open(self):
+        from scripts.build_offline import plugin_files, hybrid_files
+        legacy = {name for name, *_ in plugin_files()}
+        official = {name for name, *_ in plugin_files(official=True)}
+        hybrid = {name for name, *_ in hybrid_files()}
+        for path in ("server/voice_changer/Beatrice/open_stream.py", "server/voice_changer/Beatrice/open_network.py",
+                     "server/model_converter/beatrice/network.py"):
+            self.assertIn(path, legacy)
+            self.assertNotIn(path, official | hybrid)
+        self.assertIn("server/model_converter/beatrice/portable.py", hybrid)
+
+    def test_inactive_upgrade_and_rollback_preserve_active_engine(self):
+        self.install(official())
+        (self.data / "server").mkdir()
+        settings = offline._settings(self.data, "rvc-official")
+        settings.write_bytes(b"before")
+        active = self.install(split())
+        self.assertEqual(self.install(official("2.0.0")), active)
+        settings.write_bytes(b"after")
+        def row():
+            return next(e for e in engines.list_engines(self.data) if not e["active"])
+        self.assertEqual(row()["previous_version"], "1.0.0")
+        with patch.object(offline, "_publish", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                offline.rollback(self.data, Mock(), "rvc-official")
+        self.assertEqual(settings.read_bytes(), b"after")
+        self.assertEqual(row()["version"], "2.0.0")
+        self.assertEqual(offline.rollback(self.data, Mock(), "rvc-official"), active)
+        self.assertEqual(row()["version"], "1.0.0")
+        self.assertEqual(settings.read_bytes(), b"before")
+        self.assertEqual(offline.rollback(self.data, Mock(), "rvc-official"), active)
+        self.assertEqual(row()["version"], "2.0.0")
+        self.assertEqual(settings.read_bytes(), b"after")
+
+    def test_installed_selection_defers_runtime_to_start(self):
+        self.install(split())
+        self.install(official())
+        with patch.object(offline, "_activate", side_effect=AssertionError("unexpected probe")):
+            engines.select_engine(self.data, "vcc")
+        plugin = offline.active(self.data, verify=True)
+        self.assertEqual(offline.engine_id(plugin), "vcc")
+        engines.select_engine(self.data, "rvc-official")
+        (plugin / "server/vcc_worker.py").write_bytes(b"# damaged")
+        with self.assertRaisesRegex(ValueError, "checksum|unexpected"):
+            engines.select_engine(self.data, "vcc")
+        self.assertEqual(offline.engine_id(offline.active(self.data)), "rvc-official")
 
     def test_old_vcc_receipt_and_failed_switch(self):
         self.install(split())

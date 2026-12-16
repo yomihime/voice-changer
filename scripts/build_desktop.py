@@ -1,4 +1,4 @@
-"""Build the Windows desktop set and its signed, component-specific update catalog."""
+"""Build the Windows desktop set and its component-specific update catalog."""
 import argparse
 import base64
 from datetime import datetime, timedelta, timezone
@@ -16,13 +16,21 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 ROOT = Path(__file__).resolve().parents[1]
-CENTER = "VoiceChangerCenter.exe"
+CENTER = "update.exe"
+OLD_CENTER = "VoiceChangerCenter.exe"
+# The native builders produce staging names. Only versioned archives are release assets.
 BUNDLE = "voice-changer-desktop-windows-x64.zip"
 APP = {"client": "voice-changer-native-windows-x64.zip",
        "server": "voice-changer-server-native-windows-x64.zip"}
 ENGINE_PROFILES = {"vcc": "cuda", "rvc-official": "cuda", "rvc-hybrid": "cpu"}
 INDEX = "desktop.json"
 SOURCE = ROOT / "desktop-center"
+
+
+def release_zip(name, version):
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*(?:-[A-Za-z0-9_.-]+)?", version):
+        raise ValueError("Invalid ZIP version")
+    return name.removesuffix("-windows-x64.zip") + "-" + version + "-windows-x64.zip"
 
 
 def sha(data):
@@ -38,6 +46,8 @@ def encode(value):
 
 
 def signed(value, key):
+    if key is None:
+        return encode(dict(value, unsignedAlpha=True))
     data = encode(value)
     signature = key.sign(data, padding.PKCS1v15(), hashes.SHA256())
     return encode(dict(payload=b64(data), signature=b64(signature)))
@@ -72,16 +82,21 @@ def _local_key():
 
 def settings():
     path = os.environ.get("VC_DESKTOP_SIGNING_KEY")
-    if not path:
+    alpha = os.environ.get("VC_DESKTOP_UNSIGNED_ALPHA", "")
+    if alpha not in ("", "1") or (alpha and path):
+        raise ValueError("Select either unsigned Alpha or a signing key")
+    if not path and not alpha:
         if any(os.environ.get("VC_DESKTOP_" + name) for name in ("FEED", "ASSETS", "VERSION", "SEQUENCE")):
             raise ValueError("Missing release signing key")
         return _local_key(), "", "", "0.0.0-local", int(datetime.now(timezone.utc).timestamp()*1000)
-    path = Path(path).resolve(strict=True)
-    if path.is_relative_to(ROOT):
-        raise ValueError("Keep the release signing key outside the repository")
-    key = serialization.load_pem_private_key(path.read_bytes(), password=None)
-    if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 3072:
-        raise ValueError("Use an RSA release key of at least 3072 bits")
+    key = None
+    if path:
+        path = Path(path).resolve(strict=True)
+        if path.is_relative_to(ROOT):
+            raise ValueError("Keep the release signing key outside the repository")
+        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+        if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 3072:
+            raise ValueError("Use an RSA release key of at least 3072 bits")
     feed = os.environ["VC_DESKTOP_FEED"]
     assets = os.environ["VC_DESKTOP_ASSETS"].rstrip("/") + "/"
     for url in (feed, assets):
@@ -93,13 +108,17 @@ def settings():
     sequence = int(os.environ["VC_DESKTOP_SEQUENCE"])
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.-]+)?", version) or not 1 < sequence < 2**53:
         raise ValueError("Invalid version or release sequence")
+    if alpha and not re.fullmatch(r"\d+\.\d+\.\d+-alpha(?:\.\d+)?", version):
+        raise ValueError("Unsigned releases require an Alpha desktop version")
     return key, feed, assets, version, sequence
 
 
 def compile_center(folder, key, feed):
-    numbers = key.public_key().public_numbers()
-    trust = dict(feed=feed, modulus=b64(numbers.n.to_bytes((numbers.n.bit_length()+7)//8)),
-                 exponent=b64(numbers.e.to_bytes((numbers.e.bit_length()+7)//8)))
+    trust = dict(feed=feed, unsignedAlpha=key is None)
+    if key is not None:
+        numbers = key.public_key().public_numbers()
+        trust.update(modulus=b64(numbers.n.to_bytes((numbers.n.bit_length()+7)//8)),
+                     exponent=b64(numbers.e.to_bytes((numbers.e.bit_length()+7)//8)))
     config = folder / "trust.json"
     config.write_bytes(encode(trust))
     csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -120,7 +139,7 @@ def wrap(path, app, center, version, sequence, key):
     with zipfile.ZipFile(path) as source, zipfile.ZipFile(tmp, "x", zipfile.ZIP_DEFLATED) as out:
         for item in source.infolist():
             name = item.filename
-            if name in {CENTER, "desktop-app.json", ".desktop/app.lock"}:
+            if name in {CENTER, OLD_CENTER, "desktop-app.json", ".desktop/app.lock"}:
                 continue
             if (name.startswith(("/", ".")) or "\\" in name or ".." in name.split("/")
                     or name.lower().endswith((".wav", ".pth", ".pem.key", "agents.md", "agents.override.md"))
@@ -141,34 +160,103 @@ def wrap(path, app, center, version, sequence, key):
     tmp.replace(path)
 
 
-def assemble(output, *, combined=False, offline=False, config=None, local_center=None):
+def previous_catalog(path, key):
+    """Carry immutable assets forward. Expiry applies to clients, not build inputs."""
+    envelope = json.loads(Path(path).read_bytes())
+    if key is None:
+        if envelope.get("unsignedAlpha") is not True or {"payload", "signature"} & envelope.keys():
+            raise ValueError("Expected an unsigned Alpha catalog")
+        original = envelope
+    else:
+        data = base64.b64decode(envelope["payload"], validate=True)
+        key.public_key().verify(base64.b64decode(envelope["signature"], validate=True), data,
+                                padding.PKCS1v15(), hashes.SHA256())
+        original = json.loads(data)
+    if (original["schema"] not in (1, 2) or original["platform"] != "windows-x64"
+            or not 0 < original["sequence"] < 2**53):
+        raise ValueError("Invalid previous release catalog")
+    for app, item in original["components"].items():
+        if original["schema"] == 1:
+            item["sequence"] = original["sequence"]
+        label = item["version"]
+        if app in APP:
+            name = release_zip(APP[app], label)
+        elif app in ENGINE_PROFILES and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?", label):
+            name = f"{app}-engine-{label}-windows-x64-{ENGINE_PROFILES[app]}.zip"
+        else:
+            raise ValueError("Unknown component or version")
+        url = urlsplit(item["url"])
+        if (item["protocol"] != 1 or item["name"] != name or not 0 < item["sequence"] <= original["sequence"]
+                or url.scheme != "https" or not url.hostname or url.username is not None or url.fragment
+                or url.query or url.path.split("/")[-1] != name or not 0 < item["size"] <= 268435456
+                or not re.fullmatch("[a-f0-9]{64}", item["sha256"])):
+            raise ValueError(f"Invalid previous release entry: {app}")
+    return original
+
+
+def frozen_vcc(path, key):
+    return previous_catalog(path, key)["components"]["vcc"]
+
+
+def assemble(output, *, combined=False, offline=False, config=None, local_center=None, catalog_only=False):
     key, feed, assets, version, sequence = config or settings()
     notes = os.environ.get("VC_DESKTOP_NOTES", "").strip() if feed else ""
     if feed and (not notes or len(notes) > 1200):
         raise ValueError("Provide a short release summary in VC_DESKTOP_NOTES")
-    catalog = dict(schema=1, platform="windows-x64", sequence=sequence,
+    catalog = dict(schema=2, platform="windows-x64", sequence=sequence,
                    notes=notes,
                    expires=int((datetime.now(timezone.utc) + timedelta(days=90)).timestamp()),
                    components={})
-    with tempfile.TemporaryDirectory() as folder:
-        center = compile_center(Path(folder), key, feed).read_bytes()
-    if local_center:
-        local_center.mkdir(exist_ok=True, parents=True)
-        temp = local_center / (CENTER + ".tmp")
-        temp.write_bytes(center)
-        temp.replace(local_center / CENTER)
+    components = catalog["components"]
+    if catalog_only and (combined or offline or any((output / name).exists() for name in APP.values())):
+        raise ValueError("Catalog-only output must not contain staged applications")
+    if feed and not offline:
+        previous = os.environ.get("VC_DESKTOP_PREVIOUS", "").strip()
+        legacy = os.environ.get("VC_VCC_RELEASE", "").strip()
+        if previous:
+            prior = previous_catalog(previous, key)
+            if sequence <= prior["sequence"]:
+                raise ValueError("Increase the catalog sequence")
+            components.update(prior["components"])
+        if (catalog_only or (combined and previous)) and not (APP.keys() | ENGINE_PROFILES.keys()) <= components.keys():
+            raise ValueError("Supply the previous complete catalog for an engine-only release")
+        if legacy and legacy != "first":
+            original = frozen_vcc(legacy, key)
+            if components.setdefault("vcc", original) != original or original["sequence"] >= sequence:
+                raise ValueError("VCC must match its original release")
+        if legacy == "first" and "vcc" in components:
+            raise ValueError("Legacy was already released")
+        if legacy != "first" and any(output.glob("vcc-engine-*-windows-x64-cuda.zip")):
+            raise ValueError("Publish VCC once with VC_VCC_RELEASE=first, then reuse the original entry")
+        if combined and "vcc" not in components and (legacy != "first" or not any(
+                output.glob("vcc-engine-*-windows-x64-cuda.zip"))):
+            raise ValueError("Provide Legacy on first release or inherit its original entry")
+    if not catalog_only:
+        with tempfile.TemporaryDirectory() as folder:
+            center = compile_center(Path(folder), key, feed).read_bytes()
+        if local_center:
+            local_center.mkdir(exist_ok=True, parents=True)
+            temp = local_center / (CENTER + ".tmp")
+            temp.write_bytes(center)
+            temp.replace(local_center / CENTER)
     files = []
+    app_names = {app: release_zip(name, version) for app, name in APP.items()}
+    bundle_name = release_zip(BUNDLE, version)
     for app, name in APP.items():
         path = output / name
         if path.is_file():
+            target = output / app_names[app]
+            if target.exists():
+                raise FileExistsError(target)
             wrap(path, app, center, version, sequence, key)
-            files.append(path)
+            path.rename(target)
+            files.append(target)
     if combined:
-        with zipfile.ZipFile(output / BUNDLE, "x", zipfile.ZIP_DEFLATED) as bundle:
+        with zipfile.ZipFile(output / bundle_name, "x", zipfile.ZIP_DEFLATED) as bundle:
             bundle.writestr("Start.bat", '@echo off\r\nsetlocal\r\n'
                             'start "" /D "%~dp0Server" "%~dp0Server\\VoiceChangerServer.exe"\r\n'
                             'start "" /D "%~dp0Client" "%~dp0Client\\VoiceChangerNative.exe" --local-server\r\n')
-            for app, name in APP.items():
+            for app, name in app_names.items():
                 with zipfile.ZipFile(output / name) as package:
                     for item in package.infolist():
                         bundle.writestr(app.title() + "/" + item.filename, package.read(item))
@@ -180,7 +268,7 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
             if paths:
                 files.append(paths[0])
         for path in files:
-            app = next((k for k, v in APP.items() if v == path.name), None)
+            app = next((k for k, v in app_names.items() if v == path.name), None)
             label = version
             if not app:
                 with zipfile.ZipFile(path) as z:
@@ -188,24 +276,26 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
                 app, label = manifest["engine"], manifest["version"]
                 if (app not in ENGINE_PROFILES or manifest["wheels"] or manifest["profile"] != ENGINE_PROFILES[app]
                         or path.name != f"{app}-engine-{label}-windows-x64-{ENGINE_PROFILES[app]}.zip"
-                        or app in catalog["components"]):
+                        or (app == "vcc" and app in components) or manifest.get("weights")):
                     raise ValueError("Expected lightweight engines only")
-            catalog["components"][app] = dict(version=label, protocol=1, name=path.name,
+            if app in components and components[app]["version"] == label:
+                raise ValueError(f"Already published {app} {label}. Increment its version or reuse the old asset.")
+            components[app] = dict(version=label, sequence=sequence, protocol=1, name=path.name,
                 size=path.stat().st_size, sha256=sha(path.read_bytes()), url=assets + path.name if assets else "")
         (output / INDEX).write_bytes(signed(catalog, key))
     names = {p.name for p in files}
     if combined:
-        names.add(BUNDLE)
+        names.add(bundle_name)
     if not offline:
         names.add(INDEX)
     sums = output / "SHA256SUMS"
     lines = sums.read_text(encoding="ascii").splitlines() if sums.exists() else []
-    lines = [line for line in lines if line.split(maxsplit=1)[1] not in names]
+    lines = [line for line in lines if line.split(maxsplit=1)[1] not in names.union(APP.values())]
     for name in sorted(names):
         with (output / name).open("rb") as stream:
             lines.append(hashlib.file_digest(stream, "sha256").hexdigest() + "  " + name)
     sums.write_text("\n".join(lines) + "\n", encoding="ascii")
-    print("Signed desktop packages:", ", ".join(sorted(names)))
+    print("Unsigned Alpha packages:" if key is None else "Signed desktop packages:", ", ".join(sorted(names)))
     if not feed:
         print("Local build only. No public feed or release key configured.")
 
@@ -215,5 +305,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--combined", action="store_true")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--catalog-only", action="store_true", help="Reuse prior releases without compiling apps")
     args = parser.parse_args()
-    assemble(args.output, combined=args.combined, offline=args.offline, local_center=ROOT / ".runtime/desktop")
+    assemble(args.output, combined=args.combined, offline=args.offline, catalog_only=args.catalog_only,
+             local_center=None if os.environ.get("VC_DESKTOP_FEED") else ROOT / ".runtime/desktop")

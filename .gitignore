@@ -86,6 +86,7 @@ venv/
 /.venv/
 /build/
 /dist/
+/packages/*.zip
 /.architecture-refactor/
 /.kagent/
 /Codex任务书.md

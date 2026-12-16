@@ -46,6 +46,8 @@ def list_engines(data):
     rows = []
     for key, record in offline._records(state).items():
         row = dict(offline._details(record), active=key == active)
+        if record["previous"]:
+            row["previous_version"] = record["previous"]["version"]
         if key == "rvc-hybrid":
             if __package__:
                 from . import hybrid_profiles
@@ -54,11 +56,21 @@ def list_engines(data):
             row.update(hybrid_profiles.details(data, cuda=row["hybrid_cuda"], variant=row.get("hybrid_variant")))
             plugin = offline._location(data, record["current"]) / "p"
             row["hybrid_policy_version"] = int((plugin / "hybrid/policy.py").is_file())
+            beatrice = all((plugin / name).is_file() for name in offline.BEATRICE_FILES)
+            row["hybrid_beatrice_ov"] = (beatrice and row.get("hybrid_variant") not in ("ort-only", "cuda-only")
+                                         and (plugin / "hybrid/beatrice_ov.py").is_file())
+            row["hybrid_beatrice"] = beatrice and (row.get("hybrid_variant") != "ov-only" or row["hybrid_beatrice_ov"])
             row["hybrid_precision"] = hybrid_profiles.supports_precision(plugin)
             row["hybrid_ov_gpu"] = (row.get("hybrid_variant") not in ("ort-only", "cuda-only") and
                                    (plugin / "hybrid/ov_gpu.py").is_file())
             release, _, preview = row["version"].partition("+")[0].partition("-")
             version = tuple(map(int, release.split(".")))
+            row["hybrid_beatrice_gpu"] = (row["hybrid_beatrice_ov"] and row["hybrid_ov_gpu"]
+                                           and (version > (1, 15, 0) or (version == (1, 15, 0)
+                                                and preview not in ("rc.1", "rc.2", "rc.3", "rc.4"))))
+            row["hybrid_rocm"] = (row.get("hybrid_variant") != "ov-only" and
+                                  (plugin / "hybrid/rocm.py").is_file())
+            row["hybrid_npu"] = row["hybrid_ov_gpu"] and version >= (1, 14, 0)
             row["hybrid_stage_options"] = version > (1, 5, 0) or (version == (1, 5, 0) and not preview)
         rows.append(row)
     return rows
@@ -70,10 +82,18 @@ def _installed(records, engine_id):
     return records[engine_id]
 
 
-def select_engine(data, engine_id, probe):
+def select_engine(data, engine_id, probe=None):
     with offline.lock(data):
         records = offline._records(offline._state(data))
         item = _installed(records, engine_id)["current"]
+        if probe is None:
+            # Selecting an installed package only changes the pointer. Do not
+            # execute it here. The start path verifies the entire runtime
+            # under the component lock before handing it to a new process.
+            offline._verified(data, item, verify_runtime=False)
+            offline._plugin(data, item)
+            offline._publish(data, records, engine_id)
+            return offline.status(data)
         offline._verified(data, item)
         return offline._activate(data, item, probe, selecting=True)
 

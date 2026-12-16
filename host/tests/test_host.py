@@ -25,6 +25,32 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
 from host.gateway import AudioSession, Gateway
+from host.supervisor import engine_version, server_version
+
+
+class ProductVersions(unittest.TestCase):
+    def test_display_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            app = root / "desktop-app.json"
+            self.assertIsNone(server_version(root))
+            for label in ["1.2.3-alpha.1", "0.0.0-local"]:
+                raw = json.dumps(dict(app="server", version=label))
+                app.write_text(raw)
+                self.assertEqual(server_version(root), label)
+                app.write_text(json.dumps(dict(payload=base64.b64encode(raw.encode()).decode())))
+                self.assertEqual(server_version(root), label)
+            for obj in [dict(app="client", version="1.0.0"), dict(payload="!"),
+                        dict(app="server", version="C:/personal"), []]:
+                app.write_text(json.dumps(obj))
+                self.assertIsNone(server_version(root))
+            meta = dict(engine_id="rvc-hybrid")
+            (root / "VERSION").write_text("1.15.0\n")
+            self.assertEqual(engine_version(root, meta), "1.15.0")
+            folder = root / "p/hybrid"
+            (root / "manifest.json").write_text(json.dumps(dict(kind="engine",engine="rvc-hybrid",version="1.15.1")))
+            self.assertEqual(engine_version(folder, meta), "1.15.1")
+            self.assertIsNone(engine_version(folder, dict(engine_id="vcc")))
 
 
 ROOT = Path(__file__).resolve().parents[2]

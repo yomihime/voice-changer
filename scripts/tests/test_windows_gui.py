@@ -77,7 +77,7 @@ class ServerGuiBootstrapTest(unittest.TestCase):
                     python.touch()
                 result = subprocess.run([str(POWERSHELL), "-NoProfile", "-ExecutionPolicy", "Bypass",
                                          "-File", str(wrapper), "-SelfTest"], cwd=root, capture_output=True,
-                                        text=True, timeout=15, creationflags=HIDDEN)
+                                        timeout=15, creationflags=HIDDEN)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((scripts / "bootstrap-reached.txt").exists())
 

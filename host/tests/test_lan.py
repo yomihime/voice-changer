@@ -160,6 +160,11 @@ class LanTest(unittest.IsolatedAsyncioTestCase):
         for text in ("key=modelSlotIndex&val=499", "key=serverReadChunkSize&val=8",
                      "key=beatriceSelection&val=10:beatrice-open", "key=indexRatio&val=0.9"):
             self.assertEqual((await self.remote.post(route, headers=owner, content=text)).status_code, 200)
+        for text in (b"key=volumeMode&val=sqrt", b"key=rmvpeThreshold&val=0.03"):
+            self.assertTrue(allowed_setting(text, False, hybrid=True))
+            self.assertFalse(allowed_setting(text, False))
+        for text in (b"key=volumeMode&val=invalid", b"key=rmvpeThreshold&val=nan", b"key=rmvpeThreshold&val=1.1"):
+            self.assertFalse(allowed_setting(text, False, hybrid=True))
         for text in (b"key=recordIO&val=1", b"key=serverAudioStated&val=2", b"key=tran&val=25",
                      b"key=modelSlotIndex&val=500", b"key=serverReadChunkSize&val=-1",
                      b"key=tran&val=1&key=serverAudioStated", b"key=tran&val=1%26key=x",

@@ -50,6 +50,8 @@ def allowed_setting(body, device, *, hybrid=False):
     if not match:
         return False
     key, value = (field.decode("ascii") for field in match.groups())
+    if key == "volumeMode":
+        return hybrid and value in ("rms", "sqrt", "off")
     if key == "hybridProfile":
         return hybrid and PROFILE.fullmatch(value) is not None
     limits = INTS.get(key) or (device and DEVICE_INTS.get(key))
@@ -62,6 +64,8 @@ def allowed_setting(body, device, *, hybrid=False):
     if device and key == "serverAudioSampleRate":
         return value in {"16000", "32000", "44100", "48000", "96000", "192000"}
     maximum = {"protect": 0.5, "indexRatio": 1, "rmsMixRate": 1}.get(key)
+    if hybrid and key == "rmvpeThreshold":
+        maximum = 1
     if device and key in {"serverInputAudioGain", "serverOutputAudioGain", "serverMonitorAudioGain"}:
         maximum = 10
     if maximum is None:

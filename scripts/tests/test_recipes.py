@@ -5,13 +5,15 @@ import json
 from pathlib import Path
 import tarfile
 import tempfile
+from argparse import Namespace
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 import zipfile
 
 import httpx
 
-from scripts import build_offline, download_sources, downloads, offline, recipes
+from scripts import build_offline, download_sources, downloads, offline, recipes, vcctl
 
 
 def record(body):
@@ -128,6 +130,53 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(again["downloaded"], 0)
             self.assertEqual(again["output"], str(output))
             mocked.assert_not_called()
+
+    def test_detect_arbitrary_zip_and_parallel_progress(self):
+        self.sample()
+        self.package = self.package.rename(self.root / "complete-looking.zip")
+        detected = offline.plan(self.data, self.package, root=self.root, detect="auto")
+        self.assertEqual(detected["runtime_state"], "recipe")
+        path = self.root / "progress.json"
+        transfer = vcctl._transfer_options(downloads, Namespace(progress_file=path, cancel_file=None))["transfer"]
+        barrier = Barrier(2)
+        client = httpx.Client
+
+        def handler(request):
+            key = request.url.path.split("/")[2]
+            if request.url.path.endswith("/"):
+                barrier.wait(timeout=5)
+                return httpx.Response(200, text=f'<a href="{key}-1.0-py3-none-any.whl?token=private">get</a>')
+            return httpx.Response(200, content=self.objects[key])
+
+        def factory(**options):
+            return client(transport=httpx.MockTransport(handler), trust_env=False)
+
+        plan = recipes.plan(self.data, self.package, network=self.network)
+        with patch.object(downloads.httpx, "Client", side_effect=factory):
+            result = recipes.fetch(self.data, self.package, network=self.network, plan=plan,
+                                   online=True, jobs=3, transfer=transfer)
+        self.assertEqual(result["downloaded_bytes"], sum(map(len, self.objects.values())))
+        self.assertEqual(result["downloaded"], 2)
+        output = Path(result["output"]).rename(self.root / "tiny-looking.zip")
+        self.assertEqual(offline.plan(self.data, output, root=self.root, detect="auto")["runtime_state"], "wheels")
+        log = json.loads(path.read_bytes())
+        self.assertEqual(log["stage"], "assemble")
+        self.assertEqual(sum("[verified]" in line for line in log["lines"]), 2)
+        self.assertNotIn("private", str(log))
+        self.assertNotIn(self.network.proxy, str(log))
+
+    def test_parallel_counters_replace_restarted_bytes(self):
+        transfer = downloads.Transfer()
+        progress = recipes._Progress(transfer, 200)
+        first, second = [progress.file(dict(name=name, version="1")) for name in ("a", "b")]
+        first.progress = (50, 100)
+        second.progress = (90, 100)
+        self.assertEqual(transfer.progress, (140, 200))
+        first.progress = (0, 100)
+        self.assertEqual(transfer.progress, (90, 200))
+        first.progress = second.progress = (100, 100)
+        self.assertEqual(transfer.progress, (200, 200))
+        self.assertFalse(transfer.active)
 
     def test_custom_lock_applies_only_to_local_wheels(self):
         self.sample()

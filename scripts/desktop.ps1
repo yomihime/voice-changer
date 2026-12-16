@@ -25,6 +25,7 @@ $bootstrap = Join-Path $PSScriptRoot 'windows.ps1'
 $stamp = Join-Path $root '.runtime/client-build.sha256'
 $nativeBuilder = Join-Path $frontend 'native/Build.bat'
 $nativeZip = 'voice-changer-native-windows-x64.zip'
+$zipVersion = if ($env:VC_DESKTOP_VERSION) { $env:VC_DESKTOP_VERSION } else { '0.0.0-local' }
 
 . (Join-Path $PSScriptRoot 'windows-launcher.ps1')
 
@@ -263,6 +264,10 @@ try {
         if ($WheelDir) { $options += @('--wheel-dir', $WheelDir) }
         if ($WheelLock) { $options += @('--wheel-lock', $WheelLock) }
         & '.venv/Scripts/python.exe' -E -s -B 'scripts/build_offline.py' $target $output @options
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if (($HybridOnly -or $OfficialOnly) -and $env:VC_DESKTOP_FEED -and !$WheelDir) {
+            & "$PSScriptRoot/build-center.ps1" -OutputDirectory $output -Options @('--catalog-only')
+        }
         exit $LASTEXITCODE
     }
     if ($ClientOnly -and $DataDir) { throw '-DataDir is a server option.' }
@@ -302,9 +307,9 @@ try {
         }
         $output = Join-Path $root ("dist/windows-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         Write-Host "Output: $output"
-        if ($withServer) { Write-Host 'Server: voice-changer-server-native-windows-x64.zip + VCC + Official RVC + Hybrid RVC' }
-        if ($withNative) { Write-Host "Native: $nativeZip (C++ Release + licenses)" }
-        if ($withServer -and $withNative) { Write-Host "Desktop: voice-changer-desktop-windows-x64.zip + desktop.json" }
+        if ($withServer) { Write-Host "Server: voice-changer-server-native-$zipVersion-windows-x64.zip + Official RVC + Hybrid RVC" }
+        if ($withNative) { Write-Host "Native: voice-changer-native-$zipVersion-windows-x64.zip (C++ Release + licenses)" }
+        if ($withServer -and $withNative) { Write-Host "Desktop: voice-changer-desktop-$zipVersion-windows-x64.zip + desktop.json" }
         if ($withClient) { Write-Host 'Client: voice-changer-client.exe + NSIS installer' }
         if (!$DryRun) {
             if ($withServer) {

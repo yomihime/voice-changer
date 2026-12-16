@@ -1,9 +1,25 @@
 """Server GUI messages. Keep raw logs and data out of the translation catalog."""
 
 LANGUAGES = ("简体中文", "日本語", "English")
+SYSTEM_LANGUAGE = len(LANGUAGES)
+
+
+def display_language(choice, system_tag):
+    """Resolve the system option without overwriting it in shared launcher settings."""
+    if choice in range(SYSTEM_LANGUAGE):
+        return choice
+    primary = system_tag.replace("_", "-").split("-", 1)[0].lower()
+    return {"zh": 0, "en": 2}.get(primary, 1)
 
 # Chinese source -> Japanese, English. The order matches the native client.
 MESSAGES = {
+    "版本发布页": ("リリース一覧", "Releases"),
+    "本机连接": ("ローカル接続", "Local"),
+    "未连接": ("未接続", "Offline"),
+    "使用指南": ("使い方", "Guide"),
+    "反馈问题": ("問題を報告", "Issues"),
+    "复制诊断信息": ("診断情報をコピー", "Copy diagnostics"),
+    "已复制": ("コピーしました", "Copied"),
     "选择 Hybrid 推理组件": ("Hybrid 推論コンポーネントの選択", "Choose Hybrid components"),
     "未安装的组件对应的推理方案将不可用。下一步可查看下载量。": (
         "未導入の構成は選択できません。次の画面でダウンロード量を確認できます。",
@@ -136,9 +152,9 @@ MESSAGES = {
     "在客户端选择推理路线。当前安装的组件仅支持 CPU。": (
         "推論方法は端末で選びます。導入済みの構成では CPU のみ使用できます。",
         "Choose a route in the client. The installed components support CPU only."),
-    "仅支持客户端音频。停止服务后可更改配置。CUDA 需兼容设备和驱动，NPU 仅供开发。": (
-        "入出力はクライアント側です。設定の変更にはサーバーを停止してください。CUDA は対応機器が必要です。NPU は開発用です。",
-        "Client audio only. Stop the server to change profiles. CUDA requires compatible hardware. NPU is for development only.",
+    "仅支持客户端音频。停止服务后可更改配置。CUDA 需兼容设备和驱动，NPU 为实验性选项。": (
+        "入出力はクライアント側です。設定の変更にはサーバーを停止してください。CUDA は対応機器が必要です。NPU は試験提供です。",
+        "Client audio only. Stop the server to change profiles. CUDA requires compatible hardware. NPU is experimental.",
     ),
     "预览依赖…": ("依存関係を確認…", "Review packages…"),
     "请点击“预览依赖…”准备 Hybrid 运行环境，或选择包含 wheel 的离线包。": (

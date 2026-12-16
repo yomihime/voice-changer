@@ -13,6 +13,7 @@ inline Args recipeVariants(const Json& plan) {
 
 inline Args recipeArgs(bool fetch,const Text& zip,const fs::path& path,const Text& variant) {
     Args args{L"recipes",fetch?L"fetch":L"plan",L"--package",zip,fetch?L"--plan":L"--out",path.native()};
+    if (fetch) args.insert(args.end(),{L"--jobs",L"3"});
     if (!variant.empty()) args.insert(args.end(),{L"--variant",variant});
     return args;
 }
@@ -22,75 +23,97 @@ inline Text App::variantName(const Text& variant) const {
     if (variant==L"ov-only") return tr(L"仅 OpenVINO",L"OpenVINO のみ",L"OpenVINO only");
     if (variant==L"ort-only") return tr(L"仅 ORT CPU",L"ORT CPU のみ",L"ORT CPU only");
     if (variant==L"cuda-only") return tr(L"CUDA（无 OpenVINO）",L"CUDA（OpenVINO なし）",L"CUDA without OpenVINO");
-    if (variant==L"cuda") return L"CUDA + OpenVINO";
+    if (variant==L"cuda") return tr(L"全部依赖",L"すべての依存関係",L"All dependencies")+L" · CUDA + OpenVINO + ORT";
     return {};
 }
 
-inline void App::variantChoices(Popup& popup,const Args& variants) const {
-    popup.variantPrompt=true;
-    popup.logo=largeIcon;
-    popup.heading=tr(L"选择 Hybrid 推理组件",L"Hybrid の推論コンポーネントを選択",L"Choose Hybrid components");
-    for (const auto& variant:variants) {
-        auto description=variant==L"cpu"?
-            tr(L"默认选项。安装 OpenVINO 和 ONNX Runtime CPU。",
-               L"既定の構成です。OpenVINO と ONNX Runtime CPU を使用します。",
-               L"Default. Includes OpenVINO and ONNX Runtime for CPU."):
-            variant==L"ov-only"?
-            tr(L"使用 OpenVINO 在 CPU 上运行，不安装 ONNX Runtime。",
-               L"CPU 上で OpenVINO を使用します。ONNX Runtime は含みません。",
-               L"Run on CPU with OpenVINO. Excludes ONNX Runtime."):
-            variant==L"ort-only"?
-            tr(L"使用 ONNX Runtime 在 CPU 上运行，不安装 OpenVINO。",
-               L"CPU 上で ONNX Runtime を使用します。OpenVINO は含みません。",
-               L"Run on CPU with ONNX Runtime. Excludes OpenVINO."):
-            variant==L"cuda-only"?
-            tr(L"可选择全程 CUDA 或全程 ORT CPU，不能混用。",
-               L"全段階で CUDA または ORT CPU のいずれかを使用します。",
-               L"Choose CUDA or ORT CPU for the entire route. No mixed stages."):
-            tr(L"可在各阶段混用 CPU 和 CUDA。需要兼容的 NVIDIA 驱动。",
-               L"CPU と CUDA の併用が可能です。要 NVIDIA ドライバー。",
-               L"Mix CPU and CUDA stages. Requires a compatible NVIDIA driver.");
-        popup.items.push_back(variantName(variant)+L"\n"+description);
+inline void App::chooseDependencies() {
+    if (locked()) return;
+    Args options;
+    for (auto& e:engines) options.push_back(engineTitle(e)+(get(e,"active")==true?
+        tr(L"  ·  当前",L"  ·  選択中",L"  ·  Current"):L""));
+    options.push_back(tr(L"从本地 ZIP 继续…",L"ローカル ZIP から再開…",L"Resume from ZIP…"));
+    int i=engines.empty()?0:menu(Fetch,options);
+    if (i<0 || locked()) return;
+    if (i==int(engines.size())) {
+        Text zip=pick(win,zipFilter,false,false,suggestedZip());
+        if (!zip.empty() && !locked()) install(zip);
+    } else dependencies(engines[i]);
+}
+
+inline void App::dependencies(const Json& engine,const Text& selection) {
+    auto expected=field(engine,"sha256");
+    Args args{L"engines",L"dependencies",field(engine,"engine_id"),L"--expected",expected};
+    if (!selection.empty()) {
+        progressFile=work/(uuid()+L".json");
+        args.insert(args.end(),{L"--prepare",selection,L"--progress-file",progressFile.native()});
     }
-    popup.items.push_back(name(Cancel));
-    popup.items.push_back(tr(L"查看下载计划",L"取得内容を確認",L"Review download"));
+    Text label=name(Fetch)+L"   ·   "+engineTitle(engine);
+    run(label,[c=cli,args]{return c.call(args);},[this,engine,expected,selection,label](Json j) {
+        if (locked()) return;
+        if (get(j,"bundled")==true) {
+            inform(tr(L"此版本使用独立运行环境或自定义依赖。请用匹配的完整引擎 ZIP 更新。",
+                      L"専用環境またはカスタム構成です。対応する完全版 ZIP で更新してください。",
+                      L"Bundled or custom environment. Use a matching full engine ZIP to update."));
+            return;
+        }
+        if (get(j,"complete")==true) {
+            inform(engineTitle(engine)+L"\n\n"+tr(L"当前所选依赖完整，无需重新安装。",
+                   L"選択した依存関係はすべて導入済みです。",L"All selected packages verified. No changes needed."));
+            return;
+        }
+        if (selection.empty()) {
+            Popup popup(dpi,language,dark);
+            popup.logo=largeIcon;
+            popup.heading=label;
+            popup.setDependencies(get(j,"packages"),field(j,"variant"),true);
+            if (showMenu(popup)!=0 || locked()) return;
+            return dependencies(engine,popup.selection);
+        }
+        planRecipe(field(j,"package"),selection==L"fixed"?Text{}:selection,field(j,"sha256"),expected);
+    });
+    trackTask(label,true);
 }
 
 inline Text App::recipePrompt(const Json& plan,const Text& zip,const Text& variant) const {
-    auto sources=L"PyPI   "+field(plan,"source_id");
+    auto sources=L"PyPI   "+downloadLabel(field(plan,"source_id"));
     if (get(plan,"engine")!="rvc-hybrid") sources+=L"   +   PyTorch CUDA";
-    if (variant.empty())
-        return name(Fetch)+L" ?\n\n"+zip+L"\n"+field(plan,"count")+L" wheels   ·   "+
-            field(plan,"download_bytes")+L" bytes\n"+sources+L"\n"+field(plan,"mode");
     auto& bytes=get(plan,"download_bytes");
     wchar_t size[64]{};
     if (bytes.is_number()) _snwprintf_s(size,_TRUNCATE,L"%.2f MiB",bytes.get<double>()/1048576.0);
     return tr(L"确认获取以下依赖包？",L"以下の依存パッケージを取得しますか？",
-              L"Fetch these dependencies?")+L"\n\n"+variantName(variant)+L"\n"+
+              L"Fetch these dependencies?")+L"\n\n"+engineTitle(plan)+L"\n"+
+           (variant.empty()?L"":variantName(variant)+L"\n")+
            tr(L"依赖包",L"依存パッケージ",L"Dependencies")+L"  "+field(plan,"count")+L"    ·    "+
            tr(L"已缓存",L"キャッシュ済み",L"Cached")+L"  "+field(plan,"cached",L"—")+L"\n"+
            tr(L"需下载",L"ダウンロード",L"Download")+L"  "+size+L"  ("+field(plan,"download_bytes",L"—")+
-           L" bytes)\nPyPI   "+downloadLabel(field(plan,"source_id"))+L"    ·    "+
+           L" bytes)\n"+sources+L"    ·    "+
            downloadLabel(field(plan,"mode"))+L"\n\n"+zip;
 }
 
-inline void App::planRecipe(const Text& zip,const Text& variant,const Text& digest) {
+inline void App::planRecipe(const Text& zip,const Text& variant,const Text& digest,const Text& existing) {
     // Each --out is create-only. Bind fetch to the exact plan reviewed by the user.
     auto path=work/(uuid()+L".recipe");
-    run(name(Fetch),[c=cli,args=recipeArgs(false,zip,path,variant)]{return c.call(args);},
-        [this,path,zip,variant,digest](Json j) {
+    auto label=tr(L"准备依赖",L"依存関係の準備",L"Preparing dependencies");
+    auto args=recipeArgs(false,zip,path,variant);
+    bool choose=variant.empty() && existing.empty();
+    if (choose) args.push_back(L"--choices");
+    run(label,[c=cli,args]{return c.call(args);},
+        [this,path,zip,variant,digest,existing,choose](Json j) {
             auto& plan=get(j,"plan");
             auto choices=recipeVariants(plan);
             auto selected=variant;
             auto changed=tr(L"依赖计划已变化，请重新选择组件包。",
                             L"取得内容が変更されました。パッケージを選び直してください。",
                             L"The dependency plan changed. Select the package again.");
-            if (variant.empty() && !choices.empty()) {
+            if (!digest.empty() && field(plan,"sha256")!=digest) { note(changed,true); return; }
+            if (choose) {
                 Popup popup(dpi,language,dark);
-                variantChoices(popup,choices);
-                int index=showMenu(popup);
-                if (index<0 || index>=int(choices.size()) || locked()) { note(name(Cancel)); return; }
-                selected=choices[index];
+                popup.logo=largeIcon;
+                popup.heading=name(Fetch)+L"   ·   "+engineTitle(plan);
+                popup.setDependencies(get(j,"packages"),field(plan,"variant",L"fixed"),false);
+                if (showMenu(popup)!=0 || locked()) { note(name(Cancel)); return; }
+                selected=popup.fixed()?Text{}:popup.selection;
                 if (selected!=field(plan,"variant"))
                     return planRecipe(zip,selected,field(plan,"sha256"));
             } else if ((!variant.empty() && (field(plan,"variant")!=variant || field(plan,"sha256")!=digest ||
@@ -106,11 +129,99 @@ inline void App::planRecipe(const Text& zip,const Text& variant,const Text& dige
                 return;
             }
             if (!ask(recipePrompt(plan,zip,selected)) || locked()) {note(name(Cancel));return;}
-            command(Fetch,recipeArgs(true,zip,path,selected),true,[this](Json receipt) {
+            command(Fetch,recipeArgs(true,zip,path,selected),true,[this,existing](Json receipt) {
                 auto package=field(receipt,"package");
                 note(package);
-                install(package);
+                install(package,true,existing);
             });
         });
+    trackTask(label,true);
+}
+inline Text taskStage(const Popup& p,const Text& key) {
+    if (key==L"index") return p.local(L"查询软件源",L"配布元を確認中",L"Looking up packages");
+    if (key==L"retry") return p.local(L"重试下载",L"再試行中",L"Retrying");
+    if (key==L"download") return p.local(L"正在下载",L"ダウンロード中",L"Downloading");
+    if (key==L"verified") return p.local(L"依赖校验通过",L"検証済み",L"Package verified");
+    if (key==L"assemble") return p.local(L"组装离线包",L"ZIP を作成中",L"Building offline ZIP");
+    if (key==L"uv") return p.local(L"安装依赖",L"依存関係を導入中",L"Installing dependencies");
+    if (key==L"probe") return p.local(L"检查引擎",L"エンジンを確認中",L"Checking engine");
+    if (key==L"extract") return p.local(L"解压文件",L"展開中",L"Extracting");
+    if (key==L"reuse") return p.local(L"检查已有环境",L"既存の環境を確認中",L"Checking local files");
+    if (key==L"verify") return p.local(L"校验文件",L"ファイルを検証中",L"Verifying files");
+    return p.local(L"准备中",L"準備中",L"Preparing");
+}
+
+inline void showSnapshot(Popup& p,const Json& snap) {
+    auto size=[](const Json& value){return value.is_number()?value.get<double>():0.;};
+    double current=size(get(snap,"current")),total=size(get(snap,"total"));
+    p.fraction=total>0?std::clamp(current/total,0.,1.):-1;
+    auto age=(GetTickCount64()-p.started)/1000;
+    wchar_t amount[96]{};
+    if (total>0)
+        swprintf_s(amount,L"%.1f / %.1f MiB    %d%%    ·    %02llu:%02llu",
+                   current/1048576.,total/1048576.,int(p.fraction*100),age/60,age%60);
+    else swprintf_s(amount,L"%02llu:%02llu",age/60,age%60);
+    p.amount=amount;
+    p.stage=p.stopping?p.local(L"正在取消",L"中止中",L"Cancelling"):
+            taskStage(p,field(snap,"stage",total>0?L"download":L""));
+    p.summaryLine=field(snap,"item",p.heading);
+    if (p.summaryLine.empty()) p.summaryLine=p.heading;
+    if (get(snap,"lines").is_array()) {
+        Text log;
+        for (auto& line:get(snap,"lines")) if (line.is_string()) log+=wide(line.get<std::string>())+L"\r\n";
+        p.setDetails(log);
+    }
+    RECT area{p.px(18),p.px(60),p.px(p.width-18),p.px(146)};
+    if (p.window) InvalidateRect(p.window,&area,FALSE);
+}
+
+// DialogBox pumps Win32 messages; only this dialog owns completion while it is open.
+inline void App::trackTask(const Text& titleText,bool continueNext) {
+    if (!busy() || taskOpen) return;
+    Popup p(dpi,language,dark);
+    p.task=true;
+    p.logo=largeIcon;
+    p.heading=titleText;
+    p.stage=taskStage(p,L"");
+    p.summaryLine=titleText;
+    if (cancelable) p.cancel=[this] {write(cancelFile,true);};
+    Json result;
+    Text failure;
+    p.poll=[&] {
+        bool complete=job.wait_for(0ms)==std::future_status::ready;
+        if (complete) KillTimer(p.window,2);
+        auto snap=progressFile.empty()?Json::object():read(progressFile);
+        if (snap.is_object()) showSnapshot(p,snap);
+        if (!complete) return;
+        try {result=job.get();}
+        catch (const std::exception& e) {failure=wide(e.what());}
+        p.done=true;
+        p.error=!failure.empty();
+        if (!p.error && continueNext) return p.finish(1);
+        p.stage=p.error?(failure==L"CANCELLED"?tr(L"下载已取消",L"中止しました",L"Cancelled"):
+            tr(L"操作失败",L"処理に失敗しました",L"Failed")):tr(L"已完成",L"完了",L"Completed");
+        if (!p.error) p.fraction=1;
+        p.summaryLine=p.error?failure.substr(0,failure.find_first_of(L"\r\n")):titleText;
+        p.setDetails(p.details+(p.error?failure:p.stage)+L"\r\n");
+        if (p.error && !p.expanded) {p.expanded=true;p.refreshTask(true);}
+        else p.refreshTask();
+        if (GetFocus()!=p.viewer) SetFocus(GetDlgItem(p.window,Popup::base+1));
+    };
+    taskOpen=true;
+    p.show(win);
+    taskOpen=false;
+    if (!p.done) return; // A dialog creation failure leaves the normal tick handler in charge.
+    std::error_code ec;
+    if (!progressFile.empty()) fs::remove(progressFile,ec);
+    if (!cancelFile.empty()) fs::remove(cancelFile,ec);
+    progressFile.clear();
+    cancelFile.clear();
+    progress.clear();
+    cancelable=false;
+    auto callback=std::move(completed);
+    if (!p.details.empty()) log+=p.details;
+    if (p.error) {note(failure,true);return;}
+    if (!continueNext) note(titleText+L"   ✓");
+    if (callback) callback(std::move(result));
 }
 } // namespace vc

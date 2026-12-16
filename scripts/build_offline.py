@@ -1,6 +1,7 @@
 """Build the Windows launcher, engine ZIPs and runtime from local, pinned dependencies."""
 
 import argparse
+import os
 import base64
 import hashlib
 from importlib import metadata
@@ -21,14 +22,22 @@ else:
 
 
 ROOT = manage.ROOT
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 RUNTIME_VERSION = "1.0.0"
 RUNTIME_REVISION = "1"
 LOCK = offline.LOCK_FILE
 PLUGIN = f"vcc-engine-{VERSION}-windows-x64-cuda.zip"
-OFFICIAL_VERSION = "1.1.0"
+OFFICIAL_VERSION = "1.2.0"
 OFFICIAL = f"rvc-official-engine-{OFFICIAL_VERSION}-windows-x64-cuda.zip"
-HYBRID_VERSION = "1.6.0"
+def hybrid_version(source):
+    version = (source / "VERSION").read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
+        raise ValueError("Invalid Hybrid VERSION")
+    return version
+
+
+HYBRID_ROOT = ROOT / "hybrid"
+HYBRID_VERSION = hybrid_version(HYBRID_ROOT) if (HYBRID_ROOT / "VERSION").is_file() else None
 HYBRID = f"rvc-hybrid-engine-{HYBRID_VERSION}-windows-x64-cpu.zip"
 HYBRID_CUDA = f"rvc-hybrid-engine-{HYBRID_VERSION}-windows-x64-cuda.zip"
 RUNTIME = f"vcc-runtime-{RUNTIME_VERSION}-windows-x64-cuda.zip"
@@ -167,8 +176,11 @@ def plugin_files(wheel_dir=None, lock=None, lock_digest=None, *, official=False)
         yield from wheel_files(wheel_dir, lock)
     for path in manage.application_files():
         relative = path.relative_to(ROOT)
-        if official and relative.as_posix() in {"server/voice_changer/RVC/backend/legacy.py",
-                                                "server/voice_changer/RVC/backend/hybrid.py"}:
+        if official and relative.as_posix() in {
+            "server/voice_changer/RVC/backend/legacy.py", "server/voice_changer/RVC/backend/hybrid.py",
+            "server/voice_changer/Beatrice/open_stream.py", "server/voice_changer/Beatrice/open_network.py",
+            "server/model_converter/beatrice/network.py",
+        }:
             continue
         if relative.parts[0] in {"server", "third_party"}:
             yield relative.as_posix(), path, None
@@ -182,7 +194,7 @@ def plugin_files(wheel_dir=None, lock=None, lock_digest=None, *, official=False)
     yield LOCK, lock, lock_digest
 
 
-def hybrid_files(wheel_dir=None, *, cuda=False):
+def hybrid_files(wheel_dir=None, *, cuda=False, source=HYBRID_ROOT):
     lock = ROOT / (offline.HYBRID_CUDA_LOCK if cuda else offline.HYBRID_LOCK)
     digest = manage.file_hash(lock)
     if wheel_dir:
@@ -190,7 +202,13 @@ def hybrid_files(wheel_dir=None, *, cuda=False):
     elif cuda:
         raise ValueError("The Hybrid CUDA variant requires the complete offline wheel set")
     for name in (*LICENSES, *offline.HYBRID_FILES):
-        yield name, ROOT / name, None
+        if name.startswith("hybrid/"):
+            path = source / name.removeprefix("hybrid/")
+            if path.resolve() != path or not path.is_file():
+                raise ValueError(f"Missing or linked Hybrid source: {name}")
+            yield name, path, manage.file_hash(path)
+        else:
+            yield name, ROOT / name, None
     yield offline.HYBRID_LOCK, lock, digest
 
 
@@ -270,7 +288,9 @@ def launcher_entries():
 def write_file(bundle, name, source, expected):
     wheel = expected and name == f"payload/wheels/{source.name}" and source.suffix == ".whl"
     lock = expected and name == f"payload/{LOCK}"
-    if ((not wheel and not lock and not source.is_relative_to(ROOT)) or source.resolve() != source or not source.is_file()
+    engine_file = (expected and name.startswith("payload/hybrid/") and name[8:] in offline.HYBRID_FILES
+                   and source.name == PurePosixPath(name).name)
+    if ((not wheel and not lock and not engine_file and not source.is_relative_to(ROOT)) or source.resolve() != source or not source.is_file()
             or any(part.casefold() in manage.PRIVATE_NAMES for part in source.parts)):
         raise RuntimeError(f"Missing, private or linked input: {source}")
     digest = hashlib.sha256()
@@ -284,7 +304,7 @@ def write_file(bundle, name, source, expected):
     return {"size": size, "sha256": digest.hexdigest()}
 
 
-def package_metadata(files, kind, *, official=False, hybrid=None):
+def package_metadata(files, kind, *, official=False, hybrid=None, official_version=OFFICIAL_VERSION, engine_version=None):
     index = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
     manifest = {
         "format": 2, "engine": "vcc", "kind": kind, "platform": "windows-x64",
@@ -297,9 +317,9 @@ def package_metadata(files, kind, *, official=False, hybrid=None):
     if kind == "engine":
         manifest["resources"] = ["hubert_base.pt", "rmvpe.onnx", "rmvpe.pt"]
         if hybrid:
-            manifest.update(engine="rvc-hybrid", version=HYBRID_VERSION, resources=list(offline.HYBRID_RESOURCES))
+            manifest.update(engine="rvc-hybrid", version=engine_version or HYBRID_VERSION, resources=list(offline.HYBRID_RESOURCES))
         elif official:
-            manifest.update(engine="rvc-official", version=OFFICIAL_VERSION, resources=[
+            manifest.update(engine="rvc-official", version=official_version, resources=[
                 "rvc-upstream-hubert-base/config.json", "rvc-upstream-hubert-base/preprocessor_config.json",
                 "rvc-upstream-hubert-base/pytorch_model.bin", "rmvpe.pt",
             ])
@@ -307,7 +327,7 @@ def package_metadata(files, kind, *, official=False, hybrid=None):
     return {"manifest.json": manage.manifest_bytes(manifest), "files.json": index}
 
 
-def build(output, sources, *, kind, official=False, hybrid=None, entries=None):
+def build(output, sources, *, kind, official=False, hybrid=None, entries=None, official_version=OFFICIAL_VERSION, engine_version=None):
     partial = output.with_suffix(".zip.partial")
     prefix = "" if kind == "launcher" else "payload/"
     files = {}
@@ -323,7 +343,8 @@ def build(output, sources, *, kind, official=False, hybrid=None, entries=None):
         if kind == "launcher":
             extras = launcher_entries() if entries is None else entries
         else:
-            extras = package_metadata(files, kind, official=official, hybrid=hybrid)
+            extras = package_metadata(files, kind, official=official, hybrid=hybrid, official_version=official_version,
+                                      engine_version=engine_version)
         for name, data in extras.items():
             bundle.writestr(name, data)
 
@@ -348,10 +369,13 @@ def main():
                                             "lightweight", "all"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--python-gui", action="store_true", help="Build the optional Qt launcher instead of native")
+    parser.add_argument("--hybrid-source", type=Path, help="Independent Hybrid source checkout")
     parser.add_argument("--wheel-dir", type=Path)
     parser.add_argument("--hybrid-wheel-dir", type=Path, help="include Hybrid CPU wheels in the all target")
     parser.add_argument("--wheel-lock", type=Path, help="trusted wheel hashes for the same complete set of pins")
     args = parser.parse_args()
+    if args.hybrid_source and args.target not in ("hybrid", "hybrid-cuda"):
+        parser.error("--hybrid-source requires a Hybrid build")
     if args.python_gui and args.target != "launcher":
         parser.error("--python-gui requires launcher")
     if args.wheel_dir and args.target not in {"plugin", "official", "hybrid", "hybrid-cuda", "all"}:
@@ -372,16 +396,25 @@ def main():
     lock, lock_digest = select_lock(args.wheel_lock)
     args.output.mkdir(parents=True)
     with (args.output / "SHA256SUMS").open("x", encoding="ascii", newline="\n") as sums:
-        if args.target in {"plugin", "lightweight", "all"}:
+        # Public desktop builds only contain the Legacy asset on its initial release.
+        include_vcc = not os.environ.get("VC_DESKTOP_FEED") or os.environ.get("VC_VCC_RELEASE") == "first"
+        # Subsequent desktop builds reuse all published engines. Release changed ones separately.
+        include_engines = args.target == "lightweight" and not os.environ.get("VC_DESKTOP_PREVIOUS")
+        if args.target in {"plugin", "all"} or (args.target == "lightweight" and include_vcc):
             sums.write(build(args.output / PLUGIN, plugin_files(args.wheel_dir, lock, lock_digest), kind="engine"))
-        if args.target in {"official", "lightweight", "all"}:
+        if args.target in {"official", "all"} or include_engines:
             sources = plugin_files(args.wheel_dir, lock, lock_digest, official=True)
             sums.write(build(args.output / OFFICIAL, sources, kind="engine", official=True))
-        if args.target in {"hybrid", "hybrid-cuda", "lightweight"} or args.hybrid_wheel_dir:
+        if args.target in {"hybrid", "hybrid-cuda"} or include_engines or args.hybrid_wheel_dir:
             cuda = args.target == "hybrid-cuda"
-            sources = hybrid_files(args.hybrid_wheel_dir or args.wheel_dir, cuda=cuda)
-            sums.write(build(args.output / (HYBRID_CUDA if cuda else HYBRID), sources, kind="engine",
-                             hybrid="cuda" if cuda else "cpu"))
+            source = (args.hybrid_source or HYBRID_ROOT).resolve()
+            if not (source / "VERSION").is_file():
+                parser.error("Initialize the Hybrid submodule: git submodule update --init hybrid")
+            version = hybrid_version(source)
+            profile = "cuda" if cuda else "cpu"
+            sources = hybrid_files(args.hybrid_wheel_dir or args.wheel_dir, cuda=cuda, source=source)
+            archive = args.output / f"rvc-hybrid-engine-{version}-windows-x64-{profile}.zip"
+            sums.write(build(archive, sources, kind="engine", hybrid=profile, engine_version=version))
         if args.target in {"runtime", "all"}:
             sums.write(build(args.output / RUNTIME, environment_files(lock, lock_digest), kind="runtime"))
         if args.target in {"launcher", "lightweight", "all"}:

@@ -1,6 +1,8 @@
 """Single-writer engine supervision. No plugin code runs in this process."""
 
 import asyncio
+import base64
+import re
 from dataclasses import dataclass
 import json
 import os
@@ -33,6 +35,56 @@ class Settings:
     data_dir: Path
     pretrain_dir: Path
     frontend_dir: Path
+
+
+def _version(value):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:[-+][a-zA-Z0-9.+-]+)?", value) and len(value) <= 100:
+        return value
+    return None
+
+
+def _metadata(path):
+    try:
+        if path.is_file() and not path.is_symlink():
+            with path.open("rb") as stream:
+                raw = stream.read(1024 * 1024 + 1)
+            if len(raw) <= 1024 * 1024:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    return data
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def server_version(root):
+    """Local display metadata only. The updater owns signature verification."""
+    info = _metadata(root / "desktop-app.json")
+    if isinstance(info.get("payload"), str):
+        try:
+            info = json.loads(base64.b64decode(info["payload"], validate=True))
+        except (ValueError, RecursionError):
+            return None
+    if isinstance(info, dict) and info.get("app") == "server":
+        return _version(info.get("version"))
+    return None
+
+
+def engine_version(directory, manifest):
+    if not manifest or not directory:
+        return None
+    engine = manifest["engine_id"]
+    if directory.parent.name == "p":
+        info = _metadata(directory.parent.parent / "manifest.json")
+        if info.get("kind") == "engine" and info.get("engine") == engine:
+            return _version(info.get("version"))
+    elif engine == "rvc-hybrid":
+        try:
+            with (directory / "VERSION").open(encoding="ascii") as stream:
+                return _version(stream.read(102).strip())
+        except (OSError, UnicodeError):
+            pass
+    return None
 
 
 def discover(directory):
@@ -82,6 +134,8 @@ class Supervisor:
     def __init__(self, config):
         self.config = config
         self.manifest, self.error = discover(config.plugin_dir)
+        self.server_version = server_version(Path(__file__).resolve().parents[1])
+        self.engine_version = engine_version(config.plugin_dir, self.manifest)
         self.state = "failed" if self.error else ("stopped" if self.manifest else "absent")
         self.generation = 0
         self.pid = self.endpoint = self.exit_code = self.task = None
@@ -106,6 +160,7 @@ class Supervisor:
         telemetry = self.telemetry if fresh else {}
         return {
             "service_id": "voice-changer-host",
+            "server_version": self.server_version,
             "api_version": 1,
             "instance_id": self.config.instance_id,
             "pid": os.getpid(),
@@ -113,6 +168,7 @@ class Supervisor:
             "engines": [{
                 "engine_id": self.manifest["engine_id"] if available else "vcc",
                 "installed": available, "ready": ready,
+                "version": self.engine_version,
                 "capabilities": self.capabilities,
                 "declared_capabilities": self.manifest["capabilities"] if available else [],
             }],
@@ -141,6 +197,7 @@ class Supervisor:
                 await self.task
             if command in ("start", "restart") and (self.task is None or self.task.done()):
                 self.manifest, self.error = discover(self.config.plugin_dir)
+                self.engine_version = engine_version(self.config.plugin_dir, self.manifest)
                 if not self.manifest:
                     self.state = "failed" if self.error else "absent"
                     return

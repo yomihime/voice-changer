@@ -15,6 +15,16 @@ STANDARD_TYPES = (
 )
 
 
+def official_onnx(params):
+    return (params.get("isONNX") is True and params.get("embChannels") == 768
+            and params.get("version") in ("v2.1", "v2.2") and type(params.get("f0")) is bool
+            and params.get("samplingRate") in (32000, 40000, 48000)
+            and params.get("modelType") == (EnumInferenceTypes.onnxRVC.value if params["f0"]
+                                             else EnumInferenceTypes.onnxRVCNono.value)
+            and params.get("embOutputLayer") == 12 and params.get("useFinalProj") is False
+            and PureWindowsPath(params.get("modelFile", "")).suffix.lower() == ".onnx")
+
+
 def describe(params, indexed, backend):
     """Use catalog metadata only. Browsing must never initialize an inference session."""
     extension = PureWindowsPath(params["modelFile"]).suffix.lower()[1:]
@@ -29,7 +39,7 @@ def describe(params, indexed, backend):
     return {
         "family": "RVC", "format": extension, "version": version,
         "precision": precision if precision in ("fp16", "fp32", "int8") else "auto",
-        "backends": ["legacy", "official"] if standard else ["legacy"],
+        "backends": ["legacy", "official"] if standard or official_onnx(params) else ["legacy"],
         "parameters": [key for key, enabled in (
             ("pitch", f0), ("index", indexed), ("protect", backend == "legacy" and f0 and indexed), ("detector", f0)
         ) if enabled],
@@ -41,7 +51,7 @@ def inspect_model(path):
     if path.suffix.lower() == ".onnx":
         from voice_changer.RVC.onnx_tools import inspect_onnx
 
-        return inspect_onnx(path)
+        return inspect_onnx(path, hybrid=True)
     if path.suffix.lower() != ".pth":
         raise ValueError("Unsupported RVC format")
     import torch
@@ -68,7 +78,10 @@ def inspect_model(path):
             or not speakers.numel() or not phone.numel()):
         raise ValueError("Invalid RVC weights")
     slot = RVCModelSlot(modelFile=path.name, version=version)
-    return RVCModelSlotGenerator.from_checkpoint(checkpoint, slot)
+    slot = RVCModelSlotGenerator.from_checkpoint(checkpoint, slot)
+    # Partial legacy checkpoints can be registered but cannot be exported.
+    slot.can_prepare_stream = "dec.conv_pre.weight" in weights
+    return slot
 
 
 def validate_calibration(path):

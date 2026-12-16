@@ -11,6 +11,7 @@ import http.client
 from importlib import import_module
 from ipaddress import IPv4Address
 import json
+import re
 import os
 from pathlib import Path
 import socket
@@ -21,7 +22,7 @@ import threading
 import uuid
 import webbrowser
 
-from .i18n import LANGUAGES, Message
+from .i18n import SYSTEM_LANGUAGE, Message
 
 
 def launcher_module(name):
@@ -50,7 +51,7 @@ class Settings:
     open_client: bool = False
     theme: int = 0
     open_native: bool = False
-    language: int = 0
+    language: int = SYSTEM_LANGUAGE
 
     def __post_init__(self):
         if type(self.port) is not int or not 1 <= self.port <= 65535:
@@ -74,8 +75,8 @@ def read_settings(root: Path) -> Settings:
         values["open_native"] = saved.get("openNative") is True and not values["bind_lan"]
         if values["open_native"]:
             values["open_client"] = False
-        language = saved.get("language", 0)
-        values["language"] = language if type(language) is int and 0 <= language < len(LANGUAGES) else 0
+        language = saved.get("language", SYSTEM_LANGUAGE)
+        values["language"] = language if type(language) is int and 0 <= language <= SYSTEM_LANGUAGE else SYSTEM_LANGUAGE
         theme = saved.get("theme", 0)
         return Settings(port=port, theme=theme if type(theme) is int and 0 <= theme <= 2 else 0, **values)
     except (OSError, ValueError):
@@ -206,6 +207,9 @@ class EndpointState:
     allocated_mib: float | None = None
     audio: AudioSnapshot = AudioSnapshot()
     lan: LanStatus | None = None
+    engine: str = ""
+    engine_version: str = ""
+    server_version: str = ""
 
     @property
     def ready(self) -> bool:
@@ -267,7 +271,16 @@ def _probe_host(port: int, timeout: float) -> EndpointState | None:
 
         code = details.get("exit_code")
         error = details.get("error")
+        engines = snapshot.get("engines")
+        item = engines[0] if isinstance(engines, list) and engines and isinstance(engines[0], dict) else {}
+
+        def version(value):
+            return value if isinstance(value, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][a-zA-Z0-9.+-]{1,64})?", value) else ""
+
         identity = dict(instance=snapshot["instance_id"], host_pid=pid(snapshot.get("pid")),
+                        engine=item.get("engine_id") if item.get("engine_id") in ("vcc", "rvc-hybrid", "rvc-official") and item.get("installed") else "",
+                        engine_version=version(item.get("version")),
+                        server_version=version(snapshot.get("server_version")),
                         lan=LanStatus.parse(snapshot.get("lan")),
                         worker_pid=pid(details.get("pid")), worker_exit=code if type(code) is int else None,
                         error=error[:64] if isinstance(error, str) else "")

@@ -281,7 +281,7 @@ class ModelLibraryTest(unittest.TestCase):
             self.command("begin", slot=0, files=[good])
 
     def codec(self):
-        def inspect(path):
+        def inspect(path, *, hybrid=False):
             precision = path.read_text()
             if precision not in ("fp16", "fp32", "int8"):
                 raise ValueError("Codec rejected model")

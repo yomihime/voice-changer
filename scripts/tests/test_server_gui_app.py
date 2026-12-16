@@ -27,6 +27,9 @@ class ServerUiTests(unittest.TestCase):
     def setUpClass(cls):
         cls.qt = QApplication.instance() or QApplication([])
         gui.configure_fonts(cls.qt)
+        # Keep a single module identity across the per-window sys.modules patches.
+        # Otherwise lazy package discovery can replace the mocked select_engine.
+        gui.launcher_module("engines")
 
     @classmethod
     def tearDownClass(cls):
@@ -177,10 +180,17 @@ class ServerUiTests(unittest.TestCase):
                 window.rollback_button.click()
                 self.assertIn("RVC Official", dialog.call_args.args[0])
             window.engine_combo.setCurrentIndex(0)
+            self.assertFalse(window.rollback_button.isEnabled())
+            window._components_state["engines"][0].update(can_rollback=True, previous_version="0.9.0")
+            window._update_controls()
+            with patch.object(window, "_confirm", return_value=True), patch.object(window, "_component_job") as job:
+                window.rollback_button.click()
+                job.call_args.args[0]()
+                service.rollback.assert_called_once_with(window.root, "vcc")
             select.assert_not_called()
             window.select_engine_button.click()
             self.wait_for(lambda: not window._workers)
-            select.assert_called_once_with(window.data_root, "vcc", window._probe_engine)
+            select.assert_called_once_with(window.data_root, "vcc")
 
     def test_new_launcher_recommends_hybrid_and_puts_precision_in_client(self):
         legacy = dict(path="legacy.zip", engine_id="vcc", version="1", error="")
@@ -242,7 +252,7 @@ class ServerUiTests(unittest.TestCase):
                           missing_resources=["content_vec_500.onnx", "rmvpe.onnx"])
             window.select_engine_button.click()
             self.wait_for(lambda: not window._workers)
-            select.assert_called_once_with(window.data_root, "rvc-hybrid", window._probe_engine)
+            select.assert_called_once_with(window.data_root, "rvc-hybrid")
             install.assert_not_called()
             self.assertFalse(window.weight_buttons["content_vec_500.onnx"].isHidden())
             self.assertTrue(window.weight_buttons["hubert_base.pt"].isHidden())
@@ -903,6 +913,25 @@ class ServerUiTests(unittest.TestCase):
             controller.open_client.assert_not_called()
             controller.open_native.assert_not_called()
 
+    def test_system_language_is_saved_as_a_mode_not_a_locale(self):
+        with patch.object(gui, "QLocale") as locale, patch.object(gui, "read_settings", return_value=Settings()), \
+                patch.object(gui, "save_settings") as save, patch.object(gui.ServerWindow, "_create_tray"), \
+                patch.object(gui, "probe_endpoint", return_value=EndpointState("Closed", 18888)):
+            locale.system.return_value.uiLanguages.return_value = ["fr-FR"]
+            window = gui.ServerWindow(Path.cwd(), launcher=False)
+            self.windows.append(window)
+            self.assertEqual(window.language, 1)
+            self.assertEqual(window.language_combo.currentIndex(), 3)
+            save.assert_not_called()
+            window.language_combo.setCurrentIndex(2)
+            self.assertEqual(window.language, 2)
+            self.assertEqual(save.call_args.args[1].language, 2)
+            locale.system.return_value.uiLanguages.return_value = ["zh-Hans-CN"]
+            window.language_combo.setCurrentIndex(3)
+            self.assertEqual(window.language, 0)
+            self.assertEqual(save.call_args.args[1].language, 3)
+            self.wait_for(lambda: not window._workers)
+
     def test_saved_language_applies_before_first_probe_and_survives_other_edits(self):
         with patch.object(gui, "read_settings", return_value=Settings(language=2)), \
                 patch.object(gui, "save_settings") as save, patch.object(gui.ServerWindow, "_create_tray"), \
@@ -949,7 +978,18 @@ class ServerUiTests(unittest.TestCase):
                 self.qt.processEvents()
                 self.assertEqual(page.horizontalScrollBar().maximum(), 0, link.text())
                 self.assertLessEqual(link.sizeHint().width(), link.width(), link.text())
+            window._endpoint = EndpointState("VCClientReady", 19000, instance="secret-instance",
+                                             device="CUDA / private-device", engine="rvc-hybrid", engine_version="1.15.0")
             dialog = AboutDialog(window)
+            with patch("scripts.server_gui.view.QDesktopServices.openUrl") as navigate:
+                dialog.releases.click()
+                self.assertEqual(navigate.call_args.args[0].toString(), "https://github.com/yomihime/voice-changer/releases")
+            with patch.object(QApplication, "clipboard") as clipboard:
+                dialog._copy_info()
+                clipboard.return_value.setText.assert_called_once_with(dialog.diagnostics)
+            self.assertIn("Hybrid 1.15.0", dialog.diagnostics)
+            self.assertNotIn("secret-instance", dialog.diagnostics)
+            self.assertNotIn("private-device", dialog.diagnostics)
             self.assertEqual(dialog.windowTitle(), window.about_button.accessibleName())
             self.assertIn("Wataru Okada", dialog.document.toPlainText())
             dialog.deleteLater()

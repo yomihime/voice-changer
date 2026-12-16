@@ -98,7 +98,7 @@ def load_manifest() -> dict:
     return json.loads(MANIFEST.read_text(encoding="utf-8"))
 
 
-def write_manifest(upstream: Path, commit: str) -> None:
+def source_manifest(upstream: Path, commit: str) -> dict:
     entries = []
     for source, destination in SOURCE_MAPPINGS.items():
         content = git_bytes(upstream, commit, source)
@@ -116,6 +116,11 @@ def write_manifest(upstream: Path, commit: str) -> None:
         "localPackageFiles": sorted(LOCAL_PACKAGE_FILES),
         "patch": PATCH.relative_to(VENDOR).as_posix(),
     }
+    return manifest
+
+
+def write_manifest(upstream: Path, commit: str) -> None:
+    manifest = source_manifest(upstream, commit)
     MANIFEST.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

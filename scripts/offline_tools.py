@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import tempfile
+import threading
 
 
 PYTHON = "3.12.14"
@@ -33,11 +34,30 @@ def _select(name, candidates, explicit):
     return explicit.resolve(), "explicit"
 
 
-def _run(args, cwd, timeout=20):
+def _run(args, cwd, timeout=20, *, report=None):
     # In particular never inherit UV_TARGET, UV_SYSTEM_PYTHON, UV_FIND_LINKS,
     # virtual environment selectors, Python paths or arbitrary user configuration.
     env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
     env.update({key: str(cwd) for key in ("TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "USERPROFILE")})
+    if report:
+        # Only offline uv commands run here. Keep the timeout while draining both streams.
+        with subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", creationflags=HIDDEN) as proc:
+            watchdog = threading.Timer(timeout, proc.kill)
+            watchdog.start()
+            try:
+                for line in proc.stdout:
+                    line = re.sub(r"(?i)(?:https?|file)://\S+", "[source]", line.strip())
+                    if line:
+                        report("uv", line[:480])
+                code = proc.wait()
+                if code:
+                    raise RuntimeError(f"uv failed ({code})")
+            finally:
+                watchdog.cancel()
+                if proc.poll() is None:
+                    proc.kill()
+        return ""
     result = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
                             encoding="utf-8", errors="replace", timeout=timeout, creationflags=HIDDEN)
     if result.returncode:
@@ -114,7 +134,7 @@ def locked_hashes(lock: Path) -> dict[tuple[str, str], set[str]]:
     return pins
 
 
-def assemble(tools: dict, wheel_dir: Path, lock: Path, destination: Path) -> None:
+def assemble(tools: dict, wheel_dir: Path, lock: Path, destination: Path, *, report=None) -> None:
     """The installer owns the unique staging directory and its cleanup on failure."""
     requirements = locked_hashes(lock)
     # Only the launcher's own recipe may turn the ANTLR source pin into a wheel.
@@ -149,10 +169,16 @@ def assemble(tools: dict, wheel_dir: Path, lock: Path, destination: Path) -> Non
                 options = " ".join(f"--hash=sha256:{digest}" for digest in sorted(hashes))
                 print(f"{name}=={version} {options}", file=stream)
         uv = [tools["uv"], "--offline", "--no-config", "--no-python-downloads", "--no-cache", "--no-progress"]
-        _run([*uv, "venv", "--no-project", "--no-index", "--python", tools["python"], destination], temp)
+        def run(args, timeout=20):
+            if report:
+                report("uv", "uv " + ("venv" if "venv" in args else "pip " + args[args.index("pip")+1]))
+                return _run(args, temp, timeout=timeout, report=report)
+            return _run(args, temp, timeout=timeout)
+
+        run([*uv, "venv", "--no-project", "--no-index", "--python", tools["python"], destination])
         # The lock lists the entire closure. Do not follow direct references in
         # wheel metadata. Check dependency completeness separately after install.
-        _run([*uv, "pip", "install", "--python", interpreter, "--no-index", "--find-links", wheel_dir.resolve().as_uri(),
+        run([*uv, "pip", "install", "--python", interpreter, "--no-index", "--find-links", wheel_dir.resolve().as_uri(),
               "--only-binary", ":all:", "--no-deps", "--require-hashes", "--link-mode", "copy", "-r", pins],
-             temp, timeout=1800)
-        _run([*uv, "pip", "check", "--python", interpreter], temp, timeout=120)
+             timeout=1800)
+        run([*uv, "pip", "check", "--python", interpreter], timeout=120)

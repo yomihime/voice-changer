@@ -25,6 +25,7 @@ class OnnxRVCInferencer(Inferencer):
         if feature_type not in {"tensor(float16)", "tensor(float)"}:
             raise RuntimeError("Invalid ONNX feature input")
         self.isHalf = feature_type == "tensor(float16)"
+        self.explicit_sources = any(item.name == "noise" for item in session.get_inputs())
         self.model = session
         self.inferencerTypeVersion = inferencerTypeVersion
         return self
@@ -63,13 +64,23 @@ class OnnxRVCInferencer(Inferencer):
     def infer(self, feats, pitch_length, pitch, pitchf, sid, convert_length):
         if pitch is None or pitchf is None:
             raise RuntimeError("RVC pitch input missing")
-        return self._run({
+        inputs = {
             "feats": (feats, torch.float16 if self.isHalf else torch.float32),
             "p_len": (pitch_length, torch.int64),
             "pitch": (pitch, torch.int64),
             "pitchf": (pitchf, torch.float32),
             "sid": (sid, torch.int64),
-        })
+        }
+        if getattr(self, "explicit_sources", False):
+            # The eight-port export takes the same standard normal sources
+            # that the five-port graph samples internally.
+            n = feats.shape[1]
+            inputs.update(
+                noise=(torch.randn(1, 192, n, device=feats.device), torch.float32),
+                excitation=(torch.randn(1, n * 480, 1, device=feats.device), torch.float32),
+                phase=(torch.zeros(1, 1, 1, device=feats.device), torch.float32),
+            )
+        return self._run(inputs)
 
     def getInferencerInfo(self):
         info = super().getInferencerInfo()

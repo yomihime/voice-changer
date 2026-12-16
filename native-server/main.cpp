@@ -267,11 +267,11 @@ bool checkPreferences(App& app) {
         checks["engines"]["engines"][0]["hybrid_precision"]=true;
         checks["scan"]["packages"]=Json::array({
             {{"kind","runtime"},{"path","runtime.zip"}},
-            {{"kind","engine"},{"path","hybrid.zip"},{"runtime_state","missing"}}});
+            {{"kind","engine"},{"engine_id","rvc-hybrid"},{"path","hybrid.zip"},{"runtime_state","missing"},
+             {"hybrid_variants",{"cpu","cuda"}}}});
         app.showChecks(checks);
         if (!app.hasPrecision() || !app.preparePolicy(launch) || !launch.graph || !launch.canWarmAll() ||
-            read(app.prefs)!=existing || app.suggestedZip(false)!=L"hybrid.zip" ||
-            app.suggestedZip(true)!=L"hybrid.zip") return false;
+            read(app.prefs)!=existing || app.suggestedZip()!=L"hybrid.zip") return false;
         app.inference.graph=false;
         app.showChecks(checks);
         if (!app.preparePolicy(launch) || launch.graph || read(app.prefs)["hybridPolicy"]["graph"]!=false)
@@ -297,18 +297,28 @@ bool checkPreferences(App& app) {
         if (app.preparePolicy(launch)) return false;
         app.page=Panel;
         change(app.proxyBox,L"invalid");
+        if (app.languageChoice!=desktop::systemLanguage || app.language!=desktop::displayLanguage(3) ||
+            desktop::displayLanguage(3,0x040c)!=1 || desktop::displayLanguage(3,0x0804)!=0 ||
+            desktop::displayLanguage(3,0x0409)!=2 || desktop::displayLanguage(3,0x0411)!=1) return false;
+        app.setAppearance(Language,0);
+        app.setAppearance(QuickLanguage,3);
+        app.loadPreferences(read(app.prefs));
+        if (app.languageChoice!=3 || app.language!=desktop::displayLanguage(3) || read(app.prefs)["language"]!=3) return false;
         app.setAppearance(Language,1);
         app.setAppearance(Theme,2);
+        app.setAppearance(AccentChoice,4);
+        accentIndex=0;
         if (!app.dark || app.language!=1 || !app.setCloseAction(CloseAction::Exit)) return false;
         app.language=app.theme=0;
         app.closeAction=CloseAction::Ask;
         app.loadPreferences(read(app.prefs));
-        if (app.theme!=2 || app.language!=1 || app.closeAction!=CloseAction::Exit) return false;
+        if (accentIndex!=4 || app.theme!=2 || app.language!=1 || app.closeAction!=CloseAction::Exit) return false;
         app.setAppearance(QuickLanguage,2);
         app.setAppearance(Theme,1);
         if (app.dark || !app.setCloseAction(CloseAction::Tray)) return false;
         existing["language"]=2;
         existing["theme"]=1;
+        existing["accent"]=4;
         existing["nativeCloseAction"]="tray";
         if (read(app.prefs)!=existing || !app.setCloseAction(CloseAction::Ask)) return false;
         app.engines[0]["hybrid_policy_version"]=1;
@@ -371,7 +381,7 @@ bool checkVariants(App& app,HDC dc) {
         !recipeVariants({{"engine","rvc-hybrid"}}).empty() ||
         recipeArgs(false,L"x",L"y",{})!=Args{L"recipes",L"plan",L"--package",L"x",L"--out",L"y"} ||
         recipeArgs(true,L"x",L"y",L"cuda-only")!=Args{L"recipes",L"fetch",L"--package",L"x",
-            L"--plan",L"y",L"--variant",L"cuda-only"}) return false;
+            L"--plan",L"y",L"--jobs",L"3",L"--variant",L"cuda-only"}) return false;
     const auto saved=app.inference;
     auto& engine=app.engines[1];
     auto check=[&](const char* variant,bool cuda,const Text& profiles) {
@@ -414,6 +424,8 @@ bool checkVariants(App& app,HDC dc) {
     app.inference=saved;
     app.message.clear();
     engine.erase("hybrid_variant");
+    engine["hybrid_rocm"]=true;
+    engine["hybrid_npu"]=true;
     engine["hybrid_ov_gpu"]=true;
     app.inference=app.defaultPolicy();
     app.layout({dc,96,2,{false}},900,600);
@@ -424,6 +436,18 @@ bool checkVariants(App& app,HDC dc) {
     app.packagePolicy().apply(variables);
     if (std::count(variables.begin(),variables.end(),L"VC_HYBRID_OV_GPU=101")!=1 ||
         std::count(variables.begin(),variables.end(),L"VC_HYBRID_OV_GPU=111")) return false;
+    app.action(AllowNpu);
+    if (!app.packagePolicy().npu || app.inference.settings()["npu"]!=true) return false;
+    app.action(AllowNpu);
+    app.action(AllowRocm);
+    if (!app.packagePolicy().rocm || app.inference.settings()["rocm"]!=true) return false;
+    app.packagePolicy().apply(variables);
+    if (std::count(variables.begin(),variables.end(),L"VC_HYBRID_ROCM=1")!=1) return false;
+    engine.erase("hybrid_rocm");
+    if (app.packagePolicy().rocm) return false;
+    app.packagePolicy().apply(variables);
+    if (std::count(variables.begin(),variables.end(),L"VC_HYBRID_ROCM=1")) return false;
+    engine.erase("hybrid_npu");
     engine.erase("hybrid_ov_gpu");
     app.inference=saved;
     return true;
@@ -503,8 +527,42 @@ bool checkSharing(App& app,HDC dc) {
     app.page=Lan;
     return true;
 }
+// Render against the launcher's real package versions and sizes when available.
+// A standalone EXE must also be able to run its offline self-check.
+Json dependencyFixture(const fs::path& root,bool hybrid) {
+    Json input=read(root/"scripts"/(hybrid?"windows-hybrid-wheels.json":"windows-cuda-wheels.json"));
+    if (!input.is_array()) {
+        input=Json::array();
+        for (auto key:{"onnxruntime_gpu","numpy"}) input.push_back({{"filename",std::string(key)+"-1.0-test.whl"}});
+        if (hybrid) for (auto key:{"onnxruntime","openvino","openvino_telemetry","flatbuffers"})
+            input.push_back({{"filename",std::string(key)+"-1.0-test.whl"}});
+    }
+    Json pins=Json::array();
+    for (const auto& pkg:input) {
+        auto file=field(pkg,"filename");
+        auto first=file.find(L'-'),last=file.find(L'-',first+1);
+        if (first==Text::npos || last==Text::npos) continue;
+        auto name=file.substr(0,first);
+        std::replace(name.begin(),name.end(),L'_',L'-');
+        Json profiles={"fixed"};
+        if (hybrid) {
+            profiles=recipeFixture()["hybrid_variants"];
+            if (name==L"onnxruntime") profiles={"cpu","ort-only"};
+            if (name==L"onnxruntime-gpu") profiles={"cuda","cuda-only"};
+            if (name==L"openvino" || name==L"openvino-telemetry") profiles={"cpu","cuda","ov-only"};
+            if (name==L"flatbuffers") profiles={"cpu","cuda","ort-only","cuda-only"};
+        }
+        pins.push_back({{"name",utf8(name)},{"version",utf8(file.substr(first+1,last-first-1))},
+                        {"size",pkg.value("size",0.)},{"variants",profiles}});
+    }
+    return pins;
+}
 int exercise(App& app, const fs::path& output) {
+    const auto pins=dependencyFixture(app.cli.root,true);
+    const auto fixedPins=dependencyFixture(app.cli.root,false);
     if (!checkPreferences(app)) return 48;
+    if(!product::version("10.0.0.1").empty() || !product::version("C:/user").empty() ||
+       product::version("1.0.0-alpha.1")!="1.0.0-alpha.1") return 104;
     if (fs::exists(app.cli.root / "scripts/server_gui/voice-changer.png") && (!app.smallIcon || !app.largeIcon))
         return 10;
     app.cli.root = L"C:\\VoiceChanger";
@@ -748,13 +806,57 @@ int exercise(App& app, const fs::path& output) {
             DeleteObject(item);
             return ok;
         };
+        // Use only synthetic, non-identifying data for the localized product previews.
+        {
+            auto before=app.state, doctor=app.doctor;
+            auto engines=app.engines;
+            auto runtime=app.runtime;
+            int page=app.page;
+            Json example{{"engine_id","rvc-hybrid"},{"version","1.15.0"},{"active",true},
+                         {"installed",true},{"hybrid_policy_version",1},{"resources",{"content_vec_500.onnx","rmvpe.onnx"}}};
+            app.engines=Json::array({example});
+            app.doctor={{"component",example},{"runtime","Python 3.12.14   /   uv"}};
+            app.runtime=L"3.12.14";
+            app.state={{"service_id","voice-changer-host"},{"api_version",1},{"instance_id","fixture"},
+                       {"worker",{{"state","ready"}}},{"engines",app.engines},
+                       {"model",{{"device","cuda:0"},{"name","private-name"}}}};
+            if(app.diagnostics().find(L"private-name")!=Text::npos || app.diagnostics().find(L"Hybrid  1.15.0")==Text::npos)
+                return 101;
+            app.page=About;
+            auto draw=[&](Surface s){app.layout(s,996,624,true);};
+            if(!render(L"product",996,624,draw) || !app.buttons.count(CopyReport)) return 102;
+            app.page=Components;
+            app.state={};
+            SetEvent(app.host.process.h);
+            if(!render(L"setup",996,624,draw)) return 103;
+            ResetEvent(app.host.process.h);
+            app.page=page;
+            app.state=before;
+            app.doctor=doctor;
+            app.engines=engines;
+            app.runtime=runtime;
+        }
         if (!render(L"listening",900,600,[&](Surface s){app.layout(s,900,600,true);})) return 39;
-        app.page=Policy;
+        accentIndex=4;
+        app.page=Settings;
+        if (!render(L"honey",900,600,[&](Surface s){app.layout(s,900,600,true);})) return 88;
+        accentIndex=0;
+        app.page=Panel;
         auto saved=app.state;
+        app.state={};
+        app.progressStart=GetTickCount64()-5300;
+        if (!render(L"startup",900,600,[&](Surface s){app.layout(s,900,600,true);})) return 87;
+        app.page=Policy;
         app.state={};
         SetEvent(app.host.process.h); // Simulate a stopped Host for the startup policy.
         auto policyRender=[&](Surface s){app.layout(s,900,600,true);};
-        if (!render(L"policy",900,600,policyRender)) return 51;
+        app.engines[1]["hybrid_rocm"]=true;
+        app.engines[1]["hybrid_npu"]=true;
+        app.engines[1]["hybrid_ov_gpu"]=true;
+        if (!render(L"policy",900,600,policyRender) || !app.buttons.count(AllowNpu) || !app.buttons.count(AllowRocm)) return 51;
+        app.engines[1].erase("hybrid_rocm");
+        app.engines[1].erase("hybrid_npu");
+        app.engines[1].erase("hybrid_ov_gpu");
         app.inference.graph=false;
         if (!render(L"graph-off",900,600,policyRender)) return 76;
         app.inference.graph=true;
@@ -763,11 +865,42 @@ int exercise(App& app, const fs::path& output) {
             for (auto& [other,c]:app.buttons)
                 if (other!=id && b.x<c.x+c.w && c.x<b.x+b.w && b.y<c.y+c.h && c.y<b.y+b.h) return 61;
         }
+        Popup task(scale,lang,night);
+        task.logo=app.largeIcon;
+        task.task=true;
+        task.heading=app.name(Fetch);
+        task.started-=18000;
+        showSnapshot(task,{{"current",134217728},{"total",274428118},{"stage","download"},
+                           {"item","onnxruntime-gpu  ·  148,173,233 B"}});
+        if (task.fraction<.48 || task.fraction>.49 || task.amount.find(L"48%")==Text::npos) return 83;
+        task.cancel=[] {};
+        task.details=L"12:10:01  [prepare]  19 packages · 7 cached · official\r\n"
+                     L"12:10:01  [verified]  1/19  anyio  (cache, SHA-256 …)\r\n"
+                     L"12:10:01  [index]  openvino\r\n12:10:02  [download]  onnxruntime-gpu";
+        if (!task.inspectControls() || !render(L"install",task.width,task.height,
+            [&](Surface s){task.paint(s,true);})) return 81;
+        task.expanded=true;
+        task.measure(600);
+        if (!render(L"install-details",task.width,task.height,[&](Surface s){task.paint(s,true);})) return 82;
+        app.page=Components;
+        if (!render(L"engine-options",900,600,[&](Surface s){app.layout(s,900,600,true);})) return 84;
+        app.page=Policy;
         auto plan=recipeFixture();
         Popup choice(scale,lang,night);
-        app.variantChoices(choice,recipeVariants(plan));
-        if (!choice.inspectControls() || choice.selectedVariant!=0 ||
+        choice.heading=app.name(Fetch)+L"   ·   RVC Hybrid  1.6.0";
+        choice.setDependencies(pins,L"ort-only",true);
+        if (!choice.inspectControls() || choice.selection!=L"ort-only" ||
             !render(L"components",choice.width,choice.height,[&](Surface s){choice.paint(s,true);})) return 71;
+        choice.selection=L"cuda";
+        if (!render(L"dependencies-all",choice.width,choice.height,[&](Surface s){choice.paint(s,true);})) return 86;
+        for (auto id:{L"VCC",L"RVC Official"}) {
+            Popup required(scale,lang,night);
+            required.heading=app.name(Fetch)+L"   ·   "+id+L"  1.0.0";
+            required.logo=app.largeIcon;
+            required.setDependencies(fixedPins,L"fixed",true);
+            if (!required.inspectControls() || required.row(Popup::depStart).enabled ||
+                !render(id,required.width,required.height,[&](Surface s){required.paint(s,true);})) return 85;
+        }
         Popup confirm(scale,lang,night);
         confirm.heading=title;
         confirm.logo=app.largeIcon;
@@ -857,6 +990,7 @@ int mainWindow(HINSTANCE instance, int show) {
     desktop::Instance guard;
     App app;
     app.bin=app.cli.root=app.desktopApp.root;
+    app.appVersion=wide(product::appVersion(app.bin,"server"));
     int count=0, port=0;
     auto args=CommandLineToArgvW(GetCommandLineW(),&count);
     fs::path render;
@@ -874,8 +1008,7 @@ int mainWindow(HINSTANCE instance, int show) {
     if (!app.test) {
         auto state=guard.enter(app.desktopApp);
         if(state!=desktop::Start::Run) return desktop::redirect(app.desktopApp,state,[&](const wchar_t* msg) {
-            auto lang=PRIMARYLANGID(GetUserDefaultUILanguage());
-            app.language=lang==LANG_CHINESE?0:lang==LANG_JAPANESE?1:2;
+            app.language=desktop::displayLanguage(desktop::systemLanguage);
             app.dpi=GetDpiForSystem();
             app.dark=systemDark();
             app.inform(msg);

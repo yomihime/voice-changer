@@ -12,6 +12,32 @@ from voice_changer.VoiceChangerManager import VoiceChangerManager, VoiceChangerM
 
 
 class OfficialWorkerTests(unittest.TestCase):
+    def test_verified_onnx_decoder_uses_requested_suffix(self):
+        import torch
+        from voice_changer.RVC.backend.upstream import _OnnxSynthesizer
+        from voice_changer.RVC.backend.exceptions import RvcInferenceError
+        manager = VoiceChangerManager.__new__(VoiceChangerManager)
+        manager.official_only = True
+        slot = RVCModelSlot(modelFile="v.onnx", modelType="onnxRVC", isONNX=True,
+                            version="v2.1", samplingRate=48000, f0=True, embChannels=768,
+                            embOutputLayer=12, useFinalProj=False)
+        self.assertTrue(manager._supports_slot(slot))
+        slot.f0 = False
+        self.assertFalse(manager._supports_slot(slot))
+        slot.modelType = "onnxRVCNono"
+        self.assertTrue(manager._supports_slot(slot))
+        decoder = _OnnxSynthesizer.__new__(_OnnxSynthesizer)
+        decoder.hop = 480
+        decoder.decoder = Mock()
+        decoder.decoder.infer.return_value = torch.arange(5 * 480)
+        inputs = torch.zeros(1, 5)
+        result, = decoder.infer(inputs, None, inputs, inputs, None, 3, 2, 2)
+        self.assertEqual(result.shape, (1, 1, 960))
+        self.assertEqual(result[0, 0, 0], 1440)
+        self.assertTrue(torch.equal(result, decoder.infer(inputs, None, None, 3, 2, 2)[0]))
+        with self.assertRaises(RvcInferenceError):
+            decoder.infer(inputs, None, inputs, inputs, None, 3, 3, 3)
+
     def test_saved_json_and_form_passthrough_values(self):
         manager = VoiceChangerManager.__new__(VoiceChangerManager)
         manager.official_only = True

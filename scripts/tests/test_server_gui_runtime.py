@@ -90,15 +90,24 @@ class SettingsTests(unittest.TestCase):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search("[一-龥]", node.value):
                     self.assertIn(node.value, MESSAGES, f"{path.name} line {node.lineno}")
 
+    def test_system_language_preserves_manual_override(self):
+        from scripts.server_gui.i18n import SYSTEM_LANGUAGE, display_language
+        self.assertEqual(runtime.Settings().language, SYSTEM_LANGUAGE)
+        for tag, expected in (("zh-Hant-TW", 0), ("zh_CN", 0), ("ja-JP", 1),
+                              ("en-GB", 2), ("fr-FR", 1), ("", 1)):
+            self.assertEqual(display_language(SYSTEM_LANGUAGE, tag), expected)
+            for choice in range(3):
+                self.assertEqual(display_language(choice, tag), choice)
+
     def test_language_roundtrip_and_invalid_legacy_settings(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for index in (0, 1, 2):
+            for index in (0, 1, 2, 3):
                 settings = runtime.Settings(port=19001, open_native=True, theme=2, language=index)
                 runtime.save_settings(root, settings)
                 self.assertEqual(runtime.read_settings(root), settings)
             path = root / ".runtime/server-gui/settings.json"
-            for invalid in (None, True, "en", -1, 3, 1.5):
+            for invalid in (None, True, "en", -1, 4, 1.5):
                 data = {"port": 19001, "theme": 2}
                 if invalid is not None:
                     data["language"] = invalid
@@ -201,6 +210,13 @@ class EndpointTests(unittest.TestCase):
             state = runtime.probe_endpoint(endpoint.port, host_first=True)
         self.assertTrue(state.model_ready)
         self.assertEqual((state.slot, state.device), (10, "cuda:0"))
+        self.assertEqual(state.engine_version, "")
+        payload.update(server_version="0.9.0-alpha.1",
+                       engines=[dict(engine_id="rvc-hybrid", installed=True, version="1.15.0")])
+        with Endpoint(payload) as endpoint:
+            state = runtime.probe_endpoint(endpoint.port, host_first=True)
+        self.assertEqual((state.server_version, state.engine, state.engine_version),
+                         ("0.9.0-alpha.1", "rvc-hybrid", "1.15.0"))
         payload["metrics"] = {"meanInferenceMs": 10.5, "p95InferenceMs": -1, "inferenceFailureCount": True,
                               "processCudaAllocatedMiB": "bad"}
         with Endpoint(payload) as endpoint:
