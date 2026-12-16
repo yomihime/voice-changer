@@ -1,7 +1,7 @@
 """Build the Windows desktop set and its component-specific update catalog."""
 import argparse
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -133,7 +133,7 @@ def compile_center(folder, key, feed):
     return binary
 
 
-def wrap(path, app, center, version, sequence, key):
+def wrap(path, app, center, version, sequence, key, published_at):
     tmp = path.with_suffix(".partial")
     files = {}
     with zipfile.ZipFile(path) as source, zipfile.ZipFile(tmp, "x", zipfile.ZIP_DEFLATED) as out:
@@ -153,7 +153,7 @@ def wrap(path, app, center, version, sequence, key):
         files[CENTER] = sha(center)
         out.writestr(".desktop/app.lock", b"")
         out.writestr("desktop-app.json", signed(dict(app=app, version=version, sequence=sequence,
-                                                      protocol=1, files=files), key))
+                                                      protocol=1, files=files, publishedAt=published_at), key))
     with zipfile.ZipFile(tmp) as z:
         if z.testzip() or len(set(z.namelist())) != len(z.namelist()):
             raise ValueError("Invalid desktop archive")
@@ -161,7 +161,7 @@ def wrap(path, app, center, version, sequence, key):
 
 
 def previous_catalog(path, key):
-    """Carry immutable assets forward. Expiry applies to clients, not build inputs."""
+    """Carry immutable assets forward, including their original release timestamps."""
     envelope = json.loads(Path(path).read_bytes())
     if key is None:
         if envelope.get("unsignedAlpha") is not True or {"payload", "signature"} & envelope.keys():
@@ -203,10 +203,12 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
     notes = os.environ.get("VC_DESKTOP_NOTES", "").strip() if feed else ""
     if feed and (not notes or len(notes) > 1200):
         raise ValueError("Provide a short release summary in VC_DESKTOP_NOTES")
+    # Capture one instant for all new artifacts. Reused components keep their own dates.
+    published_at = int(os.environ.get("VC_DESKTOP_PUBLISHED_AT", datetime.now(timezone.utc).timestamp()))
+    if not 0 < published_at <= 32535215999:
+        raise ValueError("VC_DESKTOP_PUBLISHED_AT must be a Unix timestamp in seconds")
     catalog = dict(schema=2, platform="windows-x64", sequence=sequence,
-                   notes=notes,
-                   expires=int((datetime.now(timezone.utc) + timedelta(days=90)).timestamp()),
-                   components={})
+                   notes=notes, publishedAt=published_at, components={})
     components = catalog["components"]
     if catalog_only and (combined or offline or any((output / name).exists() for name in APP.values())):
         raise ValueError("Catalog-only output must not contain staged applications")
@@ -248,7 +250,7 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
             target = output / app_names[app]
             if target.exists():
                 raise FileExistsError(target)
-            wrap(path, app, center, version, sequence, key)
+            wrap(path, app, center, version, sequence, key, published_at)
             path.rename(target)
             files.append(target)
     if combined:
@@ -280,7 +282,7 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
                     raise ValueError("Expected lightweight engines only")
             if app in components and components[app]["version"] == label:
                 raise ValueError(f"Already published {app} {label}. Increment its version or reuse the old asset.")
-            components[app] = dict(version=label, sequence=sequence, protocol=1, name=path.name,
+            components[app] = dict(version=label, sequence=sequence, protocol=1, name=path.name, publishedAt=published_at,
                 size=path.stat().st_size, sha256=sha(path.read_bytes()), url=assets + path.name if assets else "")
         (output / INDEX).write_bytes(signed(catalog, key))
     names = {p.name for p in files}

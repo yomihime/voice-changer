@@ -15,4 +15,4 @@
 
 [Client](https://github.com/yomihime/voice-changer-client) handles audio, recording and model management. The Server launcher manages components and device permissions. The Host manages sessions and routes audio to a Worker. [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.en.md) supports RVC and Beatrice ONNX. Legacy and Official are optional engines.
 
-For source builds, run `git submodule update --init client/frontend hybrid` in the parent repository to fetch both pinned checkouts. [Build and CLI reference in Japanese](windows-reference.md)
+For source builds, run `git submodule update --init client/frontend hybrid` in the parent repository to fetch both pinned checkouts. [Build and CLI reference in Japanese](windows-reference.md) · [Alpha build and verification in Japanese](development/alpha.md)

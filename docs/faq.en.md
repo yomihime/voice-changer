@@ -15,7 +15,7 @@ For dropouts, increase the block size one step. If RTF stays above 1, inference 
 
 ## Models, devices and connections
 
-- **PTH import fails.** [Prepare a conversion environment](windows-setup.en.md) or use compatible ONNX. Import locally on the server PC.
+- **PTH import fails.** Stop the service, check **Components → PTH converter** in Server, then restart the service. Import on the server PC. [Check the model requirements](windows-setup.en.md#pth)
 - **CUDA is missing.** Stop the service and check the Hybrid CUDA dependencies in Server under Components. Allow CUDA for the required stages in Inference, restart the service and press F5 in Client.
 - **Another PC cannot connect.** Check the [LAN address, port and pairing details](server-gui.en.md). After a restart, pair again with the new details and enable LAN sharing again for multiple users.
 

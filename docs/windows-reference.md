@@ -204,7 +204,7 @@ Windows x64 では、次のどちらか一方を短い書き込み可能なパ�
 
 ネイティブ版は Python がなくても開けます。コンポーネント画面で CPython 3.12.14 x64 のダウンロード、指定の `install_only_stripped.tar.gz` の読み込み、または既存の `python.exe` の利用を選んでください。既存の Python を使う場合、専用の仮想環境がその場所を参照します。元の Python を移動しないでください。修復もこの画面から行えます。
 
-新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。PTH には VCC または Official を選びます。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
+新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。Hybrid で RVC v2 PTH を使う場合は「構成」で PTH 変換を用意します。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
 
 1. 信頼できる `vcc-engine-…zip`、`rvc-official-engine-…zip`、`rvc-hybrid-engine-…zip` のいずれかを用意します。実行コードを含むため、配布元の `SHA256SUMS` と照合してください。
 2. 対応する実行環境 ZIP がある場合は、エンジン ZIP と一緒に `packages\` に置いてエンジンをインストールします。既に一致する環境があればそれを再利用します。
@@ -292,6 +292,7 @@ CPU 版は `Build.bat -HybridOnly -WheelDir <フォルダー>`、CUDA 版は `Bu
 
 | 用途 | コマンド | 出力 |
 | --- | --- | --- |
+| [初回の未署名 Alpha](development/alpha.md) | `Build.bat -Alpha` | デスクトップ版・単体版・軽量エンジンの ZIP、更新一覧、SHA256SUMS を作成して検査 |
 | Windows ネイティブ版 | `Build.bat -NativeServer` | 起動用 ZIP（Python・Qt なし） |
 | 軽量版と 3 種類のエンジン | `Build.bat -Lightweight` | ネイティブ版の起動用 ZIP とエンジン ZIP 3 個 |
 | Python / Qt 版のみ | `Build.bat -PythonLauncher` | Python と Qt を含む起動用 ZIP |
@@ -317,6 +318,12 @@ Qt 版の起動用 ZIP には Qt の管理画面と Host を動かす専用の P
 | キャッシュにない場合に公式配布元から取得 | `vcctl.bat tools install uv --online` |
 
 ZIP と実行ファイルの SHA-256 を確認してからデータ保存先に配置します。`--data-dir` を使う場合は、エンジンを導入するときも同じ保存先を指定してください。
+
+### PTH 変換を追加する
+
+Hybrid で RVC v2 PTH を登録する場合は、サービスを停止して「構成」→「PTH 変換」を選びます。✓ が表示されている場合は既存の環境を使えます。対応する ONNX や Beatrice ZIP の登録には不要です。
+
+コマンドラインでは Python と uv の準備後に `vcctl.bat converter install --online` を実行します。確認済みの依存ファイルがすべてキャッシュにある場合は `--offline` を使えます。導入後はサービスを起動し、Server と同じ PC の Client で登録してください。[モデル形式別の準備](windows-setup.md#pth)
 
 ### コンポーネントのダウンロード設定
 

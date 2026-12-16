@@ -19,14 +19,22 @@ void image(const fs::path& path) {
 void checkPeer(const fs::path& base) {
     auto dir=base/"versions";
     auto metadataPath=dir/"desktop-app.json";
-    assert(product::appVersion(dir,"server").empty());
+    assert(product::appRelease(dir,"server").version.empty());
     put(metadataPath,R"({"app":"client","version":"1.0.0-alpha.1","unsignedAlpha":true})");
-    assert(product::appVersion(dir,"client")=="1.0.0-alpha.1");
-    assert(product::appVersion(dir,"server").empty());
+    assert(product::appRelease(dir,"client").version=="1.0.0-alpha.1");
+    assert(product::appRelease(dir,"server").version.empty());
     put(metadataPath,R"({"payload":"eyJhcHAiOiJzZXJ2ZXIiLCJ2ZXJzaW9uIjoiMS4yLjMifQ==","signature":"fixture"})");
-    assert(product::appVersion(dir,"server")=="1.2.3");
+    assert(product::appRelease(dir,"server").version=="1.2.3");
+    assert(product::appRelease(dir,"server").date.empty());
+    put(metadataPath,R"({"app":"server","version":"1.2.3","publishedAt":1704067200})");
+    auto release=product::appRelease(dir,"server");
+    assert(release.version=="1.2.3");
+    assert(release.date=="2024-01-01" || release.date=="2023-12-31");
+    put(metadataPath,R"({"app":"client","version":"1.2.3","publishedAt":"unknown"})");
+    assert(product::appRelease(dir,"client").date.empty());
+    assert(product::appRelease(dir,"client").version=="1.2.3");
     put(metadataPath,"not-json");
-    assert(product::appVersion(dir,"server").empty());
+    assert(product::appRelease(dir,"server").version.empty());
     assert(product::device("cuda:1")=="CUDA 1");
     assert(product::device("CUDA X / private user")=="CUDA");
     App client(true,base/"Client"),server(false,base/"Server");

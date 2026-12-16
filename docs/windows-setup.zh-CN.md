@@ -6,17 +6,26 @@
 
 ## 准备 Server
 
-1. 在「组件」中准备 Python 和 uv。下载都需要手动确认。
-2. 选择 RVC Hybrid，安装所需依赖。已有完整包可从本地 ZIP 安装。
-3. 使用 RVC 时添加 ContentVec 500 和 RMVPE 权重，启动服务并等待就绪。
+1. 在「组件」里准备 Python 和 uv。所有下载都由你手动开始。
+2. 点「在线获取引擎」，选择 **RVC Hybrid**，再用「安装引擎 ZIP」导入。需要补装时，点「安装依赖」选择已安装的引擎。
+3. 使用 RVC 时准备 ContentVec 500 和 RMVPE 权重。只使用 Beatrice 可跳过。
+
+<a id="pth"></a>
+### 按模型格式准备
+
+| 手里的文件 | 启动服务前要做什么 |
+| --- | --- |
+| RVC v2 PTH | 打开「组件」→「PTH 转换器」。已显示 ✓ 时直接使用现有环境。 |
+| 兼容的 RVC v2 ONNX | 无需安装转换器。 |
+| [Beatrice V2 rc.0 ZIP](hybrid.zh-CN.md#beatrice) | 首次使用建议安装 OpenVINO，选择 CPU。 |
+
+独立转换器最多下载约 149 MiB 的 CPU 依赖，无需安装 Legacy 或 Official。Hybrid 导入时生成 ONNX，并保留原始 PTH 和可选的 index。
 
 ## 设置 Client
 
-1. 在模型管理中导入可信的 RVC v2 PTH、ONNX 或 [Beatrice V2 rc.0 ZIP](hybrid.zh-CN.md#beatrice)。没有 PTH 转换环境时使用兼容 ONNX。
+1. 在 Server 启动服务，等待就绪。在同一台电脑的 Client 中打开「模型管理」，导入有权使用的模型。
 2. 选中声音、麦克风和主输出。监听建议使用耳机。
 3. 开始变声。如有断音，先[调整分块和设备](hybrid.zh-CN.md)。
-
-**有 PTH 文件时**　Hybrid 会保留原始 PTH 和可选的 index，首次转换时生成 ONNX。桌面版需要在 Server 安装 VCC Legacy 或 RVC Official 及其依赖，供转换使用。装好后选回 Hybrid，重启服务。直接导入兼容的 ONNX 可以跳过这一步。
 
 **连接另一台电脑时**　从已有音色中选择。模型要在运行 Server 的电脑上导入。
 

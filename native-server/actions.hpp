@@ -61,6 +61,13 @@ inline void App::action(int id) {
         nextProbe=0;
         break;
     }
+    case Converter:
+        if (!locked() && ask(tr(
+            L"安装独立的 PTH → ONNX 转换器？\n\n仅导入 RVC PTH 时需要。将从选定的 PyPI 源下载最多约 149 MiB 的 CPU 依赖。原始模型会保留。",
+            L"PTH → ONNX 変換環境を導入しますか？\n\nRVC PTH の読み込み時のみ必要です。選択した PyPI から CPU 用パッケージを最大約 149 MiB 取得します。元のモデルは保持されます。",
+            L"Install PTH → ONNX conversion?\n\nOnly needed for RVC PTH imports. Downloads up to 149 MiB of CPU packages from the selected PyPI source. Original models are kept.")) && !locked())
+            command(id,{L"converter",L"install"},true);
+        break;
     case Refresh: check(); break;
     case Toggle:
         if (host.alive()) {

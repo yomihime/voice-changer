@@ -2,7 +2,9 @@
 
 [日本語ガイド](README.md) · [简体中文指南](README.zh-CN.md) · [English guide](README.en.md)
 
-## 未发布
+## v0.1.0-alpha.1（2026-12-17）
+
+首个 Windows x64 便携版，未签名。请解压到新目录，保留原有安装和设置。
 
 ### Windows 桌面版
 
@@ -12,11 +14,13 @@
 
 ### 模型和推理
 
-- 默认使用 Hybrid，提供 RVC 和 Beatrice V2 rc.0 的 ONNX 推理。Beatrice 默认优先使用 OpenVINO CPU。
+- 默认使用 Hybrid，提供 RVC 和 Beatrice V2 rc.0 的 ONNX 推理。Beatrice 默认优先使用 OpenVINO CPU。NPU 和 ROCm 为实验性选项。
 - 在模型库中管理原始模型、索引和封面。RVC 转换保留原始 PTH，可用的引擎和设备由服务端环境决定。
 - 保留 VCC Legacy 和 RVC Official 供需要兼容原工作流的用户选择。
 
 ### 安装和更新
 
+- 首次启动时由服务端引导配置环境、引擎和权重。使用 Hybrid 导入 PTH 时可单独安装 CPU 转换器。
 - 可按需下载引擎、运行环境和依赖，安装时可查看进度和详细日志。
-- 客户端、服务端及推理引擎可独立更新。检查更新和下载均由用户发起。
+- 客户端、服务端及推理引擎可独立更新。检查更新和下载均由用户发起。更新清单长期有效。
+- 两端的「关于」显示各自版本和按本地时区换算的发布日期。

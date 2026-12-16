@@ -30,7 +30,9 @@ In Server, open Components and choose the engine download action. Check the sour
 
 ## Update an app
 
-Client and Server each show their own version. Source builds show “Development build”. The connected server supplies the engine version. It may be unavailable when disconnected or using an older server.
+About shows the installed version of each app and its release date in your local time zone. Older packages may omit the date. The engine version comes from the connected server.
+
+Updates are manual. The update catalog does not expire, and you can keep using your installed apps without updating.
 
 Open ⓘ in Client or About in Server and select **Check for updates**. Use **Manage apps** to add the other app.
 

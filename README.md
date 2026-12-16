@@ -35,17 +35,19 @@ Windows 用のリアルタイムボイスチェンジャーです。好きな声
 
 </details>
 
-[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
+Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
 
 ## はじめての変声
 
-1. [配布ページ](https://github.com/yomihime/voice-changer/releases) のデスクトップ版 ZIP を展開し、`Start.bat` を開きます。
-2. **Server** の「構成」で必要なものを用意します。迷ったら **RVC Hybrid** を選び、準備が済んだらサービスを起動します。
-3. **Client** の「モデル管理」で利用許可のあるモデルを登録します。マイクと出力先を選び、変声を開始します。
+**Windows x64 の PC 1 台で使うなら、Desktop ZIP ひとつで始められます。** 音声モデルは別途ご用意ください。
 
-表示言語はシステムに従い、日本語・簡体字中国語・英語以外では日本語になります。「設定」で選んだ言語はアプリごとに保存されます。モデルは別途ご用意ください。
+1. [配布ページ](https://github.com/yomihime/voice-changer/releases) の [`voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.1.0-alpha.1/voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip) を展開し、`Start.bat` を開きます。
+2. **Server** の初期設定に沿って、Python と uv、**RVC Hybrid**、必要な重みを用意します。ダウンロードは手動です。
+3. サービスを起動し、**Client** の「モデル管理」でモデルを登録します。マイクと出力先を選んで変声を開始します。
 
-[初回セットアップ](docs/windows-setup.md)　·　[音質と速度の比較](docs/development/voice-score.md)　·　[更新方法](docs/desktop-updates.md)
+RVC v2 の **PTH** を使う場合は、起動前に Server の「構成」で [PTH 変換](docs/windows-setup.md#pth) を追加します。対応する ONNX ならこの手順は不要です。
+
+[初回セットアップ](docs/windows-setup.md) · [音質と速度の比較](docs/development/voice-score.md) · [更新方法](docs/desktop-updates.md)
 
 ## ゲーム用 PC と変声用 PC を分ける
 
@@ -60,6 +62,7 @@ Windows 用のリアルタイムボイスチェンジャーです。好きな声
 
 | やりたいこと | ガイド |
 | --- | --- |
+| PTH を読み込む | [PTH 変換の準備](docs/windows-setup.md#pth) |
 | 声や処理速度を調整する | [Hybrid の設定](docs/hybrid.md) |
 | 別の PC で変換する | [サーバーと LAN 接続](docs/server-gui.md) |
 | 複数の声を同時に使う | [共有モード](docs/windows-setup.md#shared-rvc) |

@@ -15,7 +15,7 @@
 [ビルドと CLI](windows-reference.md) · [Hybrid リファレンス](hybrid-reference.md) · [今後の改善候補](development/hybrid-next.md) · [Server 詳細（中文）](server-reference.zh-CN.md)
 
 - [現在の構成と開発方針](architecture.md)
-- [Windows 版の配布単位と更新方針](development/release-plan.md)
+- [Windows 版の配布単位と更新方針](development/release-plan.md) · [初回 Alpha のビルドと検証](development/alpha.md)
 - [Official RVC の統合仕様（英語）](rvc-upstream-integration.md)
 - [Official RVC の更新手順](rvc-upstream-update.md)
 - [Hybrid 推論エンジン](https://github.com/yomihime/voice-changer-hybrid) · [ビルド手順](https://github.com/yomihime/voice-changer-hybrid/blob/main/BUILD.md)

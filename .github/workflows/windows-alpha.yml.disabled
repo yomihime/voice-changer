@@ -1,0 +1,41 @@
+# Inactive environment reference. Keep the .disabled suffix and omit all triggers.
+name: Windows Alpha build environment
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Prepare pinned Host dependencies
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          @'
+          import re, subprocess, sys
+          from scripts import manage
+          pins = set(re.findall(r'^([\w.-]+)==', (manage.ROOT / 'host/requirements.txt').read_text(), re.M))
+          pins.update(manage.HOST_TRANSITIVE, ['psutil'])
+          blocks = re.split(r'(?=^[\w.-]+==)', manage.gui_requirements(), flags=re.M)
+          selected = [block for block in blocks if block.split('==', 1)[0] in pins]
+          assert len(selected) == len(pins) and all('--hash=sha256:' in b for b in selected)
+          requirements = manage.ROOT / '.venv/host.txt'
+          requirements.write_text('\n'.join(selected), encoding='utf8')
+          subprocess.run([sys.executable, '-m', 'pip', 'install', '--no-deps',
+                          '--require-hashes', '--only-binary=:all:', '-r', requirements], check=True)
+          '@ | .venv/Scripts/python.exe -
+      - name: Prepare native headers
+        run: cmake "-DVC_DEPS=$($PWD.Path)/.runtime/native-deps" -DVC_GUI=ON -P client/frontend/native/cmake/Dependencies.cmake
+      - name: Build and verify locally
+        run: .\Build.bat -Alpha

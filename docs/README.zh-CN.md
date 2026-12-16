@@ -15,4 +15,4 @@
 
 [Client](https://github.com/yomihime/voice-changer-client) 负责音频输入输出、模型管理与录音。Server 启动器管理组件和设备权限，Host 管理会话并将音频交给 Worker 处理。[Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.zh-CN.md) 支持 RVC 与 Beatrice ONNX。另有 Legacy 和 Official 引擎可选。
 
-源码开发时，在主仓库运行 `git submodule update --init client/frontend hybrid` 获取匹配的两个子模块。[构建和命令行（日文）](windows-reference.md) · [Python 启动器](server-reference.zh-CN.md)
+源码开发时，在主仓库运行 `git submodule update --init client/frontend hybrid` 获取匹配的两个子模块。[构建和命令行（日文）](windows-reference.md) · [Python 启动器](server-reference.zh-CN.md) · [Alpha 构建与校验（日文）](development/alpha.md)

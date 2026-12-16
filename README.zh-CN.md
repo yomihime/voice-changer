@@ -33,13 +33,19 @@ Windows 实时变声工具。选一个喜欢的声音，用麦克风实时变声
 
 </details>
 
-[安装包选择](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md)
+Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1)　｜　[安装包选择](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md)
 
 ## 第一次使用
 
-1. 从[发布页](https://github.com/yomihime/voice-changer/releases)获取桌面版 ZIP，解压后打开 `Start.bat`。
-2. 在 **Server → 组件** 准备 Python、uv 和引擎。初次使用推荐 RVC Hybrid。按需安装依赖，添加 ContentVec 和 RMVPE 权重，再启动服务。下载由你手动开始。
-3. 在 **Client → 模型管理** 导入有权使用的 RVC v2 模型，选择麦克风和输出设备，开始变声。监听建议用耳机。
+**一台 Windows x64 电脑只需先下载 Desktop ZIP。** 音色模型请自行准备。
+
+1. 从[发布页](https://github.com/yomihime/voice-changer/releases)选择 [`voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.1.0-alpha.1/voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip)，解压后打开 `Start.bat`。
+2. 按 **Server** 的初次设置引导准备 Python、uv、**RVC Hybrid** 和所需权重。下载均由你手动开始。
+3. 启动服务，在 **Client → 模型管理** 中导入有权使用的模型。选择麦克风和输出设备，开始变声。
+
+使用 RVC v2 **PTH** 时，先在 Server 的「组件」里安装 [PTH 转换器](docs/windows-setup.zh-CN.md#pth)，再启动服务。已有兼容 ONNX 可跳过这一步。
+
+[首次配置](docs/windows-setup.zh-CN.md) · [音质与速度对比](docs/development/voice-score.zh-CN.md) · [更新方法](docs/desktop-updates.zh-CN.md)
 
 ## 把变声交给另一台电脑
 
@@ -53,8 +59,7 @@ Windows 实时变声工具。选一个喜欢的声音，用麦克风实时变声
 
 - **音质与速度**　有 NVIDIA 显卡可先试 CUDA 均衡档。其他设备可选 OpenVINO 或 CPU。[查看对比](docs/development/voice-score.zh-CN.md)
 - **模型**　各引擎共享槽位。标为“不支持”的模型需换用兼容引擎。Hybrid 1.15.0 支持直接导入 Beatrice V2 rc.0 ZIP，默认优先 OpenVINO CPU，核显可在「推理设置」中选择 OpenVINO GPU。旧版自研引擎较慢，使用旧版时建议改用[原版](https://github.com/w-okada/voice-changer)。
-- **实验性 ROCm**　Hybrid 1.15.0 预留了独占模式下的 MIGraphX 路径。需自行准备兼容环境，Windows 标准包不含此环境。ROCm 和 NPU 均未经过实机验证。[试用与反馈](docs/hybrid-reference.md#experimental-devices)
-- **实验性 NPU**　使用 Hybrid 1.14 或更高版本的独占模式。在服务端允许 Intel NPU 后重启服务，检测到设备时可在客户端选择。失败时请改用 CPU 或 GPU。
+- **实验性设备**　Intel NPU 和 ROCm 仅供试用，需要兼容环境。[查看条件](docs/hybrid-reference.md#experimental-devices)
 - **多人使用**　使用 Hybrid RVC 时，每人可以选择自己的音色。[设置共享会话](docs/server-gui.zh-CN.md#shared-lan)
 - **外观**　两端默认跟随系统语言，支持简体中文、日文和英文，其他语言回退到日文。手动选择的语言、明暗和配色会分别自动保存。
 
