@@ -9,6 +9,12 @@ Open `VoiceChangerServer.exe`, complete [initial setup](windows-setup.en.md), se
 - **Tray**　Choose minimize to tray when closing the window to keep the service running.
 - **Language**　Select System, Simplified Chinese, Japanese or English in Settings. Language, theme and accent preferences are saved automatically.
 
+## Free up disk space
+
+Stop the service and open **Components → Storage**. Safe cleanup removes cached downloads and unused versions. It keeps models, settings, installed engines and rollback versions. Reinstalling may require another download.
+
+The native Windows app can also clear the GPU cache separately. The first inference may take longer afterward. Shared files count once.
+
 ## LAN access
 
 Use a trusted LAN. Stop the service, select the server’s private IP address on the LAN page, set the port and save. Restart the service and enter the pairing information in Client. For a single client, leave **Exclusive** selected.

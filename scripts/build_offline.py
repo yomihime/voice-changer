@@ -241,7 +241,7 @@ def launcher_files(*, native=False):
                  LOCK, offline.HYBRID_LOCK,
                  "scripts/hybrid_profiles.py", "scripts/windows-hybrid-wheels.json",
                  "scripts/converter_env.py", "scripts/windows-converter-wheels.json",
-                 "scripts/engines.py", "scripts/recipes.py", "scripts/windows-cuda-wheels.json", "scripts/bundle.py",
+                 "scripts/engines.py", "scripts/storage.py", "scripts/recipes.py", "scripts/windows-cuda-wheels.json", "scripts/bundle.py",
                  "scripts/downloads.py", "scripts/download_sources.py", "scripts/runtime-versions.json", "scripts/lan_control.py",
                  "scripts/server_gui.py", "scripts/server_gui/__init__.py", "scripts/server_gui/app.py",
                  "scripts/server_gui/view.py", "scripts/server_gui/i18n.py", "scripts/server_gui/runtime.py",

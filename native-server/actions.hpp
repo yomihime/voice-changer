@@ -30,6 +30,40 @@ inline void App::action(int id) {
     if (id == Network) id = Settings;
     if (id == GoLan) id = Lan;
     if (id == GoPolicy) id = Policy;
+    if (id==Storage || id==ScanStorage) {
+        if (locked()) return;
+        page=Storage;
+        storage=nullptr;
+        command(ScanStorage,{L"storage",L"scan"},false,[this](Json report){
+            storage=report.at("storage");
+        });
+        InvalidateRect(win,nullptr,FALSE);
+        return;
+    }
+    if (id>=CleanSafe && id<=CleanGpu) {
+        auto token=field(storage,"token");
+        if (locked() || token.empty()) return;
+        const char* scope=id==CleanSafe?"safe":id==CleanUnused?"unused":id==CleanDownloads?"downloads":"gpu";
+        auto estimate=amount(get(get(storage,"reclaimable"),scope));
+        Text prompt=name(id)+L"   ·   "+estimate+L"\n\n";
+        if (id==CleanGpu)
+            prompt+=tr(L"清理后首次推理可能变慢。",L"次回の初回推論に時間がかかる場合があります。",L"The next inference may take longer.");
+        else {
+            if (id==CleanSafe)
+                prompt+=name(CleanDownloads)+L"  +  "+name(CleanUnused)+L"\n";
+            if (id!=CleanUnused)
+                prompt+=tr(L"离线重装可能需要重新获取依赖。\n",L"再インストール時に再取得が必要な場合があります。\n",L"Reinstalling may require downloading files again.\n");
+            prompt+=tr(L"保留模型、设置、已安装及回滚版本。",L"モデル、設定、現行版と復元用の版は保持します。",L"Models, settings, installed and rollback versions are kept.");
+        }
+        if (!ask(prompt+tr(L"\n确认永久删除？",L"\n完全に削除しますか？",L"\nPermanently delete these files?")) || locked()) return;
+        storage=nullptr;
+        command(id,{L"storage",L"clean",L"--scope",wide(scope),L"--token",token},false,[this](Json){
+            if (page==Storage) command(ScanStorage,{L"storage",L"scan"},false,[this](Json report){
+                storage=report.at("storage");
+            });
+        });
+        return;
+    }
     if (id >= Panel && id <= Policy) {
         if(id==About) aboutTab=Overview;
         page = id;
