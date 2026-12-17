@@ -30,6 +30,8 @@ struct Popup {
     int minDeps() const {return depStart+int(mainDeps.size());}
     int allDeps() const {return minDeps()+1;}
     bool fixed() const {return selection==L"fixed";}
+    bool torchOption() const {return !fixed() && includes(L"torch",L"torch-cuda");}
+    Text fullVariant() const {return torchOption()?L"torch-all":L"cuda";}
     void setDependencies(const Json& packages,const Text& preset,bool existing) {
         selection=preset;
         if (existing) installed=preset;
@@ -42,7 +44,7 @@ struct Popup {
         auto add=[&](const Text& key,const Text& title) {
             for (const auto& d:deps) if (d.name==key) mainDeps.push_back({key,title,d.version});
         };
-        if (fixed()) add(L"torch",L"PyTorch  ·  CUDA");
+        if (fixed() || torchOption()) add(L"torch",L"PyTorch  ·  CUDA");
         add(L"onnxruntime",L"ONNX Runtime  ·  CPU");
         add(L"onnxruntime-gpu",L"ONNX Runtime  ·  CUDA");
         add(L"openvino",L"OpenVINO");
@@ -81,7 +83,7 @@ struct Popup {
             bool minimum=i==minDeps();
             Text title=minimum?local(L"最小组合",L"最小構成",L"Minimum"):local(L"全部选择",L"すべて選択",L"Select all");
             return {base+i,title,width-(minimum?252:133),68,111,34,
-                    selection==(minimum?L"ort-only":L"cuda")?Soft:Outline,true};
+                    selection==(minimum?L"ort-only":fullVariant())?Soft:Outline,true};
         }
         if (i==detailsDeps) return {base+i,local(L"依赖详情",L"依存関係の詳細",L"Dependency details"),
                                    22,height-57,166,38,Soft,true};
@@ -94,6 +96,7 @@ struct Popup {
         bool required=fixed() || d.name.empty();
         bool present=includes(d.name,installed);
         Text status=required?local(L"必需",L"必須",L"Required"):local(L"可选",L"任意",L"Optional");
+        if (d.name==L"torch" && !fixed()) status=local(L"推荐 · RVC v2 PTH",L"推奨 · RVC v2 PTH",L"Recommended · RVC v2 PTH");
         if (present && on) status=local(L"已安装",L"導入済み",L"Installed")+(required?L" · "+status:L"");
         if (present && !on) status=local(L"将停用",L"無効に変更",L"Will disable");
         if (d.name==L"onnxruntime" && includes(L"onnxruntime-gpu",selection))
@@ -115,17 +118,24 @@ struct Popup {
             return;
         }
         if (i==minDeps()) selection=L"ort-only";
-        else if (i==allDeps()) selection=L"cuda";
+        else if (i==allDeps()) selection=fullVariant();
         else {
             auto& name=mainDeps[i-depStart].name;
+            bool torch=includes(L"torch",selection);
             bool ov=includes(L"openvino",selection);
             bool gpu=includes(L"onnxruntime-gpu",selection);
             bool cpu=includes(L"onnxruntime",selection);
             if (name==L"openvino") ov=!ov;
             if (name==L"onnxruntime-gpu") {gpu=!gpu;cpu=false;}
-            if (name==L"onnxruntime") {cpu=!cpu;gpu=false;}
-            if (!ov && !gpu && !cpu) return; // At least one runtime must remain.
-            selection=gpu?(ov?L"cuda":L"cuda-only"):cpu?(ov?L"cpu":L"ort-only"):L"ov-only";
+            // The two ORT wheels conflict. Torch combinations ship ORT CUDA, including CPU.
+            if (name==L"torch") {
+                torch=!torch;
+                if (torch && cpu) {gpu=true;cpu=false;}
+            }
+            if (name==L"onnxruntime") {cpu=!cpu;gpu=false;torch=false;}
+            if (!torch && !ov && !gpu && !cpu) return; // At least one runtime must remain.
+            if (torch) selection=gpu?(ov?L"torch-all":L"torch-ort"):(ov?L"torch-ov":L"torch-cuda");
+            else selection=gpu?(ov?L"cuda":L"cuda-only"):cpu?(ov?L"cpu":L"ort-only"):L"ov-only";
         }
         for (int k=0;k<count;++k) {
             auto b=depRow(k);
@@ -279,6 +289,9 @@ struct Popup {
                     local(L"此引擎使用固定组合。前置库随组件一起安装。",
                           L"このエンジンは固定構成です。関連ライブラリも一緒に導入します。",
                           L"This engine requires a fixed set of components. Prerequisites are included."):
+                    torchOption()?local(L"PyTorch 需 NVIDIA 显卡。单选 ORT CPU 版会取消 CUDA 组件。ORT CUDA 版已含 CPU。",
+                          L"PyTorch は NVIDIA 専用。ORT CPU 版を選ぶと CUDA が外れます。ORT CUDA 版は CPU にも対応。",
+                          L"PyTorch needs NVIDIA. ORT CPU replaces CUDA components. ORT CUDA includes CPU."):
                     local(L"至少选择一种运行时。CUDA 版已包含 CPU 支持，前置库会自动配套。",
                           L"ランタイムを 1 つ以上選択。CUDA 版は CPU にも対応し、依存関係は自動選択されます。",
                           L"Select at least one runtime. CUDA includes CPU support. Prerequisites are included."),p.muted,13);
@@ -618,14 +631,26 @@ struct Popup {
                 press(minDeps());
                 ok=ok && selection==L"ort-only" && !includes(L"openvino-telemetry",selection);
                 press(allDeps());
-                ok=ok && selection==L"cuda" && includes(L"flatbuffers",selection) &&
+                ok=ok && selection==fullVariant() && includes(L"flatbuffers",selection) &&
                     includes(L"openvino-telemetry",selection) && !includes(L"onnxruntime",selection);
-                press(depStart);
+                int cpu=depStart;
+                if (torchOption()) {
+                    ++cpu;
+                    press(cpu+1);
+                    ok=ok && selection==L"torch-ov";
+                    press(cpu+2);
+                    ok=ok && selection==L"torch-cuda";
+                    press(cpu+1);
+                    ok=ok && selection==L"torch-ort";
+                    press(cpu+2);
+                    ok=ok && selection==L"torch-all";
+                }
+                press(cpu);
                 ok=ok && selection==L"cpu";
-                press(depStart);
+                press(cpu);
                 ok=ok && selection==L"ov-only" && !includes(L"flatbuffers",selection);
-                press(depStart+1);
-                press(depStart+2);
+                press(cpu+1);
+                press(cpu+2);
                 ok=ok && selection==L"cuda-only" && !closing;
             }
             selection=initial;

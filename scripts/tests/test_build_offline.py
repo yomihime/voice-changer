@@ -120,6 +120,8 @@ class PackageTests(unittest.TestCase):
             self.assertIn("scripts/windows-hybrid-wheels.json", package.namelist())
             self.assertEqual(package.read("scripts/windows-hybrid-cuda.lock"),
                              (builder.ROOT / offline.HYBRID_CUDA_LOCK).read_bytes())
+            self.assertEqual(package.read("scripts/windows-hybrid-torch.lock"),
+                             (builder.ROOT / offline.HYBRID_TORCH_LOCK).read_bytes())
             self.assertEqual({n for n in package.namelist() if n.startswith("server/")},
                              {builder.LOCK, offline.HYBRID_LOCK})
             self.assertIn(b"host run", package.read("StartServer.bat"))

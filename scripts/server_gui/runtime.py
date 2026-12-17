@@ -83,6 +83,33 @@ def read_settings(root: Path) -> Settings:
         return Settings()
 
 
+RUNTIMES = ("torch", "ort", "ov")
+
+
+def runtime_permissions(root: Path, installed, selected=None):
+    """Share the native panel's per-runtime preferences, preserving unrelated fields."""
+    path = Path(root) / ".runtime/server-gui/settings.json"
+    saved = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    if not isinstance(saved, dict):
+        raise ValueError("Invalid settings.json")
+    policy = saved.get("hybridPolicy", {"policy": "333", "graph": True, "ovGpu": "111"})
+    if not isinstance(policy, dict) or not isinstance(policy.get("policy"), str):
+        raise ValueError("Invalid hybridPolicy")
+    raw = policy.get("runtimes", ",".join(RUNTIMES))
+    allowed = raw.split(",") if isinstance(raw, str) else []
+    if not allowed or not set(allowed) <= set(RUNTIMES) or len(allowed) != len(set(allowed)):
+        raise ValueError("Invalid hybridPolicy.runtimes")
+    if selected is not None:
+        if not selected or not selected <= installed <= set(RUNTIMES):
+            raise ValueError("Invalid Hybrid runtime selection")
+        allowed = (set(allowed) - installed) | selected
+        policy["runtimes"] = ",".join(name for name in RUNTIMES if name in allowed)
+        saved["hybridPolicy"] = policy
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_settings(path, saved)
+    return set(allowed) & installed
+
+
 def save_settings(root: Path, settings: Settings) -> None:
     path = Path(root) / ".runtime/server-gui/settings.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,14 +124,17 @@ def save_settings(root: Path, settings: Settings) -> None:
         native["nativeCloseAction"] = previous["nativeCloseAction"]
     if isinstance(previous, dict) and "hybridPolicy" in previous:
         native["hybridPolicy"] = previous["hybridPolicy"]
+    _write_settings(path, {**native, "port": settings.port, "bindLan": settings.bind_lan,
+                           "skipDownloads": True, "openClient": settings.open_client,
+                           "openNative": settings.open_native, "theme": settings.theme, "language": settings.language})
+
+
+def _write_settings(path, values):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as stream:
             temporary = Path(stream.name)
-            json.dump({**native, "port": settings.port, "bindLan": settings.bind_lan,
-                       "skipDownloads": True,
-                       "openClient": settings.open_client, "openNative": settings.open_native,
-                       "theme": settings.theme, "language": settings.language}, stream, indent=2)
+            json.dump(values, stream, indent=2)
             stream.write("\n")
         temporary.replace(path)
     finally:
@@ -462,6 +492,11 @@ class ServerController:
                 command.append("--skip-downloads")
             else:
                 if launcher:
+                    # The panel and vcctl share settings.json. Inherited shell options
+                    # must not override the runtime or device permissions shown here.
+                    for key in list(environment):
+                        if key.upper().startswith("VC_HYBRID_"):
+                            del environment[key]
                     command = [str(launcher_python(self.root) or sys.executable), "-E", "-s", "-B",
                                str(script), "host", "run", "--port", str(settings.port)]
                     if listener:

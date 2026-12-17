@@ -3,7 +3,7 @@
 ## 動作環境
 
 - Windows x64。対応する ONNX モデルを [Hybrid CPU 版](hybrid.md) で使う場合、NVIDIA GPU は不要です。
-- VCC / Official RVC の CUDA 13.0 環境には対応する NVIDIA ドライバーが必要です。Hybrid の CUDA 版は別途 CUDA と cuDNN を用意します。
+- VCC / Official RVC の CUDA 13.0 環境には対応する NVIDIA ドライバーが必要です。開発版 Hybrid 1.16 の PyTorch CUDA も CUDA 13.0 対応ドライバーを使用します。ONNX Runtime CUDA だけを導入する場合は対応する CUDA と cuDNN を別途用意します。
 - オンラインで導入する場合はインターネット接続が必要です。[オフラインでの導入](#offline-launcher)には必要なファイルを事前に用意してください。
 - CUDA 環境の空き容量の目安は 15 GB 以上です。パッケージ作成には追加の作業領域が必要です。
 
@@ -68,7 +68,7 @@ Start.bat -Port 18889 -DataDir "D:\VC Test\server" -ProfileDir "D:\VC Test\clien
 
 C++ 版で変声を停止し、「専用」から「共有」に切り替えます。同じ PC で 2 件目を使うときは「新しい共有ウィンドウ」を開いてください。音声履歴、音程、バッファーのリセットはウィンドウごとに独立しています。最大 5 件まで接続できますが、同時に処理できる件数は音声ブロックの長さやモデルで変わります。
 
-- [Hybrid](hybrid.md) は対応 ONNX と組み合わせて、クライアントごとに音色や推論設定を選べます。LAN 共有には管理者の許可が必要です。
+- [Hybrid](hybrid.md) では対応する RVC v2 モデルで、クライアントごとに音色や推論設定を選べます。LAN 共有には管理者の許可が必要です。
 - VCC と独立版 Official RVC のエンジン 1.1.0 以降では、同じ PC で現在の PTH スロットを共有できます。専用モードで CUDA、RMVPE、入出力 48 kHz を設定してから、サーバー側の音声デバイス、録音と原音直通を停止します。音程と、読み込み済みのインデックスの検索率を個別に調整できます。モデルやデバイスを切り替えるには全員が変声を停止してください。
 
 ### 共有で接続できないとき
@@ -204,7 +204,7 @@ Windows x64 では、次のどちらか一方を短い書き込み可能なパ�
 
 ネイティブ版は Python がなくても開けます。コンポーネント画面で CPython 3.12.14 x64 のダウンロード、指定の `install_only_stripped.tar.gz` の読み込み、または既存の `python.exe` の利用を選んでください。既存の Python を使う場合、専用の仮想環境がその場所を参照します。元の Python を移動しないでください。修復もこの画面から行えます。
 
-新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。Hybrid で RVC v2 PTH を使う場合は「構成」で PTH 変換を用意します。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
+新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。開発版 Hybrid 1.16 で標準の RVC v2 PTH を直接使う場合は [PyTorch CUDA](hybrid.md#runtime) を選びます。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
 
 1. 信頼できる `vcc-engine-…zip`、`rvc-official-engine-…zip`、`rvc-hybrid-engine-…zip` のいずれかを用意します。実行コードを含むため、配布元の `SHA256SUMS` と照合してください。
 2. 対応する実行環境 ZIP がある場合は、エンジン ZIP と一緒に `packages\` に置いてエンジンをインストールします。既に一致する環境があればそれを再利用します。
@@ -276,7 +276,7 @@ $engine = "packages\vcc-engine-1.0.0-windows-x64-cuda.zip"
 
 1.3.0 以降では、軽量 ZIP から[推論コンポーネント](hybrid.md#推論コンポーネントの選択)を選んで、必要な wheel だけを含む ZIP を作成できます。ダウンロードできる PC で準備し、導入先に ZIP をコピーしてください。Python、uv、モデルと共通ウェイトは別途用意します。
 
-以下は OpenVINO を含めずに CUDA を使う例です。`plan` と `fetch` には同じ `--variant` を指定します。`plan` では通信しません。依存関係とダウンロード量を確認してから、必要な場合のみ `--online` を付けて取得します。
+以下は ONNX Runtime CUDA のみを使う例です。開発版 Hybrid 1.16 で PyTorch CUDA のみを使うには、両方のコマンドで `cuda-only` を `torch-cuda` に変更します。[ランタイムの組み合わせ一覧](hybrid-reference.md#推論コンポーネントの選択)を参照してください。`plan` と `fetch` には同じ `--variant` を指定します。`plan` では通信しません。依存関係とダウンロード量を確認してから、必要な場合のみ `--online` を付けて取得します。
 
 ```powershell
 $engine = ".\rvc-hybrid-engine-1.6.0-windows-x64-cpu.zip"
@@ -321,7 +321,7 @@ ZIP と実行ファイルの SHA-256 を確認してからデータ保存先に�
 
 ### PTH 変換を追加する
 
-Hybrid で RVC v2 PTH を登録する場合は、サービスを停止して「構成」→「PTH 変換」を選びます。✓ が表示されている場合は既存の環境を使えます。対応する ONNX や Beatrice ZIP の登録には不要です。
+Alpha 1 で RVC v2 PTH を登録する場合や、ONNX への変換環境がない場合は、サービスを停止して「構成」→「PTH 変換」を選びます。準備済みなら既存の環境を使えます。開発版 Hybrid 1.16 の PyTorch CUDA で直接読み込む場合、別の変換ツールは不要です。対応する ONNX や Beatrice ZIP の登録には不要です。
 
 コマンドラインでは Python と uv の準備後に `vcctl.bat converter install --online` を実行します。確認済みの依存ファイルがすべてキャッシュにある場合は `--offline` を使えます。導入後はサービスを起動し、Server と同じ PC の Client で登録してください。[モデル形式別の準備](windows-setup.md#pth)
 

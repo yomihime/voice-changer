@@ -6,7 +6,7 @@ inline Args recipeVariants(const Json& plan) {
     Args found;
     const auto& offered=get(plan,"hybrid_variants");
     if (get(plan,"engine")=="rvc-hybrid" && offered.is_array())
-        for (auto id:{"cpu","ov-only","ort-only","cuda-only","cuda"})
+        for (auto id:{"cpu","ov-only","ort-only","cuda-only","cuda","torch-cuda","torch-ort","torch-ov","torch-all"})
             if (std::find(offered.begin(),offered.end(),id)!=offered.end()) found.push_back(wide(id));
     return found;
 }
@@ -23,7 +23,11 @@ inline Text App::variantName(const Text& variant) const {
     if (variant==L"ov-only") return tr(L"仅 OpenVINO",L"OpenVINO のみ",L"OpenVINO only");
     if (variant==L"ort-only") return tr(L"仅 ORT CPU",L"ORT CPU のみ",L"ORT CPU only");
     if (variant==L"cuda-only") return tr(L"CUDA（无 OpenVINO）",L"CUDA（OpenVINO なし）",L"CUDA without OpenVINO");
-    if (variant==L"cuda") return tr(L"全部依赖",L"すべての依存関係",L"All dependencies")+L" · CUDA + OpenVINO + ORT";
+    if (variant==L"cuda") return L"ORT CUDA + OpenVINO";
+    if (variant==L"torch-cuda") return L"PyTorch CUDA";
+    if (variant==L"torch-ort") return L"PyTorch CUDA + ORT CUDA";
+    if (variant==L"torch-ov") return L"PyTorch CUDA + OpenVINO";
+    if (variant==L"torch-all") return L"PyTorch CUDA + ORT CUDA + OpenVINO";
     return {};
 }
 
@@ -77,7 +81,7 @@ inline void App::dependencies(const Json& engine,const Text& selection) {
 
 inline Text App::recipePrompt(const Json& plan,const Text& zip,const Text& variant) const {
     auto sources=L"PyPI   "+downloadLabel(field(plan,"source_id"));
-    if (get(plan,"engine")!="rvc-hybrid") sources+=L"   +   PyTorch CUDA";
+    if (get(plan,"engine")!="rvc-hybrid" || variant.rfind(L"torch-",0)==0) sources+=L"   +   PyTorch CUDA";
     auto& bytes=get(plan,"download_bytes");
     wchar_t size[64]{};
     if (bytes.is_number()) _snwprintf_s(size,_TRUNCATE,L"%.2f MiB",bytes.get<double>()/1048576.0);

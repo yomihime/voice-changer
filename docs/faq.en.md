@@ -13,9 +13,12 @@
 
 For dropouts, increase the block size one step. If RTF stays above 1, inference cannot keep up. Try a faster preset or fewer simultaneous streams. Press F7 between phrases to clear the backlog. For clipping, lower the input and output gains.
 
+<a id="runtime"></a>
 ## Models, devices and connections
 
-- **PTH import fails.** Stop the service, check **Components → PTH converter** in Server, then restart the service. Import on the server PC. [Check the model requirements](windows-setup.en.md#pth)
+- **PTH import fails.** Import on the server PC. With Alpha 1 or a setup that needs an ONNX copy, [check the converter](windows-setup.en.md#pth). PyTorch CUDA in the development build can read compatible PTH files directly.
+- **Runtime is missing or greyed out.** The selector needs Hybrid 1.16 and matching development builds. Check [installation and permissions](server-gui.en.md#runtime), then press F5 in Client. PyTorch CUDA alone can’t run an ONNX voice.
+- **Can’t switch voices while sharing?** Server may need an idle moment to prepare a new voice or setting. Try again once the other sessions have ended.
 - **CUDA is missing.** Stop the service and check the Hybrid CUDA dependencies in Server under Components. Allow CUDA for the required stages in Inference, restart the service and press F5 in Client.
 - **Another PC cannot connect.** Check the [LAN address, port and pairing details](server-gui.en.md). After a restart, pair again with the new details and enable LAN sharing again for multiple users.
 

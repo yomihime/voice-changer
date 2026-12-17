@@ -200,15 +200,12 @@ def _checkpoint_metadata(cpt):
     return _metadata(256 if version == "v1" else 768, bool(f0), sr)
 
 
-def convert_onnx(source: Path, destination: Path, precision: str = "fp32") -> None:
-    """Export using CPU only. The caller validates before publishing."""
-    if precision not in ("fp16", "fp32") or not 0 < source.stat().st_size <= _LIMIT:
+def load_checkpoint(source: Path):
+    """Shared, weights-only checkpoint loader for inference and conversion."""
+    if not 0 < source.stat().st_size <= _LIMIT:
         raise ValueError("Invalid RVC conversion request")
-    if destination.exists():
-        raise FileExistsError(destination)
 
     import torch
-    from .export import export_graph
 
     if zipfile.is_zipfile(source):
         with zipfile.ZipFile(source) as archive:
@@ -220,6 +217,18 @@ def convert_onnx(source: Path, destination: Path, precision: str = "fp32") -> No
            or weight.dtype not in (torch.float16, torch.float32)
            for weight in cpt["weight"].values()):
         raise ValueError("Unsupported RVC weight type")
+    return cpt, metadata
+
+
+def convert_onnx(source: Path, destination: Path, precision: str = "fp32") -> None:
+    """Export using CPU only. The caller validates before publishing."""
+    if precision not in ("fp16", "fp32"):
+        raise ValueError("Invalid RVC conversion request")
+    if destination.exists():
+        raise FileExistsError(destination)
+    cpt, metadata = load_checkpoint(source)
+    from .export import export_graph
+
     with io.BytesIO() as buffer:
         export_graph(cpt, buffer, precision == "fp16", metadata)
         model = onnx.load_model_from_string(buffer.getvalue())

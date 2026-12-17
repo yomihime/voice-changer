@@ -25,7 +25,25 @@ RVC v2 の発振器では、小さな加算誤差が積み重なると波形の�
 
 ## 音質を維持したまま待ち時間を減らす
 
-現状は長い文脈と発音の安定を優先する。音高は短い区間で更新し、履歴から時刻を合わせる。内容特徴量の抽出と復号の区間は維持する。
+CUDA では、普段使いの高品質 E を初期設定とする。最高品質 A は処理時間より音質、最速 G は低スペックの機器や同時接続時の処理速度を優先する。評価条件は[音声スコア](voice-score.md)を参照。
+
+### 波形生成の範囲と音高の検証
+
+対応する RVC v2 の CUDA Graph では、内容特徴量、音高、発振器の位相、潜在表現の計算範囲を維持し、波形生成の畳み込みを現在のブロックと直前の最大 400 ms に限定する。受容野を確認できない場合やグラフの作成に失敗した場合は、元の長さで再試行する。比較時は Worker を直接起動し、環境変数 `VC_HYBRID_WAVEFORM_TAIL=0` で短縮を無効にできる。
+
+SOLA は両側の音量とピークが十分に小さく、重なりが 60 ms 以上ある場合に探索の中心へ戻す。位置の差が次のブロックに残るため、同一入力の復号誤差と微小な揺らぎを加えたときの位置の差を分けて測る。
+
+音高は有声・無声の判定差と、両方が有声の区間の音程差を分けて測る。固定のしきい値は 0.03 を維持し、子音の直後や弱い語尾での判定を検証する。出力波形から推定した音高だけでは、RMVPE に原因を特定できない。
+
+RMVPE のピーク値は有声判定に使うスコアで、音程の正解率を表さない。ピークが低く、入力の倍音が補間値を支持する場合だけ単発の飛びを補正しても、音色によって改善と悪化が分かれた。重複区間で前回の推定を優先すると、本来の音程変化を遅らせる場合もある。自動補正は保留する。次は 1 オクターブの誤推定を原音の周期から検証し、発声の開始、語尾、音程の切り替わりと分けて評価する。重なる窓は同じ時刻を重複集計しない。
+
+### 実行環境ごとの品質設定（RVC v2）
+
+品質とデバイスの指定を分ける。復号履歴の上限（A / E / D / F / G の順に 9,960 / 2,960 / 1,600 / 800 / 400 ms）、音高の位置合わせ、音量、つなぎ合わせを共有する。履歴は追加推論時間から 40 ms を引いた長さを超えない。追加推論が 3 秒のとき、A と E の履歴は同じになる。演算精度は各段で選び、TF32、位相の倍精度累積、RMVPE の層別精度は実行環境ごとに検証する。
+
+OpenVINO では長い履歴を維持したまま波形生成だけを短縮できる。適用前にモデルの受容野と固定形状を確認し、同じ履歴での出力差、SOLA の位置、処理時間を測る。NPU は実機での実行、ROCm は MIGraphX への演算割り当ても確認する。既存の設定に品質指定がない場合は従来の挙動を保つ。
+
+### Hybrid 1.13 系の比較
 
 | 内容特徴量 / 復号 | ブロック中央値 | 95 パーセンタイル | 音声スコア差 | 推定演算量の削減 |
 | --- | ---: | ---: | ---: | ---: |
@@ -116,11 +134,33 @@ python -I -B scripts/diagnose_beatrice.py MODEL_DIR input.wav --modes ov tf32
 python -I -B scripts/diagnose_beatrice.py MODEL_DIR input.wav --ov-device GPU.0 --block-ms 160
 ```
 
+### PyTorch CUDA と HIP Graph
+
+Hybrid 1.16 では、標準の RVC v2 PTH を同じ CUDA デバイスで処理する場合に PyTorch を優先する。前段は標準 ONNX ファイルから重みを取り出すため、`torch-cuda` 構成には ONNX Runtime が不要。ONNX 音声モデルや埋め込みモデルの変更には別の構成を使う。自動選択ではサーバーが許可した実行環境とモデルの互換性を確認する。明示指定した実行環境で処理できない場合はエラーにする。
+
+- 内容特徴の行列と RMVPE の対象畳み込みだけを演算時の精度で転送する。スキップ接続を最後に読むまで保持し、不要な中間結果は順次解放する。波形の位相は FP64 積算を維持する。
+- D の音高輪郭の差は RMVPE の実行条件に敏感だった。復号の TF32 だけを切り替える前に、RMVPE の TF32、音高ビン、有声判定、追加の作業メモリを同時に比較する。モデルと入力を変えて再確認する。
+- 同じデバイス・モデル・形状・精度で使える段階は重みと CUDA Graph を共有する。入力の書き込みから結果のコピー終了まで、同じグラフの再生は直列化する。各セッションは音声履歴、音高、位相、接続部の情報を個別に管理する。モデル切り替え時には互換性のある前段を再利用する。
+- [HIP Graph](https://rocm.docs.amd.com/projects/HIP/en/latest/how-to/hip_runtime_api/hipgraph.html) は試験提供。専用の [PyTorch HIP](https://docs.pytorch.org/docs/main/notes/hip.html) 環境で `python -m hybrid.rocm --stage vec --model path/to/content_vec_500.onnx --frames 9600 --tier e --hip-graph` を実行する。異なる 2 入力で通常の HIP 実行と照合する。捕捉できない場合や出力が許容範囲を超えた場合には通常の HIP 実行を使う。サーバーで試すには ROCm を許可して `VC_HYBRID_HIP_GRAPH=1` を設定する。AMD 実機では未確認。
+
+#### 音高推定のみを切り替える場合
+
+同じ 48 kHz 音声を 200 ms ごとに分け、内容特徴と復号を PyTorch CUDA の品質 E に固定した。追加推論 3 秒、重ね合わせ 85 ms、各経路で準備後に履歴をリセットし、164 ブロックを処理した。RMVPE の出力は CPU 側で受け取る。RTX 5090 D v2 での参考値。通信、初期化、音声デバイスを含まない。
+
+| RMVPE | ブロック処理の中央値 / p95 | 音高推定の中央値 | 最初の出力との波形コサイン類似度 |
+|---|---:|---:|---:|
+| PyTorch CUDA | 11.42 / 14.51 ms | 4.69 ms | 1 |
+| OpenVINO CPU | 25.10 / 28.49 ms | 18.07 ms | 0.999918 |
+| ONNX Runtime CUDA | 12.46 / 15.43 ms | 5.45 ms | 0.928044 |
+| PyTorch CUDA 再計測 | 10.85 / 14.28 ms | 4.43 ms | 1.000000（丸め） |
+
+この条件で RMVPE だけを別の実行環境に移す速度上の利点は見られなかった。波形の類似度は位相のずれにも敏感で、聴感の評価には使えない。単一モデルでの比較のため、PyTorch と他の実行環境を段階ごとに組み合わせる設定は研究用に留める。
+
 ### AMD GPU（試験提供）
 
-Server が許可したときだけ Worker が [MIGraphX とデバイスを検出](https://github.com/yomihime/voice-changer-hybrid/blob/2b3b6dd670cd4fcae7ee6ad168d1feee98e74395/rocm.py)する。先頭の対応 GPU を選び、専用セッションに割り当てる。プラグインの登録とデバイスの選択は独立して行う。段ごとの `stageOptions` で `r` を提示し、`mix-r-o-o` は内容特徴量だけを ROCm、残りを ORT CPU で実行する。`mix-r-r-r` は全段を指定する。変換の初期化時に各対象段の割り当てを検証し、全演算が CPU に回った場合は失敗として扱う。実機での検証は未実施。NPU と同様、検出だけで正式対応とはしない。
+Server が許可した場合だけ、Worker が PyTorch HIP と MIGraphX を検出する。標準の ContentVec 500 と RMVPE は固定した ONNX から重みを取り出し、PyTorch で実行する。復号では RVC v2 PTH を直接読み、位相の FP64 積算、波形生成区間の短縮、SOLA を利用する。先頭の GPU、専用セッションに限定し、各段の選択には既存の `r` を使う。AMD 実機での確認は未実施。
 
-[ONNX Runtime 1.23 で従来の ROCm EP が削除された](https://onnxruntime.ai/docs/execution-providers/ROCm-ExecutionProvider.html)ため、RVC の ONNX モデルは [MIGraphX](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/inference/onnxruntime.html) を第一候補とする。[Windows 版 PyTorch の対応表](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/windows/windows_compatibility.html)だけでは ONNX モデルの実行可否は判断できない。
+ONNX のみの復号は MIGraphX の割り当てを検証する。HIP では [AMD の対応表](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/windows/windows_compatibility.html) とドライバーを確認し、行列積、各段、実際の連続変換を順に検証する。CUDA Graph の効果は HIP で別途計測する。
 
 1. **実機と環境。** 対応する Linux と Radeon の組み合わせで、まず単独の Worker を検証する。専用の依存環境を使い、既存の Windows 用 CUDA 環境を変更しない。配布前にプラットフォーム判定と起動処理を分け、Windows クライアントから LAN 接続も確認する。
 2. **演算の配置。** [実行環境](https://github.com/yomihime/voice-changer-hybrid/blob/55e1e300f71112bca524f74ffe871d8e1dca02ed/runtime.py)の処理を実機で確認する。固定長・FP32 で内容特徴量、音高、復号を個別に確認し、実際の演算の配置と CPU への転送を記録する。今後はモデルごとに利用できる処理を事前に判定する。未対応の組み合わせで暗黙に全処理を CPU へ移さない。

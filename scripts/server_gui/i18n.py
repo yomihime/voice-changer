@@ -21,6 +21,15 @@ MESSAGES = {
     "复制诊断信息": ("診断情報をコピー", "Copy diagnostics"),
     "已复制": ("コピーしました", "Copied"),
     "选择 Hybrid 推理组件": ("Hybrid 推論コンポーネントの選択", "Choose Hybrid components"),
+    "PyTorch CUDA · 推荐用于 RVC v2 PTH": ("PyTorch CUDA · RVC v2 PTH に推奨", "PyTorch CUDA · Recommended for RVC v2 PTH"),
+    "ONNX Runtime CUDA · 含 CPU": ("ONNX Runtime CUDA · CPU にも対応", "ONNX Runtime CUDA · Includes CPU"),
+    "ONNX Runtime CPU · 不安装 CUDA 组件": ("ONNX Runtime CPU · CUDA なし", "ONNX Runtime CPU · No CUDA components"),
+    "PyTorch 直读 RVC v2 PTH，需要全程允许 CUDA 并启用 CUDA Graph。取消勾选会保留安装。": (
+        "PyTorch は RVC v2 PTH を直接読み込みます。全段階で CUDA と CUDA Graph を許可してください。チェックを外しても削除されません。",
+        "PyTorch reads RVC v2 PTH directly. Enable CUDA at every stage and CUDA Graph. Unchecking keeps packages installed."),
+    "允许客户端使用": ("端末に許可", "Client access"),
+    "已安装": ("導入済み", "Installed"),
+    "请至少允许一种已安装的运行时。": ("導入済みのランタイムを 1 つ以上許可してください。", "Allow at least one installed runtime."),
     "未安装的组件对应的推理方案将不可用。下一步可查看下载量。": (
         "未導入の構成は選択できません。次の画面でダウンロード量を確認できます。",
         "Routes that need missing components will be unavailable. Review the download size next."),

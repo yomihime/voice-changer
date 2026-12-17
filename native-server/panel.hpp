@@ -17,7 +17,8 @@ enum Action {
     MinimizeWindow, MaximizeWindow, ClosePanel, LanMode, LanIp, DeviceAccess,
     SaveLan, RevertLan, CopyAddress, CopyPair, RotatePair, DisconnectLan, GoLan, Certificate,
     QuickLanguage, SharedLimit, SharedLan, SharedStop, SharedLast=SharedStop+4,
-    VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm, WarmCpu, WarmCuda, WarmAll, CudaGraph, ShareLoad, AccentChoice, AccentLast=AccentChoice+accentCount-1,
+    VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm,
+    PermitTorch, PermitOrt, PermitOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, ShareLoad, AccentChoice, AccentLast=AccentChoice+accentCount-1,
     Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue, Converter,
     ScanStorage, CleanSafe, CleanDownloads, CleanUnused, CleanGpu
 };
@@ -276,11 +277,18 @@ struct App {
     Text hybridVariant() const {return field(component(),"hybrid_variant");}
     bool hasStageOptions() const {return hasPolicy() && get(component(),"hybrid_stage_options")==true;}
     bool wholeCudaOnly() const {return hybridVariant()==L"cuda-only" && !hasStageOptions();}
+    int installedRuntimes() const {
+        const auto& c=component();
+        if (!get(c,"hybrid_torch").is_boolean()) return -1;
+        return (get(c,"hybrid_torch")==true?HybridLaunch::Torch:0) |
+               (get(c,"hybrid_ort")==true?HybridLaunch::Ort:0) |
+               (get(c,"hybrid_ov")==true?HybridLaunch::Ov:0);
+    }
     HybridLaunch packagePolicy() const {
-        auto result=inference.forPackage(hasCuda(),hybridVariant(),hasStageOptions());
-        if (!hasRocm()) result.rocm=false;
-        if (!hasNpu()) result.npu=false;
-        if (!hasOvGpu()) result.ovGpu.clear();
+        auto result=inference.forPackage(hasCuda(),hybridVariant(),hasStageOptions(),installedRuntimes());
+        if (!hasRocm() || !result.permits(HybridLaunch::Ort)) result.rocm=false;
+        if (!hasNpu() || !result.permits(HybridLaunch::Ov)) result.npu=false;
+        if (!hasOvGpu() || !result.permits(HybridLaunch::Ov)) result.ovGpu.clear();
         return result;
     }
     Text invalidPolicy() const;
@@ -401,6 +409,9 @@ struct App {
                 inference.policy=L"000";
                 savedPolicy=Json::object(); // A repaired policy must be written even if all devices are selected.
             }
+            const auto& policy=get(saved,"hybridPolicy");
+            if (policy.contains("runtimes"))
+                inference.runtimes=HybridLaunch::runtimeMask(field(policy,"runtimes"));
         }
         change(warmBox,inference.slots);
         const auto& choice=get(saved,"language");

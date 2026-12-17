@@ -14,6 +14,10 @@ VARIANTS = {
     "ov-only": ("cpu",),
     "ort-only": ("ort",),
     "cuda-only": ("ort", "cuda-all"),
+    "torch-cuda": ("cuda-all",),
+    "torch-ort": ("cuda-all", "ort"),
+    "torch-ov": ("cuda-all", "cpu"),
+    "torch-all": ("cuda-all",) + BASE + ("cuda", "cuda-vec"),
 }
 
 
@@ -24,6 +28,20 @@ def _path(data, variant):
 
 def supports_precision(plugin):
     return all((plugin / "hybrid" / name).is_file() for name in ("policy.py", "precision.py"))
+
+
+def check_fixed_policy(profile, native):
+    """A fixed profile must still satisfy the server's stage limits."""
+    mask = native["policy"]
+    if len(mask) != 3 or not set(mask) <= set("123"):
+        raise ValueError("Invalid saved Hybrid device policy")
+    route = {"cuda": "112", "cuda-vec": "212", "cuda-all": "222"}.get(profile, "111")
+    if profile.startswith("npu"):
+        if native.get("npu") is not True:
+            raise ValueError("Hybrid NPU is disabled by the server policy")
+        route = {"npu": "---", "npu-vec": "-11", "npu-f0": "1-1", "npu-decoder": "11-"}[profile]
+    if any(need != "-" and allow not in ("3", need) for need, allow in zip(route, mask)):
+        raise ValueError("Fixed Hybrid profile conflicts with the server policy")
 
 
 def details(data, *, cuda=None, variant=None):
@@ -47,6 +65,8 @@ def details(data, *, cuda=None, variant=None):
 def _check_device(plugin, profile):
     if profile.startswith("npu"):
         check = "import openvino as ov; print(int(any(d.split('.')[0]=='NPU' for d in ov.Core().available_devices)))"
+    elif profile == "cuda-all" and offline.hybrid_variant(plugin) in offline.HYBRID_TORCH_VARIANTS:
+        check = "import torch; print(int(bool(torch.version.cuda) and torch.cuda.is_available()))"
     elif profile in CUDA:
         check = "import onnxruntime as ort; print(int('CUDAExecutionProvider' in ort.get_available_providers()))"
     else:

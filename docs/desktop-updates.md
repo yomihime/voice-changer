@@ -2,6 +2,8 @@
 
 [ホーム](../README.md) · [简体中文](desktop-updates.zh-CN.md) · [English](desktop-updates.en.md)
 
+初めてなら、Client と Server がそろった **Desktop** がおすすめです。すでに別の PC で Server が動いていたら、手元には **Client** だけで大丈夫ですよ。
+
 ## どの ZIP を使うか
 
 | 使い方 | 展開するファイル | 起動方法 |
@@ -29,6 +31,8 @@
 | **RVC Official** | 上流の RVC 実装で同じ声を比較したい方。 |
 
 [モデルの準備](windows-setup.md) · [音質と速度](development/voice-score.md) · [バックアップ](faq.md)
+
+**開発版について**　[Hybrid 1.16 のランタイム選択](hybrid.md#runtime)には対応する Client と Server が必要です。Alpha 1 の画面には選択欄がありません。
 
 ## エンジンだけを更新・復元する
 

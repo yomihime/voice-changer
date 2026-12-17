@@ -331,6 +331,16 @@ bool checkPreferences(App& app) {
         if (app.preparePolicy(launch) || !app.failed || app.page!=Policy ||
             read(app.prefs)["hybridPolicy"]!=existing["hybridPolicy"]) return false;
         held.reset();
+        app.engines[0].update({{"hybrid_torch",true},{"hybrid_ort",true},{"hybrid_ov",false}});
+        existing["hybridPolicy"]["runtimes"]="ov,torch";
+        app.loadPreferences(existing);
+        if (!app.preparePolicy(launch) || launch.runtimes!=HybridLaunch::Torch ||
+            read(app.prefs)["hybridPolicy"]["runtimes"]!="torch,ov") return false;
+        for (auto invalid:{"", "torch,torch", "torch,unknown", "ov"}) {
+            existing["hybridPolicy"]["runtimes"]=invalid;
+            app.loadPreferences(existing);
+            if (app.preparePolicy(launch)) return false;
+        }
         for (auto broken:{"{","null","[]","{\"hybridPolicy\":null}","{\"hybridPolicy\":{\"policy\":333}}"}) {
             std::ofstream(app.prefs,std::ios::binary)<<broken;
             app.loadPreferences(read(app.prefs));
@@ -449,6 +459,36 @@ bool checkVariants(App& app,HDC dc) {
     if (std::count(variables.begin(),variables.end(),L"VC_HYBRID_ROCM=1")) return false;
     engine.erase("hybrid_npu");
     engine.erase("hybrid_ov_gpu");
+    engine.update({{"hybrid_variant","torch-all"},{"hybrid_torch",true},{"hybrid_ort",true},{"hybrid_ov",true}});
+    app.inference=app.defaultPolicy();
+    app.layout({dc,96,2,{false}},900,600);
+    if (!app.buttons.at(PermitTorch).enabled || !app.packagePolicy().launchable()) return false;
+    app.action(PermitOrt);
+    app.action(PermitOv);
+    app.action(PermitTorch); // Cannot disable the only remaining runtime.
+    if (!app.failed || app.inference.settings()["runtimes"]!="torch" ||
+        app.packagePolicy().canWarmCpu() || !app.packagePolicy().canWarmAll()) return false;
+    variables={L"vc_hybrid_runtimes=ov",L"VC_HYBRID_RUNTIMES=ort"};
+    app.packagePolicy().apply(variables);
+    if (variables!=Args{L"VC_HYBRID_RUNTIMES=torch",L"VC_HYBRID_POLICY=333",
+                        L"VC_HYBRID_METRICS=0",L"VC_HYBRID_ACCEL=graph"}) return false;
+    app.action(CudaGraph);
+    if (app.packagePolicy().launchable()) return false;
+    app.action(CudaGraph);
+    app.action(PitchCuda);
+    if (app.packagePolicy().launchable()) return false;
+    app.action(PermitOv);
+    if (!app.packagePolicy().launchable() || app.packagePolicy().policy!=L"313") return false;
+    app.action(PermitTorch);
+    if (app.packagePolicy().policy!=L"111" || app.packagePolicy().graph) return false;
+    engine["hybrid_ov"]=false;
+    engine["hybrid_variant"]="torch-ort";
+    app.layout({dc,96,2,{false}},900,600);
+    if (app.buttons.at(PermitOv).enabled || app.packagePolicy().launchable()) return false;
+    app.action(PermitOrt);
+    if (!app.packagePolicy().launchable() || app.packagePolicy().runtimes!=HybridLaunch::Ort) return false;
+    for (auto key:{"hybrid_variant","hybrid_torch","hybrid_ort","hybrid_ov"}) engine.erase(key);
+    app.message.clear();
     app.inference=saved;
     return true;
 }
@@ -456,7 +496,7 @@ bool checkVariants(App& app,HDC dc) {
 bool checkSharing(App& app,HDC dc) {
     Args vars{L"vc_hybrid_parallel=streams",L"VC_HYBRID_PROFILE=cuda-vec",L"VC_HYBRID_WARM_SLOTS=99",
               L"VC_HYBRID_POLICY=111",L"VC_HYBRID_METRICS=1",L"VC_HYBRID_WARM_PROFILES=cuda-all",
-              L"VC_HYBRID_ACCEL=graph",L"X=1"};
+              L"VC_HYBRID_ACCEL=graph",L"VC_HYBRID_RUNTIMES=ov",L"X=1"};
     HybridLaunch launch;
     launch.apply(vars);
     if (vars!=Args{L"X=1",L"VC_HYBRID_POLICY=333",L"VC_HYBRID_METRICS=0",L"VC_HYBRID_ACCEL=off"}) return false;
@@ -560,6 +600,22 @@ Json dependencyFixture(const fs::path& root,bool hybrid) {
 int exercise(App& app, const fs::path& output) {
     const auto pins=dependencyFixture(app.cli.root,true);
     const auto fixedPins=dependencyFixture(app.cli.root,false);
+    Json extended=pins;
+    for (auto& pin:extended) {
+        auto name=field(pin,"name");
+        if (name==L"onnxruntime-gpu" || name==L"flatbuffers") {
+            pin["variants"].push_back("torch-ort");
+            pin["variants"].push_back("torch-all");
+        }
+        if (name==L"openvino" || name==L"openvino-telemetry") {
+            pin["variants"].push_back("torch-ov");
+            pin["variants"].push_back("torch-all");
+        }
+    }
+    Json torch{{"name","torch"},{"version","test"}};
+    for (const auto& pin:fixedPins) if (field(pin,"name")==L"torch") torch=pin;
+    torch["variants"]={"torch-cuda","torch-ort","torch-ov","torch-all"};
+    extended.push_back(torch);
     if (!checkPreferences(app)) return 48;
     if(!product::version("10.0.0.1").empty() || !product::version("C:/user").empty() ||
        product::version("1.0.0-alpha.1")!="1.0.0-alpha.1") return 104;
@@ -854,6 +910,9 @@ int exercise(App& app, const fs::path& output) {
         app.engines[1]["hybrid_npu"]=true;
         app.engines[1]["hybrid_ov_gpu"]=true;
         if (!render(L"policy",900,600,policyRender) || !app.buttons.count(AllowNpu) || !app.buttons.count(AllowRocm)) return 51;
+        app.engines[1].update({{"hybrid_torch",true},{"hybrid_ort",false},{"hybrid_ov",true}});
+        if (!render(L"runtime-access",900,600,policyRender)) return 112;
+        for (auto key:{"hybrid_torch","hybrid_ort","hybrid_ov"}) app.engines[1].erase(key);
         app.engines[1].erase("hybrid_rocm");
         app.engines[1].erase("hybrid_npu");
         app.engines[1].erase("hybrid_ov_gpu");
@@ -901,6 +960,11 @@ int exercise(App& app, const fs::path& output) {
             !render(L"components",choice.width,choice.height,[&](Surface s){choice.paint(s,true);})) return 71;
         choice.selection=L"cuda";
         if (!render(L"dependencies-all",choice.width,choice.height,[&](Surface s){choice.paint(s,true);})) return 86;
+        Popup components(scale,lang,night);
+        components.heading=app.name(Fetch)+L"   ·   RVC Hybrid";
+        components.setDependencies(extended,L"torch-cuda",false);
+        if (!components.inspectControls() ||
+            !render(L"runtime-install",components.width,components.height,[&](Surface s){components.paint(s,true);})) return 113;
         for (auto id:{L"VCC",L"RVC Official"}) {
             Popup required(scale,lang,night);
             required.heading=app.name(Fetch)+L"   ·   "+id+L"  1.0.0";

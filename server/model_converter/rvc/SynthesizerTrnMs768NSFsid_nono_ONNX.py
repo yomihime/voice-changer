@@ -79,7 +79,6 @@ class SynthesizerTrnMs768NSFsid_nono_ONNX(nn.Module):
         )
         self.emb_g = nn.Embedding(self.spk_embed_dim, gin_channels)
 
-        print("gin_channels:", gin_channels, "self.spk_embed_dim:", self.spk_embed_dim)
 
     def forward(self, phone, phone_lengths, sid, max_len=None, convert_length=None):
         g = self.emb_g(sid).unsqueeze(-1)

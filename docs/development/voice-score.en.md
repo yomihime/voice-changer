@@ -2,13 +2,29 @@
 
 [日本語](voice-score.md) · [简体中文](voice-score.zh-CN.md) · English
 
-**Start with Hybrid Balanced D if CUDA is available.** Try G for the shortest response time or RVC Official for the lowest estimated operation count.
+**Quality E is the default on supported CUDA setups.** Use E for everyday speech, Balanced D when GPU load rises, and Performance F for more headroom. Saved choices are preserved.
+
+Reserve Ultra Quality A and Ultra Performance G for special cases. Choose A when you have GPU capacity to spare and quality takes priority over speed. Choose G on limited hardware or for many concurrent streams when throughput matters more than sound quality.
+
+| Preset | Voice | Timbre | Median time per block |
+| --- | ---: | ---: | ---: |
+| Hybrid · CUDA Quality E | 89.34 | 92.26 | 12.92 ms |
+| Hybrid · CUDA Balanced D | 88.03 | 90.50 | 11.00 ms |
+| Hybrid · CUDA Performance F | 87.24 | 88.86 | 10.11 ms |
+| Hybrid · CUDA Ultra Quality A | 89.34 | 92.26 | 18.66 ms |
+| Hybrid · CUDA Ultra Performance G | 85.88 | 86.99 | 9.49 ms |
+| VCC Legacy · CUDA | 86.36 | 91.89 | 80.87 ms |
+| RVC Official · CUDA | 84.67 | 91.25 | 13.53 ms |
+
+The same 30 seconds of audio and RVC v2 model were used for each row. Timings exclude network and playback buffering. RTX 5090 D v2 · 48 kHz · 200 ms blocks · 3 s context · 85 ms crossfade · index mix 0
+
+## Earlier round-trip and compute measurements · Hybrid 1.13.0
 
 Higher voice and compute efficiency scores are better. **Lower P95 round trips** leave more headroom within the **200 ms** block budget. A dagger (†) means real-time output was interrupted. Only the voice score comes from a complete block replay in those rows.
 
 | Path | Voice | Compute efficiency | P95 round trip | When to use it |
 | --- | ---: | ---: | ---: | --- |
-| Hybrid · CUDA Balanced D | 85.7 | 167.9 | 19.7 ms | **Start here.** Uses the same pitch precision as A and stays under 20 ms. |
+| Hybrid · CUDA Balanced D | 85.7 | 167.9 | 19.7 ms | Uses the same pitch precision as A and stays under 20 ms. |
 | Hybrid · CUDA Ultra Quality A | 85.7 | 167.9 | 21.5 ms | Full precision throughout. A useful reference for comparing timbre. |
 | Hybrid · CUDA Quality E | 85.7 | 167.9 | 20.4 ms | Changes only feature precision and saves about 1 ms versus A. |
 | Hybrid · CUDA Performance F | 85.7 | 167.9 | 18.5 ms | Reduces pitch analysis cost, saving about 1 ms versus D. |

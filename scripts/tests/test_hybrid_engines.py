@@ -197,7 +197,9 @@ class HybridLifecycle(unittest.TestCase):
             self.assertEqual(actual, expected)
             totals[variant] = sum(row[2] for row in actual)
         self.assertEqual(min(totals, key=totals.get), "ort-only")
-        self.assertEqual(max(totals, key=totals.get), "cuda")
+        self.assertEqual(max(totals, key=totals.get), "torch-all")
+        torch = next(row for row in options if row["name"] == "torch")
+        self.assertEqual(torch["variants"], list(offline.HYBRID_TORCH_VARIANTS))
 
     def test_reuse_verified_wheel_from_previous_environment(self):
         self.install(hybrid("1.6.0", with_openvino=True))
@@ -253,11 +255,20 @@ class HybridLifecycle(unittest.TestCase):
     def test_lightweight_recipe_uses_only_selected_wheels_and_lock(self):
         cpu = self.root / build_offline.HYBRID
         build_offline.build(cpu, build_offline.hybrid_files(), kind="engine", hybrid="cpu")
-        variants = ["cpu", "ov-only", "ort-only", "cuda-only", "cuda"]
+        variants = ["cpu", "ov-only", "ort-only", "cuda-only", "cuda",
+                    "torch-cuda", "torch-ort", "torch-ov", "torch-all"]
         self.enterContext(patch.object(downloads.httpx, "Client", side_effect=AssertionError("unexpected network")))
+        with patch.object(recipes, "_recommend_hybrid", return_value="ov-only"):
+            self.assertEqual(recipes.plan(self.data, cpu)["variant"], "ov-only")
+            self.assertEqual(recipes.plan(self.data, cpu, variant="torch-cuda")["variant"], "torch-cuda")
+        self.enterContext(patch.object(recipes, "_recommend_hybrid", return_value="torch-cuda"))
         default = recipes.plan(self.data, cpu)
-        self.assertEqual(default["variant"], "cpu")
+        self.assertEqual(default["variant"], "torch-cuda")
         self.assertEqual(default["hybrid_variants"], variants)
+        standalone = (offline.ROOT / "hybrid/windows-torch-cuda.lock").read_text().splitlines()
+        self.assertEqual({line for line in standalone if "==" in line},
+                         {f"{w['name']}=={w['version']} --hash=sha256:{w['sha256']}" for w in default["wheels"]})
+        self.assertIn("/cu130/torch/", next(w["url"] for w in default["wheels"] if w["name"] == "torch"))
         self.assertFalse(self.data.exists())
         with self.assertRaisesRegex(ValueError, "Recipe changed"):
             recipes.fetch(self.data, cpu, variant="ov-only", plan=default, online=True)
@@ -268,11 +279,12 @@ class HybridLifecycle(unittest.TestCase):
             with self.subTest(variant=variant):
                 plan = recipes.plan(self.data, cpu, variant=variant)
                 names = {w["name"] for w in plan["wheels"]}
-                self.assertEqual("openvino" in names, variant not in ("ort-only", "cuda-only"))
+                self.assertEqual("torch" in names, variant.startswith("torch-"))
+                self.assertEqual("openvino" in names, variant in ("cpu", "ov-only", "cuda", "torch-ov", "torch-all"))
                 self.assertEqual("openvino-telemetry" in names, "openvino" in names)
                 self.assertEqual("onnxruntime" in names, variant in ("cpu", "ort-only"))
-                self.assertEqual("onnxruntime-gpu" in names, "cuda" in variant)
-                self.assertEqual("flatbuffers" in names, variant != "ov-only")
+                self.assertEqual("onnxruntime-gpu" in names, variant in ("cuda", "cuda-only", "torch-ort", "torch-all"))
+                self.assertEqual("flatbuffers" in names, variant not in ("ov-only", "torch-cuda", "torch-ov"))
                 # Exercise actual acquisition and ZIP assembly with a local test wheel lock.
                 folder = self.root / variant
                 folder.mkdir()
@@ -306,10 +318,17 @@ class HybridLifecycle(unittest.TestCase):
                 self.assertEqual(installed["hybrid_variant"], variant)
                 plugin = offline.active(self.data, verify=True)
                 self.assertEqual(offline.hybrid_variant(plugin), variant)
-                self.assertEqual(offline.is_hybrid_cuda(plugin), "cuda" in variant)
-                self.assertEqual(engines.list_engines(self.data)[0]["hybrid_variant"], variant)
+                self.assertEqual(offline.is_hybrid_cuda(plugin), "cuda" in variant or "torch" in names)
+                engine = engines.list_engines(self.data)[0]
+                self.assertEqual(engine["hybrid_variant"], variant)
+                self.assertEqual(engine["hybrid_ort"], "flatbuffers" in names)
+                self.assertEqual(engine["hybrid_ov"], "openvino" in names)
+                self.assertEqual(engine["hybrid_torch"], "torch" in names)
+                self.assertEqual(engine["hybrid_beatrice"], variant != "torch-cuda")
+                self.assertEqual(engine["hybrid_beatrice_ov"], "openvino" in names)
+                self.assertEqual(engine["hybrid_npu"], "openvino" in names)
         self.assertEqual(len(locks), len(variants))
-        self.assertEqual(offline.rollback(self.data, Mock())["hybrid_variant"], "cuda-only")
+        self.assertEqual(offline.rollback(self.data, Mock())["hybrid_variant"], "torch-ov")
 
     def test_variant_selection_requires_a_new_lightweight_hybrid_package(self):
         for version in ("1.2.0", "1.3.0-rc.1"):
@@ -321,17 +340,58 @@ class HybridLifecycle(unittest.TestCase):
                 recipes.plan(self.data, path, variant="cuda")
             with self.assertRaises(ValueError):
                 self.install(hybrid(version, profile="ov-only"))
-        self.assertEqual(offline.hybrid_variants("1.10.0"), offline.HYBRID_VARIANTS)
+        for version in ("1.10.0", "1.15.0", "1.15.1", "1.16.0-rc.1"):
+            path = self.root / f"{version}.zip"
+            build_offline.build(path, build_offline.hybrid_files(), kind="engine", hybrid="cpu", engine_version=version)
+            old = ("cpu", "ov-only", "ort-only", "cuda-only", "cuda")
+            self.assertEqual(offline.hybrid_variants(version), old)
+            self.assertEqual(recipes.plan(self.data, path)["variant"], "cpu")
+            with self.assertRaisesRegex(ValueError, "variant"):
+                recipes.plan(self.data, path, variant="torch-cuda")
+            row = next(item for item in offline.scan(self.root) if item["path"] == str(path))
+            self.assertEqual(row["hybrid_variants"], list(old))
         with self.assertRaisesRegex(ValueError, "OpenVINO"):
             self.install(hybrid("1.3.0", profile="cpu"))
         with self.assertRaisesRegex(ValueError, "ONNX Runtime"):
             self.install(hybrid("1.3.0", profile="ov-only"))
 
+    def test_torch_recipe_rejects_cross_profile_and_catalog_changes(self):
+        path = self.root / build_offline.HYBRID
+        build_offline.build(path, build_offline.hybrid_files(), kind="engine", hybrid="cpu")
+        plan = recipes.plan(self.data, path, variant="torch-cuda")
+        torch = next(w for w in plan["wheels"] if w["name"] == "torch")
+        with offline._source(path) as source:
+            source.inspect()
+            for wheels in ([w for w in plan["wheels"] if w is not torch],
+                           [dict(w, filename=w["filename"].replace("+cu130", "")) for w in plan["wheels"]]):
+                with self.assertRaisesRegex(ValueError, "PyTorch CUDA"):
+                    recipes._metadata(source, wheels, "torch-cuda")
+            for mismatch in ("torch-ort", "torch-ov"):
+                with self.assertRaisesRegex(ValueError, "ONNX Runtime|OpenVINO"):
+                    recipes._metadata(source, plan["wheels"], mismatch)
+        rows = json.loads(recipes.CATALOG.read_bytes())
+        next(row for row in rows if row["filename"] == torch["filename"])["sha256"] = "a" * 64
+        bad = self.root / "catalog.json"
+        bad.write_text(json.dumps(rows))
+        with patch.object(recipes, "CATALOG", bad), self.assertRaisesRegex(ValueError, "differs"):
+            recipes.plan(self.data, path, variant="torch-all")
+
+    def test_early_115_can_omit_both_torch_modules_but_new_packages_require_them(self):
+        files = [item for item in build_offline.hybrid_files()
+                 if item[0] not in ("hybrid/torch_backend.py", "hybrid/torch_front.py")]
+        old = self.root / "old.zip"
+        build_offline.build(old, files, kind="engine", hybrid="cpu", engine_version="1.15.0")
+        self.assertEqual(recipes.plan(self.data, old)["variant"], "cpu")
+        new = self.root / "new.zip"
+        build_offline.build(new, files, kind="engine", hybrid="cpu", engine_version="1.16.0")
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            recipes.plan(self.data, new)
+
     def test_desktop_catalog_and_launcher_use_the_lightweight_cpu_recipe(self):
         cpu = self.root / build_offline.HYBRID
         build_offline.build(cpu, build_offline.hybrid_files(), kind="engine", hybrid="cpu")
         archive(self.root / build_offline.HYBRID_CUDA, hybrid(profile="cuda"))
-        plan = recipes.plan(self.data, cpu)
+        plan = recipes.plan(self.data, cpu, variant="cpu")
         self.assertTrue(plan["ready"])
         self.assertIn("onnxruntime", {row["name"] for row in plan["wheels"]})
         self.assertFalse(self.data.exists())

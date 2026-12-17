@@ -9,6 +9,16 @@ Open `VoiceChangerServer.exe`, complete [initial setup](windows-setup.en.md), se
 - **Tray**　Choose minimize to tray when closing the window to keep the service running.
 - **Language**　Select System, Simplified Chinese, Japanese or English in Settings. Language, theme and accent preferences are saved automatically.
 
+<a id="runtime"></a>
+## Found another voice you like?
+
+The **Hybrid 1.16 development build and matching Server** let you add runtimes later. If you already use PyTorch for PTH and want to try an ONNX voice, here’s how.
+
+1. Stop the service and choose Hybrid under **Components → Dependencies**.
+2. Keep PyTorch selected if you still want it. Add ONNX Runtime or OpenVINO, check the download size and confirm the plan.
+3. Allow the runtime and device in **Inference**, then start the service. Turning a permission off leaves the files installed.
+4. Press F5 in Client and open [Compute](hybrid.en.md#runtime).
+
 ## Free up disk space
 
 Stop the service and open **Components → Storage**. Safe cleanup removes cached downloads and unused versions. It keeps models, settings, installed engines and rollback versions. Reinstalling may require another download.
@@ -25,14 +35,14 @@ This setup uses the client’s audio devices. Controlling audio devices on the s
 
 Over LAN you can select an existing voice. To import, edit or remove models, open Client on the server PC and connect locally.
 
-<a id="shared-lan"></a>
 ## ROCm (experimental)
 
-For dedicated Hybrid RVC sessions, prepare a separate MIGraphX environment and allow ROCm in Server. Select the stages in Client advanced settings. The option requires a detected GPU. AMD hardware testing is pending. [Diagnostics](https://github.com/yomihime/voice-changer-hybrid/blob/2b3b6dd670cd4fcae7ee6ad168d1feee98e74395/BUILD.md#rocm)
+For dedicated RVC sessions on Windows, allow ROCm and restart after installing AMD PyTorch. AMD hardware validation is pending. [Requirements](hybrid.en.md)
 
+<a id="shared-lan"></a>
 ## Share one Hybrid Worker across clients
 
-With a compatible Hybrid RVC configuration, each user can choose a voice, adjust settings and clear their own buffer. When settings match, the Worker can reuse the content and pitch models instead of loading a copy for each user.
+Everyone can pick a voice, adjust pitch and clear their own buffer. Compatible sessions share loaded models to save memory. The development build also supports sharing with PyTorch CUDA.
 
 ![The Host routes two audio streams to one Hybrid Worker. Each voice has its own settings and buffer, and the streams share compatible models.](images/shared-en.svg)
 

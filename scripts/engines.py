@@ -55,20 +55,23 @@ def list_engines(data):
                 import hybrid_profiles
             row.update(hybrid_profiles.details(data, cuda=row["hybrid_cuda"], variant=row.get("hybrid_variant")))
             plugin = offline._location(data, record["current"]) / "p"
+            runtimes = offline.HYBRID_RUNTIMES[row["hybrid_variant"]]
+            if "torch-cuda" in offline.hybrid_variants(row["version"]):
+                row.update(hybrid_torch="torch" in runtimes, hybrid_ort="ort" in runtimes, hybrid_ov="ov" in runtimes)
             row["hybrid_policy_version"] = int((plugin / "hybrid/policy.py").is_file())
             beatrice = all((plugin / name).is_file() for name in offline.BEATRICE_FILES)
-            row["hybrid_beatrice_ov"] = (beatrice and row.get("hybrid_variant") not in ("ort-only", "cuda-only")
+            row["hybrid_beatrice_ov"] = (beatrice and "ov" in runtimes
                                          and (plugin / "hybrid/beatrice_ov.py").is_file())
-            row["hybrid_beatrice"] = beatrice and (row.get("hybrid_variant") != "ov-only" or row["hybrid_beatrice_ov"])
+            row["hybrid_beatrice"] = beatrice and ("ort" in runtimes or row["hybrid_beatrice_ov"])
             row["hybrid_precision"] = hybrid_profiles.supports_precision(plugin)
-            row["hybrid_ov_gpu"] = (row.get("hybrid_variant") not in ("ort-only", "cuda-only") and
+            row["hybrid_ov_gpu"] = ("ov" in runtimes and
                                    (plugin / "hybrid/ov_gpu.py").is_file())
             release, _, preview = row["version"].partition("+")[0].partition("-")
             version = tuple(map(int, release.split(".")))
             row["hybrid_beatrice_gpu"] = (row["hybrid_beatrice_ov"] and row["hybrid_ov_gpu"]
                                            and (version > (1, 15, 0) or (version == (1, 15, 0)
                                                 and preview not in ("rc.1", "rc.2", "rc.3", "rc.4"))))
-            row["hybrid_rocm"] = (row.get("hybrid_variant") != "ov-only" and
+            row["hybrid_rocm"] = ("ort" in runtimes and
                                   (plugin / "hybrid/rocm.py").is_file())
             row["hybrid_npu"] = row["hybrid_ov_gpu"] and version >= (1, 14, 0)
             row["hybrid_stage_options"] = version > (1, 5, 0) or (version == (1, 5, 0) and not preview)

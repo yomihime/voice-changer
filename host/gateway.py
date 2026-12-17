@@ -259,17 +259,19 @@ class Gateway:
                     or request.headers.getlist("x-vcc-generation") != [str(self.worker.generation)]):
                 return error("instance_mismatch", 409)
             profiles = request.headers.getlist("x-vcc-profile")
-            if "x-vcc-mode" in request.headers or "x-vcc-slot" in request.headers or profiles:
+            runtimes = request.headers.getlist("x-vcc-runtime")
+            if "x-vcc-mode" in request.headers or "x-vcc-slot" in request.headers or profiles or runtimes:
                 if request.headers.getlist("x-vcc-mode") != ["shared-v1"]:
                     return error("unsupported_session_mode", 400)
-                if len(profiles) > 1:
+                if len(profiles) > 1 or len(runtimes) > 1:
                     return error("shared_profile", 409)
                 slots = request.headers.getlist("x-vcc-slot")
                 if slots and (len(slots) != 1 or not 1 <= len(slots[0]) <= 3 or not slots[0].isascii()
                               or not slots[0].isdecimal() or int(slots[0]) >= 500 or str(int(slots[0])) != slots[0]):
                     return error("invalid_slot", 400)
                 return await self.shared.acquire(int(slots[0]) if slots else None, remote="lan" in request.scope,
-                                                 profile=profiles[0] if profiles else None)
+                                                 profile=profiles[0] if profiles else None,
+                                                 runtime=runtimes[0] if runtimes else None)
             if self.shared.lanes:
                 return error("session_busy", 409)
             return self.session.acquire(remote="lan" in request.scope)

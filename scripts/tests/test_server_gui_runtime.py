@@ -49,6 +49,25 @@ class Endpoint:
 
 
 class SettingsTests(unittest.TestCase):
+    def test_runtime_preferences_preserve_stage_and_device_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / ".runtime/server-gui/settings.json"
+            installed = {"torch", "ort"}
+            self.assertEqual(runtime.runtime_permissions(root, installed), installed)
+            self.assertFalse(path.exists())
+            path.parent.mkdir(parents=True)
+            original = {"accent": 3, "hybridPolicy": {"policy": "111", "graph": False, "runtimes": "torch,ov"}}
+            path.write_text(json.dumps(original))
+            self.assertEqual(runtime.runtime_permissions(root, installed), {"torch"})
+            runtime.runtime_permissions(root, installed, {"ort"})
+            original["hybridPolicy"]["runtimes"] = "ort,ov"
+            self.assertEqual(json.loads(path.read_bytes()), original)
+            for invalid in (set(), {"ov"}):
+                with self.assertRaises(ValueError):
+                    runtime.runtime_permissions(root, installed, invalid)
+            self.assertEqual(json.loads(path.read_bytes()), original)
+
     def test_lan_snapshot_has_only_public_fields(self):
         data = dict(ip="10.11.12.13", port=19888, server_device=True, paired=False,
                     pairing_code="do-not-retain", certificate_path="server.cer", certificate_sha256="ab" * 32)
@@ -363,7 +382,10 @@ class ControllerTests(unittest.TestCase):
             process.wait.side_effect = lambda timeout: setattr(process.poll, "return_value", 0)
             controller = runtime.ServerController(root, launcher=True)
             listener = dict(port=19001, ip="192.168.1.2", server_device=True)
-            controller.start(runtime.Settings(port=19001), listener=listener)
+            with patch.dict(runtime.os.environ, VC_HYBRID_POLICY="333", VC_HYBRID_RUNTIMES="torch,ort,ov"):
+                controller.start(runtime.Settings(port=19001), listener=listener)
+            self.assertNotIn("VC_HYBRID_RUNTIMES", launch.call_args.kwargs["env"])
+            self.assertNotIn("VC_HYBRID_POLICY", launch.call_args.kwargs["env"])
             self.assertEqual(launch.call_args.args[0], [runtime.sys.executable, "-E", "-s", "-B",
                              str(root / "scripts/vcctl.py"), "host", "run", "--port", "19001",
                              "--expect-listener", "19001,192.168.1.2,1"])

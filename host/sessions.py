@@ -238,21 +238,26 @@ class SharedSessions:
     def owner(self, headers):
         return next((s for s in self.lanes.values() if s.owns(headers)), None)
 
-    async def control(self, session, action, slot=None, profile=None):
+    async def control(self, session, action, slot=None, profile=None, runtime=None):
         endpoint = session.endpoint
         headers = {**endpoint.headers(), **session.ipc_headers(), "x-vcc-control": "sessions"}
         if slot is not None:
             headers["x-vcc-slot"] = str(slot)
         # Even a warm lane may be admitted behind a cold decoder compilation.
         timeout = httpx.Timeout(60, connect=3) if action == "open" else 3
+        if action == "open" and runtime is not None:
+            headers["x-vcc-runtime"] = runtime
         if action == "open" and profile is not None:
             headers["x-vcc-profile"] = profile
             timeout = MODEL_TIMEOUT
         return await self.client.post(f"http://127.0.0.1:{endpoint.port}/_vcc/session/{action}",
                                       headers=headers, timeout=timeout)
 
-    async def acquire(self, slot=None, *, remote=False, profile=None):
+    async def acquire(self, slot=None, *, remote=False, profile=None, runtime=None):
         snapshot = self.worker.snapshot()
+        if runtime is not None and (snapshot["engines"][0]["engine_id"] != "rvc-hybrid"
+                                    or runtime not in ("auto", "torch", "ort", "ov")):
+            return error("shared_profile", 409)
         if profile is not None and (snapshot["engines"][0]["engine_id"] != "rvc-hybrid"
                                     or not PROFILE.fullmatch(profile)):
             return error("shared_profile", 409)
@@ -285,7 +290,7 @@ class SharedSessions:
         opened = False
         try:
             with session.transfer(audio=True):
-                reply = await self.control(session, "open", slot, profile)
+                reply = await self.control(session, "open", slot, profile, runtime)
                 if self.worker.endpoint is not session.endpoint:
                     return error("worker_changed", 409)
                 if session.closing:
@@ -309,6 +314,11 @@ class SharedSessions:
                         if pipeline["profile"] != profile or pipeline["inference"]["version"] != 1:
                             return error("shared_profile", 409)
                     except (KeyError, TypeError):
+                        return error("shared_profile", 409)
+                if runtime is not None:
+                    inference = data.get("info", {}).get("pipelineInfo", {}).get("inference") or {}
+                    if (inference.get("runtimePreference") != runtime or
+                            (runtime != "auto" and inference.get("runtime") != runtime)):
                         return error("shared_profile", 409)
                 model = data["status"]["model"]
                 if model["ready"] is not True:

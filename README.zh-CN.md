@@ -2,7 +2,11 @@
 
 [日本語](README.md) · 简体中文 · [English](README.en.md)
 
-Windows 实时变声工具。选一个喜欢的声音，用麦克风实时变声，或先用 WAV 文件试听。
+今天，想用什么声音说一句「欢迎回来」呢？
+
+VCClient 是一款 Windows 实时变声工具。可以开着麦克风聊天，也可以拿同一小段 WAV 换几种音色听听，慢慢挑出最喜欢的那一个。
+
+Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1)　｜　[安装包选择](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md)
 
 ![Client 实时变声界面，显示输入输出设备、推理耗时和缓冲曲线](docs/images/live-zh-CN.png)
 
@@ -33,34 +37,37 @@ Windows 实时变声工具。选一个喜欢的声音，用麦克风实时变声
 
 </details>
 
-Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1)　｜　[安装包选择](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md)
+## 先试着说一句吧
 
-## 第一次使用
-
-**一台 Windows x64 电脑只需先下载 Desktop ZIP。** 音色模型请自行准备。
+一台 Windows x64 电脑，下载 **Desktop ZIP** 就有 Client 和 Server 了。再准备一个你有权使用的音色模型，跟着下面三步试试吧。
 
 1. 从[发布页](https://github.com/yomihime/voice-changer/releases)选择 [`voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.1.0-alpha.1/voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip)，解压后打开 `Start.bat`。
-2. 按 **Server** 的初次设置引导准备 Python、uv、**RVC Hybrid** 和所需权重。下载均由你手动开始。
-3. 启动服务，在 **Client → 模型管理** 中导入有权使用的模型。选择麦克风和输出设备，开始变声。
+2. 在 **Server** 的「组件」里准备 Python、uv、**RVC Hybrid** 和所需权重。所有下载都由你手动开始。
+3. 启动服务，在 **Client** 的「模型管理」里导入音色。选好麦克风和主输出，监听选耳机，音量调小一点。开始变声，试着说一句「欢迎回来」吧。
 
-使用 RVC v2 **PTH** 时，先在 Server 的「组件」里安装 [PTH 转换器](docs/windows-setup.zh-CN.md#pth)，再启动服务。已有兼容 ONNX 可跳过这一步。
+**用 Alpha 1 导入 PTH** 时，记得先在 Server [准备 PTH 转换器](docs/windows-setup.zh-CN.md#pth)，再启动服务。手里是兼容的 ONNX 就可以跳过这一步。
 
 [首次配置](docs/windows-setup.zh-CN.md) · [音质与速度对比](docs/development/voice-score.zh-CN.md) · [更新方法](docs/desktop-updates.zh-CN.md)
 
+## 开发版可以直接用 PTH 啦
+
+以下功能需要 **Hybrid 1.16 和配套的 Client、Server**，上面的 Alpha 1 尚未包含。
+
+- **用的是 NVIDIA 显卡？**　只要显卡兼容，装好 PyTorch CUDA 就能直接用标准 RVC v2 PTH。以后有了 ONNX 音色，再补装 ONNX Runtime 或 OpenVINO 就好。
+- **不知道选哪个，就留在「自动」**　Server 决定开放哪些运行时，你在 Client 的[推理设置](docs/hybrid.zh-CN.md#runtime)里挑。先听听「质量」档，断音时试试「均衡」，还想再轻一点就选「性能」。
+
 ## 把变声交给另一台电脑
 
-单机使用时，在同一台电脑上打开 Client 和 Server。想给游戏腾出算力，可以[在局域网内的另一台电脑上启动 Server](docs/server-gui.zh-CN.md)，麦克风和耳机仍接在游戏电脑上。
+想给游戏多留一点算力？麦克风和耳机继续接在游戏电脑上，把[变声交给局域网里的另一台电脑](docs/server-gui.zh-CN.md)就好。
 
 ![Client 通过 HTTPS 发送麦克风原声，另一台电脑的 Host 交给 Worker 变声，再将结果送回 Client 输出和监听](docs/images/lan-zh-CN.svg)
 
-[Client](https://github.com/yomihime/voice-changer-client) 负责选择音色和输出设备。在 Server 上，Host 管理连接，Worker 负责变声。使用 [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.zh-CN.md) 时，[多个客户端可以共用一个 Worker](docs/server-gui.zh-CN.md#shared-lan)。各引擎都可以[独立更新和回滚](docs/desktop-updates.zh-CN.md)。
+用 [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.zh-CN.md) 跑 RVC 时，[最多可以同时连接 5 路](docs/server-gui.zh-CN.md#shared-lan)。每个 [Client](https://github.com/yomihime/voice-changer-client) 都能自己选音色、调音高，清缓冲也只会清掉自己这一份。
 
 ## 常用设置
 
-- **音质与速度**　有 NVIDIA 显卡可先试 CUDA 均衡档。其他设备可选 OpenVINO 或 CPU。[查看对比](docs/development/voice-score.zh-CN.md)
-- **模型**　各引擎共享槽位。标为“不支持”的模型需换用兼容引擎。Hybrid 1.15.0 支持直接导入 Beatrice V2 rc.0 ZIP，默认优先 OpenVINO CPU，核显可在「推理设置」中选择 OpenVINO GPU。旧版自研引擎较慢，使用旧版时建议改用[原版](https://github.com/w-okada/voice-changer)。
+- **模型**　各引擎共享槽位。标为“不支持”的模型需换用兼容引擎。Hybrid 1.15.0 起支持直接导入 Beatrice V2 rc.0 ZIP，默认优先 OpenVINO CPU，核显可在「推理设置」中选择 OpenVINO GPU。旧版自研引擎较慢，使用旧版时建议改用[原版](https://github.com/w-okada/voice-changer)。
 - **实验性设备**　Intel NPU 和 ROCm 仅供试用，需要兼容环境。[查看条件](docs/hybrid-reference.md#experimental-devices)
-- **多人使用**　使用 Hybrid RVC 时，每人可以选择自己的音色。[设置共享会话](docs/server-gui.zh-CN.md#shared-lan)
 - **外观**　两端默认跟随系统语言，支持简体中文、日文和英文，其他语言回退到日文。手动选择的语言、明暗和配色会分别自动保存。
 
 本项目由 yomihime 基于 w-okada 的 VCClient 独立维护。[使用指南](docs/README.zh-CN.md) · [使用条款](README.md#利用規約) · [许可证](LICENSE)

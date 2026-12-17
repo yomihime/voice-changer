@@ -22,7 +22,7 @@ from .SynthesizerTrnMsNSFsid_webui_ONNX import (
 )
 
 
-def export_graph(cpt, output_model, is_half, metadata, *, device="cpu"):
+def inference_model(cpt, is_half, metadata, *, device="cpu"):
     if metadata["modelType"] == "pyTorchRVC":
         net_g_onnx = SynthesizerTrnMs256NSFsid_ONNX(*cpt["config"], is_half=is_half)
     elif metadata["modelType"] == "pyTorchWebUI":
@@ -51,6 +51,11 @@ def export_graph(cpt, output_model, is_half, metadata, *, device="cpu"):
     if is_half:
         net_g_onnx = net_g_onnx.half()
 
+    return net_g_onnx
+
+
+def export_graph(cpt, output_model, is_half, metadata, *, device="cpu"):
+    net_g_onnx = inference_model(cpt, is_half, metadata, device=device)
     # Trace just above the encoder's 11-frame relative attention window.
     frames = 12
     dtype = torch.float16 if is_half else torch.float32
