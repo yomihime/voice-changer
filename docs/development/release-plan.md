@@ -1,6 +1,45 @@
 # Windows 版の配布方針
 
-[初回 Alpha の準備](alpha.md) · [ビルド・署名・復旧](../updates-reference.md) · [利用者向けの選び方](../desktop-updates.md)
+[Beta 1 の準備](beta1.md) · [ビルド・署名・復旧](../updates-reference.md) · [利用者向けの選び方](../desktop-updates.md)
+
+## Beta から正式版へ
+
+| バージョン | 目的 | 配布先 |
+| --- | --- | --- |
+| `v0.2.0-beta` | Beta 1。Hybrid 1.16.0、実行環境の選択、署名付き更新一覧 | Preview |
+| `v0.3.0-beta` | Beta 2。配布・移行と初回セットアップの改善 | Preview |
+| `v1.0.0-rc.1` | 必要に応じて最終確認 | Preview |
+| `v1.0.0` | 最初の正式版 | Stable |
+
+Beta 2 までの作業は、共通ビルド（B0）、更新チャンネルと移行（B1）、Hybrid の独立配布（B2）、初回案内と更新画面（B3）、診断と復旧（B4）、実機・長時間の確認（B5）、配布物と案内の最終確認（B6）の順で進めます。
+
+## ローカルでの配布準備
+
+直近の配布に使った `desktop.json` を指定します。Beta 1 のときだけ Alpha 1 の原本と同じフォルダーに Legacy と Official の ZIP が必要です。以降は署名済みの一覧を使います。チャンネルをまたぐ場合も配布番号は共通です。同じ一覧から複数の版を同時に公開しないでください。
+
+```powershell
+# 計画の確認のみ
+.\Release.bat v0.3.0-beta --previous .\previous\desktop.json
+# ローカルでビルドし、公開鍵で検証
+.\Release.bat v0.3.0-beta --previous .\previous\desktop.json --build --notes "Beta 2"
+# 配布時のソースと公開鍵を使って再確認
+.\Release.bat v0.3.0-beta --previous .\previous\desktop.json --verify .\dist\windows-xxxx
+```
+
+通常の開発には引き続き `Build.bat` を使います。`Release.bat` はタグ作成・アップロード・公開を行いません。変更のないエンジンは URL、配布番号、日時を引き継ぎます。Hybrid のバージョンが上がった場合だけ新しい軽量 ZIP を作成します。
+
+### Hybrid だけを配布する場合
+
+Hybrid の `VERSION` を更新し、参照するコミットを確定します。前回と同じバージョンは再配布できません。
+
+```powershell
+.\Release.bat hybrid --previous .\previous\desktop.json --build --notes "Hybrid の更新"
+.\Release.bat hybrid --previous .\previous\desktop.json --verify .\dist\windows-xxxx --stage .\out\new-release
+```
+
+`--stage` は検証した ZIP、署名付き一覧、ハッシュを新しいフォルダーにリポジトリとタグ別にまとめます。デスクトップ版にも使えます。Hybrid は `voice-changer-hybrid`、アプリは `voice-changer` に配置し、公開 URL から取得できることを確認してから `updates` の一覧を切り替えます。Beta 1 の Hybrid 1.16.0 は元の URL のままです。
+
+Preview 版は Preview のみ、正式版は Stable と Preview の両方に反映します。別チャンネルにより新しい一覧があるときは、両方の最大値を超える `--sequence` を計画・ビルド・検証で共通に指定してください。
 
 ## ダウンロード画面
 

@@ -40,8 +40,18 @@ namespace VoiceChanger {
     }
     public class Network { public string mode {get;set;} public string proxy {get;set;} }
 
+    sealed class AlphaMigrationException : IOException {
+        public AlphaMigrationException() : base("Unsigned Alpha installation or update list. Extract the signed desktop ZIP to a new folder and keep the Alpha folder.") {}
+    }
+
     static class Catalog {
         internal static readonly Trust Key = ReadTrust();
+        const string Updates="https://raw.githubusercontent.com/yomihime/voice-changer/updates/";
+        const string Suffix="/windows-x64/desktop.json";
+        internal const string Stable=Updates+"stable"+Suffix, Preview=Updates+"preview"+Suffix;
+        internal static bool HasChannels {
+            get {return !Key.unsignedAlpha && (Key.feed==Stable || Key.feed==Preview);}
+        }
         internal static JavaScriptSerializer Json { get { return new JavaScriptSerializer { MaxJsonLength=2097152, RecursionLimit=12 }; } }
         static Trust ReadTrust() {
             using (var r=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("trust.json")))
@@ -69,7 +79,14 @@ namespace VoiceChanger {
                     throw new InvalidDataException("Expected an unsigned Alpha manifest");
                 return Json.Deserialize<T>(json);
             }
-            var envelope=Json.Deserialize<Envelope>(Encoding.UTF8.GetString(bytes));
+            var text=Encoding.UTF8.GetString(bytes);
+            var fields=Json.Deserialize<Dictionary<string,object>>(text);
+            if(fields!=null && fields.ContainsKey("unsignedAlpha") && true.Equals(fields["unsignedAlpha"]))
+                throw new AlphaMigrationException();
+            if(fields==null || fields.Count!=2 || !fields.ContainsKey("payload") || !fields.ContainsKey("signature")
+                || !(fields["payload"] is string) || !(fields["signature"] is string))
+                throw new InvalidDataException("Expected a signed release manifest");
+            var envelope=new Envelope{payload=(string)fields["payload"],signature=(string)fields["signature"]};
             byte[] data=Convert.FromBase64String(envelope.payload);
             var key=new RSAParameters { Modulus=Convert.FromBase64String(Key.modulus), Exponent=Convert.FromBase64String(Key.exponent) };
             using (var rsa=new RSACryptoServiceProvider(new CspParameters(24))) {
@@ -106,6 +123,7 @@ namespace VoiceChanger {
             return uri;
         }
         static HttpClient Connect(Network config) {
+            ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
             var handler=new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false };
             if(config.mode=="direct") handler.UseProxy=false;
             else if(config.mode=="proxy") {
@@ -158,6 +176,8 @@ namespace VoiceChanger {
                             }
                         } else {
                             if(tagFile!=null && (code==412 || code==416)) File.Delete(tagFile);
+                            if(code==404 && HasChannels && url==Stable)
+                                throw new FileNotFoundException("Stable catalog unavailable",url);
                             throw new IOException("HTTP " + code + " / " + uri.Host);
                         }
                         if(res.Content.Headers.ContentLength>limit-dest.Position)

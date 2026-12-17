@@ -23,13 +23,13 @@ Client と Server はシステムの言語に合わせて起動します。日�
 | モデル | 最初に用意するもの |
 | --- | --- |
 | RVC v2 PTH（Alpha 1） | サービス起動前に「構成」→「PTH 変換」を確認。準備済みなら追加の作業はありません。 |
-| 標準の RVC v2 PTH（開発版 Hybrid 1.16） | 対応する NVIDIA GPU なら PyTorch CUDA。直接読めるので、別の変換ツールは不要です。 |
+| 標準の RVC v2 PTH（Beta 2 の Hybrid 1.16） | 対応する NVIDIA GPU なら PyTorch CUDA。直接読めるので、別の変換ツールは不要です。 |
 | 対応する RVC v2 ONNX | ONNX Runtime または OpenVINO。PTH 変換は不要です。 |
 | [Beatrice V2 rc.0 ZIP](hybrid.md#beatrice) | OpenVINO を導入して、まずは CPU で試してみてください。 |
 
 PTH を ONNX Runtime や OpenVINO で使うときは、ONNX に変換できる環境が必要です。足りなければ「PTH 変換」から追加できます。元の PTH と付属の index は残ります。独立した変換ツールのダウンロードは最大約 149 MiB です。
 
-開発版の[ランタイム選択](hybrid.md#runtime)には、対応する Client と Server も必要です。
+Beta 2 の[ランタイム選択](hybrid.md#runtime)には、対応する Client と Server も必要です。
 
 ### Client で試す
 

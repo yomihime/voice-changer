@@ -1,5 +1,6 @@
 """Shared desktop archive checks and the historical Alpha entry point."""
 import argparse
+import contextlib
 import json
 from pathlib import Path
 import re
@@ -48,18 +49,21 @@ def verify(folder):
     verify_archives(folder, catalog, VERSION, ASSETS, FEED, None, {})
 
 
-def verify_archives(folder, catalog, version, assets_url, feed, public_key, inherited):
+def verify_archives(folder, catalog, version, assets_url, feed, public_key, inherited, *,
+                    engine_only=False, separate_hybrid=False):
     items = catalog["components"]
     published_at = catalog["publishedAt"]
     sequence = catalog["sequence"]
     combined = desktop.release_zip(desktop.BUNDLE, version)
-    assets = {combined, desktop.INDEX} | {item["name"] for k, item in items.items() if k not in inherited}
+    assets = {desktop.INDEX} | {item["name"] for k, item in items.items() if k not in inherited}
+    if not engine_only:
+        assets.add(combined)
     require({p.name for p in folder.iterdir()} == assets | {"SHA256SUMS"}, "Release directory differs")
     lines = (folder / "SHA256SUMS").read_text(encoding="ascii").splitlines()
     expected = {name: desktop.sha((folder / name).read_bytes()) for name in assets}
     require(len(lines) == len(assets) and
             {n: h.lower() for h, n in (line.split() for line in lines)} == expected, "Invalid checksums")
-    with zipfile.ZipFile(folder / combined) as bundle:
+    with (contextlib.nullcontext() if engine_only else zipfile.ZipFile(folder / combined)) as bundle:
         members = {"Start.bat"}
         for key, item in items.items():
             if key in inherited:
@@ -67,7 +71,8 @@ def verify_archives(folder, catalog, version, assets_url, feed, public_key, inhe
                 continue
             name = item["name"]
             path = folder / name
-            require(item["publishedAt"] == published_at and item["url"] == assets_url + name and item["sha256"] == expected[name]
+            base = desktop.hybrid_assets(item["version"]) if separate_hybrid and key == "rvc-hybrid" else assets_url
+            require(item["publishedAt"] == published_at and item["url"] == base + name and item["sha256"] == expected[name]
                     and item["size"] == path.stat().st_size and item["sequence"] == sequence, name)
             with zipfile.ZipFile(path) as package:
                 names = audit_zip(package)
@@ -105,7 +110,8 @@ def verify_archives(folder, catalog, version, assets_url, feed, public_key, inhe
                     full = key.title() + "/" + member
                     require(bundle.read(full) == package.read(member), full)
                     members.add(full)
-        require(audit_zip(bundle) == members, "Desktop contains unexpected files")
+        if bundle is not None:
+            require(audit_zip(bundle) == members, "Desktop contains unexpected files")
     print("Verified ZIPs, licenses, app manifests, engine payloads and checksums.")
 
 

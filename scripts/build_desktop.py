@@ -118,6 +118,10 @@ def settings():
             key = serialization.load_pem_private_key(path.read_bytes(), password=None)
         if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 3072:
             raise ValueError("Use an RSA release key of at least 3072 bits")
+        if os.environ.get("VC_DESKTOP_VERIFY") == "1":
+            public = serialization.load_pem_public_key(Path(__file__).with_name("release-public.pem").read_bytes())
+            if public.public_numbers() != key.public_key().public_numbers():
+                raise ValueError("Release signing key does not match the pinned public key")
     feed = os.environ["VC_DESKTOP_FEED"]
     assets = os.environ["VC_DESKTOP_ASSETS"].rstrip("/") + "/"
     for url in (feed, assets):
@@ -143,17 +147,37 @@ def trust_config(public_key, feed):
     return encode(trust)
 
 
-def compile_center(folder, key, feed):
+def compile_center(folder, key, feed, version="0.0.0-local"):
+    return compile_verifier(folder, key.public_key() if key is not None else None, feed, version)
+
+
+def compile_verifier(folder, public_key, feed, version="0.0.0-local"):
+    """The installed updater needs only the verification key, including in a source checkout."""
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,3}(?:-[A-Za-z0-9_.-]+)?", version):
+        raise ValueError("Invalid updater version")
+    parts = version.partition("-")[0].split(".")
+    file_version = ".".join(parts + ["0"] * (4 - len(parts)))
     config = folder / "trust.json"
-    config.write_bytes(trust_config(key.public_key() if key is not None else None, feed))
+    config.write_bytes(trust_config(public_key, feed))
     csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     binary = folder / CENTER
-    subprocess.run([str(csc), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+    icon = ROOT / "native-server/server.ico"
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        metadata = Path(tmp) / "AssemblyInfo.cs"
+        metadata.write_text(
+            'using System.Reflection;\n'
+            '[assembly: AssemblyTitle("Voice Changer Update")]\n'
+            '[assembly: AssemblyProduct("Voice Changer")]\n'
+            f'[assembly: AssemblyFileVersion("{file_version}")]\n'
+            f'[assembly: AssemblyInformationalVersion("{version}")]\n', encoding="utf8")
+        subprocess.run([str(csc), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+                    "/win32icon:" + str(icon), "/win32manifest:" + str(SOURCE / "update.manifest"),
                     "/utf8output", "/codepage:65001", "/warnaserror+", "/out:" + str(binary),
                     "/resource:" + str(config) + ",trust.json",
                     "/r:System.IO.Compression.dll", "/r:System.Web.Extensions.dll",
                     "/r:System.Net.Http.dll", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll",
-                    *[str(SOURCE / name) for name in ("Catalog.cs", "Install.cs", "Center.cs")]],
+                    str(metadata),
+                    *[str(SOURCE / name) for name in ("Catalog.cs", "Install.cs", "Migration.cs", "Center.cs", "Presentation.cs")]],
                    check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     return binary
 
@@ -186,6 +210,12 @@ def wrap(path, app, center, version, sequence, key, published_at):
 
 
 ALPHA1_SHA256 = "218830b3e0ead7bb21b08e110aa9572f0c285436d1869df33e9c11d6c666bf2c"
+
+
+def hybrid_assets(version):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)(?:\.[0-9]+)?)?", version):
+        raise ValueError("Invalid Hybrid version")
+    return f"https://github.com/yomihime/voice-changer-hybrid/releases/download/v{version}/"
 
 
 def bootstrap_alpha(path):
@@ -293,7 +323,7 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
             raise ValueError("Provide Legacy on first release or inherit its original entry")
     if not catalog_only:
         with tempfile.TemporaryDirectory() as folder:
-            center = compile_center(Path(folder), key, feed).read_bytes()
+            center = compile_center(Path(folder), key, feed, version).read_bytes()
         if local_center:
             local_center.mkdir(exist_ok=True, parents=True)
             temp = local_center / (CENTER + ".tmp")
@@ -340,8 +370,11 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
                     raise ValueError("Expected lightweight engines only")
             if app in components and components[app]["version"] == label:
                 raise ValueError(f"Already published {app} {label}. Increment its version or reuse the old asset.")
+            base = assets
+            if app == "rvc-hybrid" and feed and os.environ.get("VC_DESKTOP_SEPARATE_HYBRID") == "1":
+                base = hybrid_assets(label)
             components[app] = dict(version=label, sequence=sequence, protocol=1, name=path.name, publishedAt=published_at,
-                size=path.stat().st_size, sha256=sha(path.read_bytes()), url=assets + path.name if assets else "")
+                size=path.stat().st_size, sha256=sha(path.read_bytes()), url=base + path.name if base else "")
         (output / INDEX).write_bytes(signed(catalog, key))
     names = {p.name for p in files}
     if combined:

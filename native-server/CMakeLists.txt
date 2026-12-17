@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(VoiceChangerServer LANGUAGES CXX)
+project(VoiceChangerServer LANGUAGES CXX RC)
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Windows x64 and MSVC required")
 endif()
@@ -14,7 +14,19 @@ if(NOT digest STREQUAL "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${header}")
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
-add_executable(VoiceChangerServer WIN32 main.cpp)
+set(server_version "$ENV{VC_DESKTOP_VERSION}")
+if(NOT server_version)
+    set(server_version "0.0.0-local")
+endif()
+if(NOT server_version MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)([-+][a-zA-Z0-9.+-]+)?$")
+    message(FATAL_ERROR "Invalid VC_DESKTOP_VERSION")
+endif()
+set(server_version_numbers "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3},0")
+configure_file(server.rc.in server.rc @ONLY)
+add_executable(VoiceChangerServer WIN32 main.cpp "${CMAKE_CURRENT_BINARY_DIR}/server.rc")
+target_include_directories(VoiceChangerServer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/server.rc" APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/server.ico" "${CMAKE_CURRENT_SOURCE_DIR}/resource.h")
 set_property(SOURCE main.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/product.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/desktop.hpp;${CMAKE_CURRENT_SOURCE_DIR}/actions.hpp;${CMAKE_CURRENT_SOURCE_DIR}/layout.hpp;${CMAKE_CURRENT_SOURCE_DIR}/panel.hpp"
@@ -31,11 +43,14 @@ foreach(target VoiceChangerServer server_host_check desktop_test)
     target_compile_features(${target} PRIVATE cxx_std_17)
     target_include_directories(${target} PRIVATE "${VC_DEPS}/json")
     target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-    target_compile_options(${target} PRIVATE /utf-8 /EHsc /W4 /permissive-)
+    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/EHsc;/W4;/permissive->")
     target_link_libraries(${target} PRIVATE winhttp)
 endforeach()
 target_link_libraries(VoiceChangerServer PRIVATE gdiplus comdlg32 advapi32 dwmapi crypt32 comctl32)
 configure_file(Native-Notices.txt Native-Notices.txt COPYONLY)
 enable_testing()
+add_test(NAME server_identity COMMAND powershell.exe -NoProfile -NonInteractive -Command
+    "$ErrorActionPreference='Stop'; $v=(Get-Item -LiteralPath './VoiceChangerServer.exe').VersionInfo; if ($v.FileDescription -ne 'Voice Changer Server' -or $v.FileVersion -ne '${server_version}') { throw 'Invalid Server executable metadata' }"
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:VoiceChangerServer>")
 add_test(NAME server_ui COMMAND VoiceChangerServer --self-test --root "${CMAKE_CURRENT_SOURCE_DIR}/..")
 add_test(NAME desktop_entry COMMAND desktop_test)

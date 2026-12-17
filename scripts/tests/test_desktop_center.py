@@ -21,6 +21,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from scripts import build_desktop as desktop
 
+PREVIEW = "https://raw.githubusercontent.com/yomihime/voice-changer/updates/preview/windows-x64/desktop.json"
+STABLE = PREVIEW.replace("/preview/", "/stable/")
+
 
 @unittest.skipUnless(os.name == "nt", "Windows desktop packages")
 class DesktopCenter(unittest.TestCase):
@@ -35,10 +38,28 @@ class DesktopCenter(unittest.TestCase):
         cls.center = desktop.compile_center(base, cls.key, "")
         csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
         cls.transfer = base / "Transfer.exe"
-        subprocess.run([str(csc), "/nologo", "/out:" + str(cls.transfer), "/r:System.Windows.Forms.dll", "/r:" + str(cls.center),
+        subprocess.run([str(csc), "/nologo", "/out:" + str(cls.transfer), "/r:System.Windows.Forms.dll",
+                        "/r:System.Drawing.dll", "/r:System.Web.Extensions.dll", "/r:" + str(cls.center),
                         Path(__file__).with_name("CenterTransfer.cs")], check=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
         stub = base / "Stub.cs"
+        migrate = base / "Migrate.cs"
+        migrate.write_text("""
+using System;
+class Migrate {
+    static int Main(string[] args) {
+        var type=typeof(VoiceChanger.Network).Assembly.GetType("VoiceChanger.Migration");
+        try {
+            var counts=(int[])type.GetMethod("Import").Invoke(null,new object[]{
+                args[0],args[1],args[2],System.Threading.CancellationToken.None});
+            Console.WriteLine(String.Join(",",counts));
+            return 0;
+        } catch(Exception e) {Console.Error.WriteLine(e);return 1;}
+    }
+}""", encoding="utf8")
+        cls.migrate = base / "Migrate.exe"
+        subprocess.run([str(csc), "/nologo", "/out:" + str(cls.migrate), "/r:" + str(cls.center), migrate],
+                       check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         stub.write_text("""
 using System;
 using System.IO;
@@ -72,6 +93,12 @@ class Stub {
                             z.writestr(path, version)
             desktop.assemble(folder, combined=True, config=(cls.key, "", "", version, sequence))
 
+    def test_center_repeated_dpi_changes_and_proxy(self):
+        for lang, app in (("zh", "client"), ("ja", "server"), ("en", "client")):
+            with self.subTest(lang=lang, app=app):
+                subprocess.run([self.transfer, "--layout", lang, app], cwd=self.root, check=True,
+                               timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+
     def setUp(self):
         self.root = self.base / uuid.uuid4().hex
         self.root.mkdir()
@@ -82,6 +109,128 @@ class Stub {
         result = subprocess.run([self.center, *args], cwd=self.root, timeout=30, capture_output=True,
                                 creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
+        return result
+
+    def test_signed_updater_explains_alpha_migration_without_modifying_install(self):
+        self.apply(1)
+        index = self.root / "alpha.json"
+        index.write_bytes(b'{"unsignedAlpha":true}')
+        result = self.run_center("--action", "apply", "--app", "client", "--root", self.target,
+                                 "--archive", self.base / "2" / desktop.release_zip(desktop.APP["client"], "2"),
+                                 "--index", index, ok=False)
+        self.assertIn(b"Unsigned Alpha", result.stderr)
+        self.assertEqual(self.marker.read_text(), "1")
+
+    def migrate_data(self, old, app, expected):
+        result = subprocess.run([self.migrate, old, self.root / app.title(), app], capture_output=True,
+                                cwd=self.root, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(result.returncode, int(expected is None), result.stderr)
+        if expected:
+            self.assertEqual(result.stdout.strip().decode(), expected)
+
+    def test_migrate_client_preferences_without_credentials_or_overwrite(self):
+        self.apply(1)
+        old = self.root / "alpha"
+        config = old / "config"
+        config.mkdir(parents=True)
+        (old / "VoiceChangerNative.exe").write_bytes(b"never execute")
+        client = dict(format="vc-client-1", host="127.0.0.1", port=18888, page=1, theme="dark", language=2,
+                      window=[-20, 10, 980, 720], hybridRuntime="ort", hybridProfile="mix-g0a-c-v1h-qa")
+        dsp = dict(denoise=False, gate=.01, highPassHz=100, lowPassHz=15000)
+        audio = dict(format="vc-routes-1", input="a", output="b", monitor="", dry=False, gains=[1, .8, 0],
+                     processing=dsp, bufferLimitMs=800)
+        key = '[18888,"legacy",1,"model","model.pth","",48000,true,false]'
+        preset = dict(tran=2, indexRatio=.7, protect=.3, rmsMixRate=.5, volumeMode="rms")
+        models = dict(format="vc-models-1", presets={key: preset})
+        ctrl_n = (ord("N") << 16) | 2
+        keys = dict(format="vc-hotkeys-1", bindings=dict(next=ctrl_n))
+        dest = self.target / "config"
+
+        def write(*sections):
+            for name, data in zip(("client", "audio", "models", "hotkeys"), sections):
+                (config / f"{name}.json").write_text(json.dumps(data | dict(token="secret")))
+
+        for invalid in [
+            (dict(format="vc-client-1", host="127.0.0.1"), audio | dict(gains=[11, 0, 0]),
+             models | dict(presets={key: preset | dict(tran=25)}), keys | dict(bindings=dict(next=123))),
+            (client | dict(port=0), audio | dict(processing=dsp | dict(lowPassHz=1000, highPassHz=1100)),
+             models | dict(presets={key: {}}), keys | dict(bindings=dict(next=ctrl_n, reset=ctrl_n))),
+            (client | dict(hybridProfile="bad"), audio | dict(dry="no"),
+             models | dict(presets={key: preset | dict(protect=.6)}),
+             keys | dict(bindings=dict(next=(ord("O") << 16) | 2))),
+        ]:
+            write(*invalid)
+            self.migrate_data(old, "client", "0,4")
+            self.assertFalse(dest.exists())
+        write(client, audio, models, keys)
+        (config / "network.json").write_text("secret")
+        before = {p: p.read_bytes() for p in old.rglob("*") if p.is_file()}
+        with (self.target / ".desktop/app.lock").open("rb"):
+            self.migrate_data(old, "client", None)
+        self.migrate_data(old, "client", "4,0")
+        for name, data in zip(("client", "audio", "models", "hotkeys"), (client, audio, models, keys)):
+            self.assertEqual(json.loads((dest / f"{name}.json").read_bytes()), data)
+        self.assertFalse((dest / "network.json").exists())
+        (dest / "client.json").write_bytes(b"keep")
+        self.migrate_data(old, "client", "0,4")
+        self.assertEqual((dest / "client.json").read_bytes(), b"keep")
+        self.assertEqual(before, {p: p.read_bytes() for p in old.rglob("*") if p.is_file()})
+
+    def test_migrate_beatrice_and_reject_invalid_metadata(self):
+        self.apply(1, "server")
+        old = self.root / "alpha"
+        old.mkdir()
+        (old / "VoiceChangerServer.exe").touch()
+        slots = Path("server/model_dir")
+        data = dict(voiceChangerType="BeatriceV2", slotIndex=-1, version="2.0.0-rc.0",
+                    modelFile="voice.onnx", speakers={"0": "Voice"}, beatriceBlockMs=160)
+        for n, changes in enumerate([{}, dict(beatriceBlockMs=120), dict(slotIndex=1), dict(indexFile="x.index"),
+                                     dict(speakers={}), dict(version="bad"), dict(beatriceBlockMs=None)]):
+            slot = old / slots / str(n)
+            slot.mkdir(parents=True)
+            (slot / "params.json").write_text(json.dumps(data | changes))
+            (slot / "voice.onnx").write_bytes(b"graph")
+            (slot / "x.index").write_bytes(b"index")
+        prefs = Path(".runtime/server-gui/settings.json")
+        (old / prefs.parent).mkdir(parents=True)
+        (old / prefs).write_text('{"theme":2}')
+        # A directory collision forces File.Move to fail after writing the temporary file.
+        dest = self.root / "Server"
+        (dest / prefs).mkdir(parents=True)
+        self.migrate_data(old, "server", "1,7")
+        self.assertFalse(list((dest / prefs.parent).glob("*.tmp")))
+        self.assertEqual({p.name for p in (dest / slots).iterdir()}, {"0"})
+        self.assertEqual(json.loads((dest / slots / "0/params.json").read_bytes()), data)
+
+    def test_migrate_server_slots_atomically_and_keep_lan_off(self):
+        self.apply(1, "server")
+        old, dest = self.root / "alpha", self.root / "Server"
+        prefs = Path(".runtime/server-gui/settings.json")
+        (old / prefs.parent).mkdir(parents=True)
+        (old / prefs).write_text('{"theme":2,"lan":true,"token":"secret"}')
+        (old / "VoiceChangerServer.exe").touch()
+        slots = Path("server/model_dir")
+        for number in range(5):
+            slot = old / slots / str(number)
+            slot.mkdir(parents=True)
+            model = "../bad.pth" if number == 2 else "voice.pth"
+            (slot / "params.json").write_text(json.dumps(dict(voiceChangerType="RVC", modelFile=model,
+                                                               indexFile="voice.index", iconFile="cover.png")))
+            (slot / "voice.pth").write_bytes(b"model")
+            (slot / "cover.png").write_bytes(b"icon")
+            (slot / "script.py").write_bytes(b"skip")
+            if number != 1:
+                (slot / "voice.index").write_bytes(b"index")
+        os.link(slot / "voice.pth", old / "hardlink")
+        (dest / slots / "3").mkdir(parents=True)
+        with (dest / "state/component.lock").open("rb"):
+            self.migrate_data(old, "server", None)
+        self.migrate_data(old, "server", "2,4")
+        self.assertEqual(json.loads((dest / prefs).read_bytes()), {"theme": 2})
+        self.assertEqual({p.name for p in (dest / slots).iterdir()}, {"0", "3"})
+        self.assertEqual({p.name for p in (dest / slots / "0").iterdir()},
+                         {"params.json", "voice.pth", "voice.index", "cover.png"})
+        self.assertEqual(list((dest / slots / "3").iterdir()), [])
 
     def apply(self, version, app="client", ok=True, index=None, archive=None):
         package = self.base / str(version)
@@ -101,6 +250,94 @@ class Stub {
                                              text=True, creationflags=subprocess.CREATE_NO_WINDOW)
             self.assertEqual(output.splitlines(), [expected, "rvc-hybrid", "vcc", "rvc-official"])
             self.assertEqual(files, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+
+    def channel(self, feed, *actions, app="client", lang="en", unsigned=False, ok=True):
+        tool = self.transfer
+        if feed:
+            folder = self.root / ("build-" + desktop.sha((feed + str(unsigned)).encode())[:8])
+            tool = folder / self.transfer.name
+            if not tool.exists():
+                folder.mkdir()
+                desktop.compile_center(folder, None if unsigned else self.key, feed)
+                shutil.copyfile(self.transfer, tool)
+        result = subprocess.run([tool, "--channel", lang, app, *actions], cwd=self.root, timeout=20,
+                                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
+        if ok:
+            return json.loads(result.stdout.decode("utf-8-sig"))
+        return result.stderr
+
+    def test_channel_persistence_and_corrupt_preference(self):
+        pref = self.root / ".desktop/channel.txt"
+        self.assertEqual(self.channel(PREVIEW)["feed"], PREVIEW)
+        self.assertEqual(self.channel(STABLE, app="server", lang="ja")["feed"], STABLE)
+        self.assertFalse(pref.exists())
+        self.assertEqual(self.channel(PREVIEW, "0", lang="zh")["feed"], STABLE)
+        self.assertEqual(pref.read_bytes(), b"stable")
+        self.assertEqual(self.channel(PREVIEW)["feed"], STABLE)
+        pref.write_bytes(b"https://untrusted.invalid/")
+        invalid = self.channel(PREVIEW)
+        self.assertEqual((invalid["channel"], invalid["feed"]), (-1, ""))
+        self.assertFalse(invalid["check"] or invalid["download"])
+        self.assertTrue(invalid["enabled"] and invalid["launch"])
+        self.assertIn("Select it again", invalid["hint"])
+        self.assertEqual(self.channel(STABLE, "1", app="server")["feed"], PREVIEW)
+        self.assertEqual(pref.read_bytes(), b"preview")
+        self.assertEqual(self.channel(STABLE, app="server")["feed"], PREVIEW)
+
+    def test_channel_fixed_for_local_custom_and_unsigned(self):
+        pref = self.root / ".desktop/channel.txt"
+        pref.parent.mkdir()
+        pref.write_bytes(b"stable")
+        for feed, unsigned in [("", False), (PREVIEW + "?custom", False), (PREVIEW, True)]:
+            state = self.channel(feed, unsigned=unsigned)
+            self.assertEqual(state["feed"], feed)
+            self.assertFalse(state["enabled"])
+            self.assertEqual(state["check"], bool(feed))
+            self.assertEqual(state["download"], bool(feed))
+            self.assertEqual(pref.read_bytes(), b"stable")
+
+    def test_switch_clears_offer_but_keeps_signed_history(self):
+        latest = self.base / "2/desktop.json"
+        old = self.base / "1/desktop.json"
+        history = self.root / ".desktop/last-index.json"
+        index = json.loads(base64.b64decode(json.loads(latest.read_bytes())["payload"]))
+        index["notes"] = "Release notes" * 80
+        index["components"]["client"]["version"] = "2.0.0-beta"
+        candidate = self.root / "beta.json"
+        candidate.write_bytes(desktop.signed(index, self.key))
+        self.assertIn(b"prereleases", self.channel(STABLE, "--catalog", candidate, ok=False))
+        self.assertFalse(history.exists())
+        state = self.channel(PREVIEW, "--catalog", candidate)
+        self.assertIn("2.0.0-beta", state["info"])
+        self.assertEqual(state["notes"], index["notes"])
+        state = self.channel(PREVIEW, "--catalog", candidate, "0")
+        self.assertEqual(state["feed"], STABLE)
+        self.assertNotIn("2.0.0-beta", state["info"])
+        self.assertEqual(state["notes"], "")
+        self.assertIn(b"Downgrade blocked", self.channel(PREVIEW, "--catalog", old, ok=False))
+        self.assertIn(b"conflicting component", self.channel(PREVIEW, "--catalog", latest, ok=False))
+        self.assertEqual(history.read_bytes(), candidate.read_bytes())
+        candidate.write_bytes(desktop.signed(index | {"sequence": 4}, self.key))
+        envelope = json.loads(candidate.read_bytes())
+        envelope["payload"] = json.loads(old.read_bytes())["payload"]
+        candidate.write_text(json.dumps(envelope))
+        self.assertIn(b"Invalid release signature", self.channel(PREVIEW, "--catalog", candidate, ok=False))
+
+    def test_stable_older_than_installed_before_first_check(self):
+        archive = self.base / "2" / desktop.release_zip(desktop.APP["client"], "2")
+        with zipfile.ZipFile(archive) as z:
+            z.extract("desktop-app.json", self.root)
+        old = self.base / "1/desktop.json"
+        index = json.loads(base64.b64decode(json.loads(old.read_bytes())["payload"]))
+        index["components"]["client"]["url"] = "https://desktop.invalid/client.zip"
+        candidate = self.root / "old.json"
+        candidate.write_bytes(desktop.signed(index, self.key))
+        state = self.channel(PREVIEW, "0", "--catalog", candidate)
+        self.assertIn("Current  2", state["info"])
+        self.assertIn("Downgrade blocked", state["status"])
+        self.assertFalse(state["download"])
+        self.assertTrue(state["launch"])
 
     def test_legacy_updater_migrates_and_rolls_back(self):
         self.apply(1)
@@ -357,7 +594,7 @@ class Stub {
                 pass
 
             def do_CONNECT(self):
-                if self.path != "desktop.invalid:443":
+                if self.path not in {"desktop.invalid:443", "raw.githubusercontent.com:443"}:
                     self.send_error(403)
                     return
                 self.send_response(200)
@@ -368,6 +605,9 @@ class Stub {
             def do_GET(self):
                 start = int(self.headers.get("Range", "bytes=0-")[6:-1])
                 requests.append((self.path, start, self.headers.get("If-Range")))
+                if self.path == STABLE.removeprefix("https://raw.githubusercontent.com"):
+                    self.send_error(404)
+                    return
                 if self.path == "/redirect":
                     self.send_response(302)
                     self.send_header("Location", "https://untrusted.invalid/target")
@@ -394,11 +634,21 @@ class Stub {
                                         creationflags=subprocess.CREATE_NO_WINDOW, cwd=self.root,
                                         timeout=35, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr.decode("mbcs", "replace"))
+                inspect = ("--inspect", desktop.b64(cert.public_bytes(serialization.Encoding.DER)),
+                           f"http://127.0.0.1:{server.server_port}")
+                state = self.channel(PREVIEW, "0", *inspect)
+                self.assertIn("No Stable catalog", state["status"])
+                self.assertTrue(state["launch"])
+                state = self.channel(PREVIEW, "1", *inspect)
+                self.assertIn("Available  2", state["info"])
+                self.assertTrue(state["download"])
             finally:
                 server.shutdown()
                 thread.join()
         self.assertEqual([p for p, _, _ in requests], ["/desktop.json", "/" + package.name,
-                                                       "/" + package.name, "/redirect"])
+                                                       "/" + package.name, "/redirect",
+                                                       STABLE.removeprefix("https://raw.githubusercontent.com"),
+                                                       PREVIEW.removeprefix("https://raw.githubusercontent.com")])
         self.assertGreater(requests[2][1], 0)
         self.assertEqual(requests[2][2], '"v2"')
         self.apply(2, index=self.root / "desktop.json", archive=self.root / "client.zip")

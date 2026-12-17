@@ -9,7 +9,7 @@ Windows x64、`v0.2.0-beta`、配布番号 3。公開先は親リポジトリの
 Alpha 1 のオリジナルの `desktop.json` と Legacy・Official の 2 つの ZIP を同じディレクトリに用意します。検証には公開鍵だけを使います。
 
 ```powershell
-.venv\Scripts\python.exe -B scripts\release.py <出力先> --previous <Alphaのディレクトリ>\desktop.json
+.\Release.bat v0.2.0-beta --verify <出力先> --previous <Alphaのディレクトリ>\desktop.json
 ```
 
 - 新しいフォルダーに展開し、初回起動、依存関係の導入、モデルの読み込み、音声変換を確認します。未署名の Alpha に直接上書きしないでください。

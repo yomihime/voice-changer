@@ -25,6 +25,21 @@ inline std::string version(const std::string& value) {
 struct Release {
     std::string version, date;
 };
+// Local builds may carry a user or machine name in the prerelease/build tags.
+inline std::string reportVersion(const std::string& value) {
+    auto parsed=version(value);
+    auto tag=parsed.find_first_of("+-");
+    auto core=parsed.substr(0,tag);
+    if (tag==std::string::npos) return core;
+    auto suffix=parsed.substr(tag,parsed.find('+',tag)-tag);
+    for (std::string known:{"-alpha","-beta","-rc","-local"}) {
+        if (suffix==known) return core+known;
+        if (suffix.rfind(known+".",0)==0 && suffix.size()>known.size()+1 &&
+            suffix.size()<=known.size()+4 && suffix.find_first_not_of("0123456789",known.size()+1)==std::string::npos)
+            return core+suffix;
+    }
+    return core;
+}
 
 inline std::string localDate(const nlohmann::json& publishedAt) {
     if (!publishedAt.is_number_integer()) return {};

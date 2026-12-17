@@ -41,13 +41,15 @@ Hybrid に対応していない旧版で更新一覧を読み込めない場合�
 
 ローカルビルドでは Windows の現在のユーザーで保護した開発用の鍵を `.runtime/desktop-local/` に保持します。オンライン配布先は空です。同じ鍵で作成した単体 ZIP と一覧を使ってください。この鍵を配布に使用しないでください。
 
-公開用ビルドでは次の環境変数を指定します。ビルドによるアップロードはありません。
+Beta 1 以降は [Release.bat](development/release-plan.md) を使います。既定の鍵は `%LOCALAPPDATA%\Yomihime\VoiceChanger\Signing\release.dpapi` です。鍵は自動作成されません。ビルド時に `scripts/release-public.pem` と一致することを確認します。
+
+手動の公開用ビルドでは次の環境変数を指定します。ビルドによるアップロードはありません。
 
 | 環境変数 | 内容 |
 | --- | --- |
 | `VC_DESKTOP_UNSIGNED_ALPHA` | 初回は `1`。`x.y.z-alpha.N` のみ。署名鍵と同時に指定できない |
 | `VC_DESKTOP_PREVIOUS` | 差分更新時に直前の `desktop.json` をローカルパスで指定。未変更の項目を維持する |
-| `VC_DESKTOP_SIGNING_KEY` | 署名版のみ。リポジトリ外に保管した RSA 秘密鍵のパス。3072 ビット以上、PEM。署名時だけ読み取りを許可する |
+| `VC_DESKTOP_SIGNING_KEY` | 署名版のみ。リポジトリ外に保管した RSA 秘密鍵のパス。3072 ビット以上、PEM または Windows の現在のユーザーで保護した .dpapi。署名時だけ読み取りを許可する |
 | `VC_DESKTOP_FEED` | 更新用 `desktop.json` を取得する固定 HTTPS URL |
 | `VC_DESKTOP_ASSETS` | その版専用の ZIP 配置先の HTTPS URL。別の配布サーバーも指定可能 |
 | `VC_DESKTOP_VERSION` | アプリのバージョン（例 1.2.0） |

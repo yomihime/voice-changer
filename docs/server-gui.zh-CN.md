@@ -12,7 +12,7 @@
 <a id="runtime"></a>
 ## 又遇到喜欢的音色了？
 
-**Hybrid 1.16 开发版和配套 Server** 可以随时补装运行时。比如已经用 PyTorch 跑着 PTH，又想试试一个 ONNX 音色，可以这样做。
+**Hybrid 1.16 和配套 Server** 可以随时补装运行时。比如已经用 PyTorch 跑着 PTH，又想试试一个 ONNX 音色，可以这样做。
 
 1. 停止服务，在「组件 → 安装依赖」里选 Hybrid。
 2. 保留想继续用的 PyTorch 勾选，再选 ONNX Runtime 或 OpenVINO。看一眼安装计划和下载量，确认后再开始。
@@ -42,7 +42,7 @@ Windows 环境下安装 AMD 版 PyTorch 后允许 ROCm 并重启服务。仅限 
 <a id="shared-lan"></a>
 ## 多个客户端共用一个 Hybrid Worker
 
-大家可以各自挑音色、调音高，清理缓冲也只影响自己。配置兼容时，几个窗口可以共用已加载的模型，省下重复占用的显存。开发版的 PyTorch CUDA 也支持共享。
+大家可以各自挑音色、调音高，清理缓冲也只影响自己。配置兼容时，几个窗口可以共用已加载的模型，省下重复占用的显存。PyTorch CUDA 也支持共享。
 
 ![Host 分别转发 A、B 两路音频，Hybrid Worker 为每路保留独立参数和缓冲，共用兼容的前置模型](images/shared-zh-CN.svg)
 
