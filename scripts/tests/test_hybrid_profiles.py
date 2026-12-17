@@ -16,8 +16,54 @@ class ProfileTests(unittest.TestCase):
         self.enterContext(patch.object(offline, "active", return_value=self.plugin))
         self.receipt()
 
-    def receipt(self, engine="rvc-hybrid", profile="cpu"):
-        (self.plugin.parent / "receipt.json").write_text(json.dumps(dict(engine_id=engine, profile=profile)))
+    def receipt(self, engine="rvc-hybrid", profile="cpu", version="1.15.0"):
+        (self.plugin.parent / "receipt.json").write_text(json.dumps(dict(engine_id=engine, profile=profile, version=version)))
+
+    def test_torch_packages_use_their_own_python_and_runtime_permissions(self):
+        (self.plugin / "hybrid").mkdir()
+        for name in ("policy.py", "precision.py", "prepare.py", "ov_gpu.py", "rocm.py"):
+            (self.plugin / "hybrid" / name).touch()
+        python = self.data / "venv/Scripts/python.exe"
+        libs = self.data / "venv/Lib/site-packages/torch/lib"
+        libs.mkdir(parents=True)
+        (libs / "cudnn64_9.dll").touch()
+        self.enterContext(patch.object(offline, "worker_python", return_value=python))
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("HYBRID_CUDA_DLL_DIR", None)
+        for variant, names in (("torch-cuda", "torch"), ("torch-ort", "torch,ort"),
+                               ("torch-ov", "torch,ov"), ("torch-all", "torch,ort,ov")):
+            self.receipt(profile=variant, version="1.16.0")
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual(env["VC_HYBRID_PROFILE"], "cuda-all")
+            self.assertEqual(env["VC_HYBRID_ACCEL"], "graph")
+            self.assertEqual(env["VC_HYBRID_POLICY"], "333")
+            self.assertEqual(env["VC_HYBRID_RUNTIMES"], names)
+            self.assertEqual("VC_HYBRID_OV_GPU" in env, "ov" in names)
+            self.assertEqual(env.get("HYBRID_CUDA_DLL_DIR"), str(libs) if "ort" in names else None)
+            self.assertEqual(env["VC_HYBRID_EXPORT_PYTHON"], str(python))
+        path = self.data / ".runtime/server-gui/settings.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"hybridPolicy":{"policy":"111","graph":false,"runtimes":"ov,ort"}}')
+        self.receipt(profile="torch-ov", version="1.16.0")
+        env = vcctl._env(self.data, self.plugin)
+        self.assertEqual(env["VC_HYBRID_RUNTIMES"], "ov")
+        self.assertEqual(env["VC_HYBRID_PROFILE"], "cpu")
+        self.assertNotIn("VC_HYBRID_ACCEL", env)
+        self.assertEqual(env["VC_HYBRID_POLICY"], "111")
+        for bad in ("", "ort", "ov,ov", "ov,foo"):
+            with patch.dict(os.environ, VC_HYBRID_RUNTIMES=bad):
+                with self.assertRaises(ValueError):
+                    vcctl._env(self.data, self.plugin)
+                probe = vcctl._env(self.data, self.plugin, checking=True)
+                self.assertEqual(probe["VC_HYBRID_RUNTIMES"], "torch,ov")
+                self.assertEqual(probe["VC_HYBRID_ACCEL"], "graph")
+                self.assertEqual(probe["VC_HYBRID_POLICY"], "333")
+        with patch.object(profiles, "_check_device"):
+            profiles.set_profile(self.data, "cuda-all")
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            vcctl._env(self.data, self.plugin)
+        self.receipt(profile="cuda")
+        self.assertNotIn("VC_HYBRID_RUNTIMES", vcctl._env(self.data, self.plugin))
 
     def test_profile_selection_is_per_distribution_and_host(self):
         profiles.set_profile(self.data, "cpu-compact")
@@ -95,6 +141,7 @@ class ProfileTests(unittest.TestCase):
             env = vcctl._env(self.data, self.plugin)
             self.assertEqual(env["VC_HYBRID_POLICY"], policy)
             self.assertEqual(env["VC_HYBRID_PROFILE"], initial)
+            self.assertEqual(env.get("VC_HYBRID_PREFER_QUALITY"), "1" if initial == "cuda-all" else None)
             self.assertEqual(env.get("VC_HYBRID_ACCEL"), "graph" if policy == "333" else None)
             self.assertEqual(env["VC_HYBRID_METRICS"], "0")
             self.assertEqual(env["VC_HYBRID_WARM_PROFILES"], "")

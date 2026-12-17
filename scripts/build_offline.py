@@ -237,6 +237,7 @@ def include_launcher_runtime(name):
 def launcher_files(*, native=False):
     # Desktop Center manages the launcher's recipes under scripts/.
     yield "scripts/windows-hybrid-cuda.lock", ROOT / offline.HYBRID_CUDA_LOCK, None
+    yield "scripts/windows-hybrid-torch.lock", ROOT / offline.HYBRID_TORCH_LOCK, None
     for name in (*LICENSES, "third_party/rvc/LICENSE", "scripts/offline.py", "scripts/offline_tools.py", "scripts/vcctl.py",
                  LOCK, offline.HYBRID_LOCK,
                  "scripts/hybrid_profiles.py", "scripts/windows-hybrid-wheels.json",

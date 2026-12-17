@@ -29,8 +29,16 @@ ENGINES = {"vcc": "vcc_worker.py", "rvc-official": "official_worker.py", "rvc-hy
 LOCK_FILE = "server/requirements/windows-cuda.lock"
 HYBRID_LOCK = "server/requirements/windows-hybrid.lock"
 HYBRID_CUDA_LOCK = "server/requirements/windows-hybrid-cuda.lock"
-HYBRID_VARIANTS = ("cpu", "ov-only", "ort-only", "cuda-only", "cuda")
-HYBRID_CUDA_VARIANTS = ("cuda", "cuda-only")
+HYBRID_TORCH_LOCK = "server/requirements/windows-hybrid-torch.lock"
+HYBRID_RUNTIMES = {
+    "cpu": ("ort", "ov"), "ov-only": ("ov",), "ort-only": ("ort",),
+    "cuda-only": ("ort",), "cuda": ("ort", "ov"),
+    "torch-cuda": ("torch",), "torch-ort": ("torch", "ort"),
+    "torch-ov": ("torch", "ov"), "torch-all": ("torch", "ort", "ov"),
+}
+HYBRID_VARIANTS = tuple(HYBRID_RUNTIMES)
+HYBRID_TORCH_VARIANTS = tuple(v for v, runtimes in HYBRID_RUNTIMES.items() if "torch" in runtimes)
+HYBRID_CUDA_VARIANTS = ("cuda", "cuda-only", *HYBRID_TORCH_VARIANTS)
 HYBRID_RESOURCES = ("content_vec_500.onnx", "rmvpe.onnx")
 RVC_CONVERTER = (
     "server/model_converter/__init__.py",
@@ -67,6 +75,7 @@ HYBRID_FILES = (
     "hybrid/__init__.py", "hybrid/worker.json", "hybrid/hybrid_worker.py", "hybrid/catalog.py",
     "hybrid/engine.py", "hybrid/runtime.py", "hybrid/stream.py", "hybrid/transport.py", "hybrid/library.py",
     "hybrid/scheduling.py", "hybrid/policy.py", "hybrid/cuda_binding.py", "hybrid/precision.py",
+    "hybrid/torch_backend.py", "hybrid/torch_front.py",
     "hybrid/rocm.py", "hybrid/ov_gpu.py", "hybrid/prepare.py", "server/voice_changer/RVC/stream_graph.py",
     "server/const.py", "server/data/ModelSlot.py", "server/voice_changer/model_library.py",
     "server/voice_changer/model_families.py", "server/voice_changer/beatrice_library.py",
@@ -141,7 +150,11 @@ def hybrid_variants(version):
         return ()
     release, _, prerelease = version.partition("+")[0].partition("-")
     number = tuple(map(int, release.split(".")))
-    return HYBRID_VARIANTS if number > (1, 3, 0) or (number == (1, 3, 0) and not prerelease) else ()
+    if number > (1, 16, 0) or (number == (1, 16, 0) and not prerelease):
+        return HYBRID_VARIANTS
+    if number > (1, 3, 0) or (number == (1, 3, 0) and not prerelease):
+        return tuple(v for v in HYBRID_VARIANTS if v not in HYBRID_TORCH_VARIANTS)
+    return ()
 
 
 def _manifest(raw):
@@ -211,6 +224,10 @@ def _index(raw, manifest):
                 required.difference_update(RVC_CONVERTER)
             if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 15, 0):
                 required.discard("hybrid/rocm.py")
+            # Early 1.15 packages contain only the MIGraphX adapter.
+            torch_files = {"hybrid/torch_backend.py", "hybrid/torch_front.py"}
+            if "torch-cuda" not in hybrid_variants(version) and torch_files.isdisjoint(files):
+                required.difference_update(torch_files)
             if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 9, 0):
                 required.discard("server/voice_changer/RVC/stream_graph.py")
             if tuple(map(int, manifest["version"].split("+")[0].split("-")[0].split("."))) < (1, 8, 0):
@@ -237,11 +254,17 @@ def _index(raw, manifest):
         if hybrid and wheels:
             profile = manifest["profile"]
             packages = [n.split("/")[1].split("-")[0].casefold() for n in wheels]
+            runtimes = HYBRID_RUNTIMES[profile]
             ort = "onnxruntime_gpu" if profile in HYBRID_CUDA_VARIANTS else "onnxruntime"
-            if [n for n in packages if n.startswith("onnxruntime")] != ([] if profile == "ov-only" else [ort]):
+            if [n for n in packages if n.startswith("onnxruntime")] != ([ort] if "ort" in runtimes else []):
                 raise ValueError("Hybrid ONNX Runtime wheel does not match the profile")
+            if "torch-cuda" in hybrid_variants(manifest["version"]):
+                torch = [n for n in wheels if n.casefold().startswith("wheels/torch-")]
+                if (len(torch) != int("torch" in runtimes)
+                        or (torch and not re.match(r"wheels/torch-[0-9.]+\+cu[0-9]+-", torch[0]))):
+                    raise ValueError("Hybrid PyTorch CUDA wheel does not match the profile")
             if hybrid_variants(manifest["version"]):
-                ov = [] if profile in ("ort-only", "cuda-only") else ["openvino", "openvino_telemetry"]
+                ov = ["openvino", "openvino_telemetry"] if "ov" in runtimes else []
                 if sorted(n for n in packages if n.startswith("openvino")) != ov:
                     raise ValueError("Hybrid OpenVINO wheels do not match the profile")
     if (len(files) > MAX_FILES or not required <= files.keys()
@@ -466,7 +489,7 @@ def scan(launcher_dir: Path, data=None, package=None, *, tools_root=None) -> lis
             if manifest["engine"] == "rvc-hybrid":
                 row.update(hybrid_variant=manifest["profile"], hybrid_cuda=manifest["profile"] in HYBRID_CUDA_VARIANTS)
                 if not manifest["wheels"] and hybrid_variants(manifest["version"]):
-                    row["hybrid_variants"] = list(HYBRID_VARIANTS)
+                    row["hybrid_variants"] = list(hybrid_variants(manifest["version"]))
             mode, selected = _matching(data or root, manifest, catalog | manual if path == package else catalog)
             row["runtime_state"] = mode
             row["runtime"] = manifest["runtime"]
@@ -690,9 +713,15 @@ def worker_dir(plugin):
     return plugin / ("hybrid" if engine_id(plugin) == "rvc-hybrid" else "server")
 
 
-def hybrid_variant(plugin):
+def hybrid_distribution(plugin):
     item = _json(_read(plugin.parent / "receipt.json") or b"")
-    return item["profile"] if _engine(item) == "rvc-hybrid" else ""
+    if _engine(item) != "rvc-hybrid":
+        return "", False
+    return item["profile"], "torch-cuda" in hybrid_variants(item.get("version"))
+
+
+def hybrid_variant(plugin):
+    return hybrid_distribution(plugin)[0]
 
 
 def is_hybrid_cuda(plugin):

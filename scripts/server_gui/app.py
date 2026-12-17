@@ -11,13 +11,13 @@ from time import monotonic
 from PyQt6.QtCore import QLocale, QEvent, QMimeData, QObject, QRunnable, QSignalBlocker, QThreadPool, QTimer, Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QCloseEvent, QDesktopServices, QFont, QFontDatabase
 from PyQt6.QtWidgets import QApplication, QFileDialog, QSystemTrayIcon
-from qfluentwidgets import Action, ComboBox, FluentIcon, InfoBar, InfoBarPosition, MessageBox, SystemTrayMenu, Theme, setTheme, setThemeColor
+from qfluentwidgets import Action, CheckBox, FluentIcon, InfoBar, InfoBarPosition, MessageBox, SystemTrayMenu, Theme, setTheme, setThemeColor
 
 from .diagnostics import repair_available, run_diagnostic, sample_system, scan_environment
 from .i18n import Message, display_language
 from .runtime import (
     AudioSnapshot, EndpointState, Settings, ServerController, is_launcher, launcher_module,
-    probe_endpoint, read_settings, save_settings,
+    probe_endpoint, read_settings, runtime_permissions, save_settings,
 )
 from .view import ServerWindowView
 
@@ -30,6 +30,15 @@ HYBRID_COMPONENTS = {
     "ort-only": "ONNX Runtime CPU",
     "cuda-only": "ONNX Runtime CUDA",
     "cuda": "OpenVINO + ONNX Runtime CUDA",
+    "torch-cuda": "PyTorch CUDA",
+    "torch-ort": "PyTorch CUDA + ONNX Runtime CUDA",
+    "torch-ov": "PyTorch CUDA + OpenVINO",
+    "torch-all": "PyTorch CUDA + ONNX Runtime CUDA + OpenVINO",
+}
+HYBRID_SELECTIONS = {
+    "torch-cuda": {"torch"}, "torch-ort": {"torch", "gpu"}, "torch-ov": {"torch", "ov"},
+    "torch-all": {"torch", "gpu", "ov"}, "cuda-only": {"gpu"}, "cuda": {"gpu", "ov"},
+    "ov-only": {"ov"}, "ort-only": {"cpu"}, "cpu": {"cpu", "ov"},
 }
 RUNTIME_LABELS = {"prebuilt": "当前运行环境 · 预构建", "wheels": "当前运行环境 · 本地 wheel"}
 TOOL_SOURCES = {"managed": "启动器管理", "explicit": "用户指定"}
@@ -48,7 +57,9 @@ def _engine_name(record):
     name = ENGINE_NAMES.get(key, key)
     if key == "rvc-hybrid" and "hybrid_cuda" in record:
         variant = record.get("hybrid_variant")
-        if variant in ("ov-only", "ort-only", "cuda-only"):
+        if variant in HYBRID_COMPONENTS and variant.startswith("torch-"):
+            name += " (PyTorch CUDA)"
+        elif variant in ("ov-only", "ort-only", "cuda-only"):
             name += f" ({HYBRID_COMPONENTS[variant]})"
         else:
             name += " (CUDA)" if record["hybrid_cuda"] else " (CPU)"
@@ -207,6 +218,9 @@ class ServerWindow(ServerWindowView):
             self.select_engine_button.clicked.connect(self._select_engine)
             self.profile_combo.currentIndexChanged.connect(self._update_controls)
             self.profile_button.clicked.connect(self._apply_profile)
+            self._installed_runtimes = set()
+            for check in self.runtime_checks.values():
+                check.clicked.connect(self._save_permissions)
             self.recipe_button.clicked.connect(self._plan_recipe)
             self.cancel_recipe.clicked.connect(self._cancel_download)
             self.import_button.clicked.connect(lambda: self._migrate(False))
@@ -370,6 +384,8 @@ class ServerWindow(ServerWindowView):
         combo.blockSignals(False)
         if modern and fixed:
             note = "已保留原推理配置。停止服务后应用 auto，即可在客户端选择推理路线。"
+        elif modern and current.get("hybrid_torch"):
+            note = "PyTorch 直读 RVC v2 PTH，需要全程允许 CUDA 并启用 CUDA Graph。取消勾选会保留安装。"
         elif modern and current.get("hybrid_cuda"):
             note = "在客户端选择推理路线。允许全程 CUDA 并开启 CUDA Graph 后，兼容设备可选择五档精度。"
         elif modern:
@@ -379,6 +395,34 @@ class ServerWindow(ServerWindowView):
         self.profile_note.setText(note)
         self.profile_row.setVisible(bool(fixed))
         self.profile_note.setVisible(hybrid)
+        self._installed_runtimes = {key for key in self.runtime_checks if hybrid and current.get("hybrid_" + key)}
+        self.permission_row.setVisible(bool(self._installed_runtimes))
+        if self._installed_runtimes:
+            self._load_permissions()
+
+    def _load_permissions(self):
+        try:
+            allowed = runtime_permissions(self._policy_root(), self._installed_runtimes)
+        except (OSError, ValueError) as exc:
+            allowed = set()
+            self._notify("操作未完成", str(exc))
+        for key, check in self.runtime_checks.items():
+            check.setChecked(key in allowed)
+            self.bind_text(check.setToolTip, "已安装" if key in self._installed_runtimes else "未安装")
+
+    def _policy_root(self):
+        return self.root if self.data_root == self.root / ".runtime/offline" else self.data_root
+
+    def _save_permissions(self):
+        selected = {key for key, check in self.runtime_checks.items() if check.isChecked()}
+        if not selected:
+            self._notify("操作未完成", "请至少允许一种已安装的运行时。")
+            return self._load_permissions()
+        try:
+            runtime_permissions(self._policy_root(), self._installed_runtimes, selected)
+        except (OSError, ValueError) as exc:
+            self._notify("无法保存设置", str(exc))
+            self._load_permissions()
 
     def _list_packages(self, select=None):
         combo = self.package_combo
@@ -603,21 +647,42 @@ class ServerWindow(ServerWindowView):
     def _choose_hybrid_runtime(self, plan):
         dialog = MessageBox(self.translated("选择 Hybrid 推理组件"),
                             self.translated("未安装的组件对应的推理方案将不可用。下一步可查看下载量。"), self)
-        choice = ComboBox(dialog.widget)
-        for key, label in HYBRID_COMPONENTS.items():
-            if key in plan["hybrid_variants"]:
-                choice.addItem(label, userData=key)
-                if key == plan.get("variant"):
-                    choice.setCurrentIndex(choice.count() - 1)
-        dialog.textLayout.addWidget(choice)
-        dialog.widget.setFixedSize(max(400, dialog.widget.width()), dialog.widget.height() + 54)
+        choices = {key: parts for key, parts in HYBRID_SELECTIONS.items() if key in plan["hybrid_variants"]}
+        checks = {}
+
+        def selected():
+            parts = {key for key, box in checks.items() if box.isChecked()}
+            return next((key for key, value in choices.items() if value == parts), None)
+
+        def update(key):
+            if checks[key].isChecked():
+                if key == "cpu":
+                    for other in ("torch", "gpu"):
+                        if other in checks:
+                            checks[other].setChecked(False)
+                elif key in ("torch", "gpu") and "cpu" in checks:
+                    if key == "torch" and checks["cpu"].isChecked() and "gpu" in checks:
+                        checks["gpu"].setChecked(True)
+                    checks["cpu"].setChecked(False)
+            dialog.yesButton.setEnabled(bool(selected()))
+
+        for key, title in (("torch", self.translated("PyTorch CUDA · 推荐用于 RVC v2 PTH")),
+                           ("gpu", self.translated("ONNX Runtime CUDA · 含 CPU")),
+                           ("ov", "OpenVINO"), ("cpu", self.translated("ONNX Runtime CPU · 不安装 CUDA 组件"))):
+            if any(key in parts for parts in choices.values()):
+                box = checks[key] = CheckBox(title, dialog.widget)
+                box.setChecked(key in choices.get(plan.get("variant"), ()))
+                box.clicked.connect(lambda _, part=key: update(part))
+                dialog.textLayout.addWidget(box)
+        dialog.yesButton.setEnabled(bool(selected()))
+        dialog.widget.setFixedSize(max(430, dialog.widget.width()), dialog.widget.height() + 42 * len(checks))
         dialog.yesButton.setText(self.translated("查看下载量"))
         dialog.cancelButton.setText(self.translated("取消"))
         dialog.cancelButton.setFocus()
         self._choosing = True
         try:
             if dialog.exec() and self.recipe_button.isEnabled():
-                return choice.currentData()
+                return selected()
         finally:
             self._choosing = False
             dialog.deleteLater()
@@ -1271,6 +1336,9 @@ class ServerWindow(ServerWindowView):
                         and status.get("engine_id") == self.engine_combo.currentData() == "rvc-hybrid")
         self.profile_combo.setEnabled(editable)
         self.profile_button.setEnabled(editable and self.profile_combo.currentData() != self._profile)
+        for key, check in self.runtime_checks.items():
+            check.setEnabled(bool(available and can_check and key in self._installed_runtimes
+                                  and self.engine_combo.currentData() == "rvc-hybrid"))
         self.import_button.setEnabled(available and can_check)
         self.export_button.setEnabled(bool(available and can_check and status["version"]))
         recipe = bool(package and not package["error"] and package.get("kind") == "engine"

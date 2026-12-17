@@ -529,6 +529,9 @@ class GeneratorNSF(torch.nn.Module):
     def forward(self, x, f0, g=None):
         har_source, noi_source, uv = self.m_source(f0, self.upp)
         har_source = har_source.transpose(1, 2)
+        return self.synthesize(x, har_source, g)
+
+    def synthesize(self, x, har_source, g=None):
         x = self.conv_pre(x)
         if g is not None:
             x = x + self.cond(g)

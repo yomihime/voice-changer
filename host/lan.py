@@ -53,7 +53,21 @@ def allowed_setting(body, device, *, hybrid=False):
     if key == "volumeMode":
         return hybrid and value in ("rms", "sqrt", "off")
     if key == "hybridProfile":
+        if ":" in value:
+            runtime, value = value.split(":", 1)
+            if runtime not in ("auto", "torch", "ort", "ov"):
+                return False
         return hybrid and PROFILE.fullmatch(value) is not None
+    if key == "hybridRuntime":
+        return hybrid and value in ("auto", "torch", "ort", "ov")
+    if key == "modelSlotIndex" and hybrid and ":" in value:
+        runtime, value = value.split(":", 1)
+        if ":" in value:
+            profile, value = value.split(":", 1)
+            if not PROFILE.fullmatch(profile):
+                return False
+        if runtime not in ("auto", "torch", "ort", "ov"):
+            return False
     limits = INTS.get(key) or (device and DEVICE_INTS.get(key))
     if limits:
         return bool(re.fullmatch("-?[0-9]+", value) and limits[0] <= int(value) <= limits[1])
@@ -151,7 +165,7 @@ class LanGateway:
             return await error("unsupported_transport", 400)(scope, receive, send)
         if form and not allowed_setting(body, device, hybrid=self.gateway.hybrid):
             return await error("setting_denied", 403)(scope, receive, send)
-        if form and body.startswith(b"key=hybridProfile&") and self.gateway.shared.owner(headers):
+        if form and body.startswith((b"key=hybridProfile&", b"key=hybridRuntime&")) and self.gateway.shared.owner(headers):
             return await error("shared_profile", 409)(scope, receive, send)
         if not device and path in POST and path != SESSION + "release":
             # Tuning and slot selection also affect a local Server Device.
@@ -170,7 +184,7 @@ class LanGateway:
         # Preserve explicit mode negotiation so Gateway rejects unsupported
         # remote modes instead of granting an exclusive session by accident.
         allowed = {b"x-vcc-instance", b"x-vcc-generation", b"x-vcc-session", b"x-vcc-mode",
-                   b"x-vcc-slot", b"x-vcc-profile", b"content-type", b"content-length"}
+                   b"x-vcc-slot", b"x-vcc-profile", b"x-vcc-runtime", b"content-type", b"content-length"}
         local = [(k, v) for k, v in scope["headers"] if k in allowed]
         local.append((b"host", f"127.0.0.1:{self.gateway.worker.config.port}".encode()))
         await self.gateway({**scope, "headers": local, "lan": {"server_device_control": device},

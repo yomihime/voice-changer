@@ -2,6 +2,8 @@
 
 [Home](../README.en.md) · [日本語](desktop-updates.md) · [简体中文](desktop-updates.zh-CN.md) · English
 
+For your first try, pick **Desktop**. If another PC already runs Server, you only need **Client** on this one.
+
 Choose a Windows x64 ZIP from [Releases](https://github.com/yomihime/voice-changer/releases). Extract it to a writable folder and keep the directory structure intact.
 
 | Use | Package | Start |
@@ -23,6 +25,8 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 | **RVC Official** | Compare the same voice using the upstream RVC implementation. |
 
 [Prepare models](windows-setup.en.md) · [Compare quality and speed](development/voice-score.en.md) · [Backups](faq.en.md)
+
+**Development builds** need matching Client and Server apps for [Hybrid 1.16 runtime selection](hybrid.en.md#runtime). Alpha 1 doesn’t have this control.
 
 ## Update or roll back an engine
 

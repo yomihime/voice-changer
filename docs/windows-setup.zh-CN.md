@@ -11,20 +11,23 @@
 3. 使用 RVC 时准备 ContentVec 500 和 RMVPE 权重。只使用 Beatrice 可跳过。
 
 <a id="pth"></a>
-### 按模型格式准备
+### 看一眼文件后缀，就知道要准备什么了
 
-| 手里的文件 | 启动服务前要做什么 |
+| 手里的音色 | 启动服务前准备 |
 | --- | --- |
-| RVC v2 PTH | 打开「组件」→「PTH 转换器」。已显示 ✓ 时直接使用现有环境。 |
-| 兼容的 RVC v2 ONNX | 无需安装转换器。 |
-| [Beatrice V2 rc.0 ZIP](hybrid.zh-CN.md#beatrice) | 首次使用建议安装 OpenVINO，选择 CPU。 |
+| RVC v2 PTH（Alpha 1） | 在「组件」里检查「PTH 转换器」，显示已就绪就不用再装了。 |
+| 标准 RVC v2 PTH（开发版 Hybrid 1.16） | 兼容的 NVIDIA 显卡选 PyTorch CUDA。直接读取原文件，无需另装转换器。 |
+| 兼容的 RVC v2 ONNX | 选 ONNX Runtime 或 OpenVINO，无需转换器。 |
+| [Beatrice V2 rc.0 ZIP](hybrid.zh-CN.md#beatrice) | 安装 OpenVINO，先试试 CPU。 |
 
-独立转换器最多下载约 149 MiB 的 CPU 依赖，无需安装 Legacy 或 Official。Hybrid 导入时生成 ONNX，并保留原始 PTH 和可选的 index。
+想用 ONNX Runtime 或 OpenVINO 跑 PTH，需要能生成 ONNX 副本的环境。缺少时再补装「PTH 转换器」就好，独立转换器最多下载约 149 MiB。原始 PTH 和随附的 index 都会保留。
+
+开发版的[运行时选择](hybrid.zh-CN.md#runtime)还需要配套的 Client 和 Server。
 
 ## 设置 Client
 
 1. 在 Server 启动服务，等待就绪。在同一台电脑的 Client 中打开「模型管理」，导入有权使用的模型。
-2. 选中声音、麦克风和主输出。监听建议使用耳机。
+2. 选好音色、麦克风和主输出。想先听听自己的声音？把监听设成耳机就好。
 3. 开始变声。如有断音，先[调整分块和设备](hybrid.zh-CN.md)。
 
 **连接另一台电脑时**　从已有音色中选择。模型要在运行 Server 的电脑上导入。

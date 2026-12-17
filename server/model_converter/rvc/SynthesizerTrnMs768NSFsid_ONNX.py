@@ -57,7 +57,6 @@ class SynthesizerTrnMs768NSFsid_ONNX(nn.Module):
         self.flow = ResidualCouplingBlock(inter_channels, hidden_channels, 5, 1, 3, gin_channels=gin_channels)
         self.emb_g = nn.Embedding(self.spk_embed_dim, gin_channels)
 
-        print("gin_channels:", gin_channels, "self.spk_embed_dim:", self.spk_embed_dim)
 
     def forward(self, phone, phone_lengths, pitch, nsff0, sid, max_len=None, convert_length=None):
         g = self.emb_g(sid).unsqueeze(-1)

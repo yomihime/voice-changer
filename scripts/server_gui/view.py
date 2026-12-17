@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
 )
 from qframelesswindow import FramelessMainWindow
 from qfluentwidgets import (
-    ComboBox, FluentIcon as Icon, LineEdit, MessageBoxBase, PrimaryPushButton, PushButton,
+    CheckBox, ComboBox, FluentIcon as Icon, LineEdit, MessageBoxBase, PrimaryPushButton, PushButton,
     PlainTextEdit, ScrollArea, SpinBox, SwitchButton, ToolButton,
     isDarkTheme,
 )
@@ -653,6 +653,15 @@ class ServerWindowView(FramelessMainWindow):
         group.addWidget(self.profile_note)
         self.profile_row.hide()
         self.profile_note.hide()
+        self.permission_row = QWidget()
+        row = layout(self.permission_row, row=True)
+        row.addWidget(label("允许客户端使用", "muted"))
+        self.runtime_checks = {}
+        for key, name in (("torch", "PyTorch"), ("ort", "ONNX Runtime"), ("ov", "OpenVINO")):
+            self.runtime_checks[key] = CheckBox(name)
+            row.addWidget(self.runtime_checks[key])
+        self.permission_row.hide()
+        group.addWidget(self.permission_row)
         row = layout(row=True)
         self.runtime_label = label("当前运行环境", "muted")
         row.addWidget(self.runtime_label)

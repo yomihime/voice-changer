@@ -114,6 +114,28 @@ struct Host {
 };
 
 struct HybridLaunch {
+    enum Runtime { Torch=1, Ort=2, Ov=4, All=Torch|Ort|Ov };
+    int runtimes=All;
+    bool runtimePolicy=false; // Enabled for packages that advertise per-runtime permissions.
+    static Text runtimeList(int mask) {
+        Text value;
+        if (mask&Torch) value=L"torch";
+        if (mask&Ort) value+=value.empty()?L"ort":L",ort";
+        if (mask&Ov) value+=value.empty()?L"ov":L",ov";
+        return value;
+    }
+    static int runtimeMask(const Text& value) {
+        int mask=0;
+        for (size_t start=0;;) {
+            auto end=value.find(L',',start);
+            auto name=value.substr(start,end-start);
+            int bit=name==L"torch"?Torch:name==L"ort"?Ort:name==L"ov"?Ov:0;
+            if (!bit || (mask&bit)) return 0;
+            mask|=bit;
+            if (end==Text::npos) return mask;
+            start=end+1;
+        }
+    }
     // ContentVec, F0, decoder. Bit 0 allows CPU, bit 1 CUDA.
     bool npu=false,rocm=false;
     Text policy=L"333", slots, ovGpu; // Empty on pre-1.6 settings. Independent OpenVINO GPU permissions.
@@ -124,13 +146,26 @@ struct HybridLaunch {
                (ovGpu.empty() || (ovGpu.size()==3 && ovGpu.find_first_not_of(L"01")==Text::npos));
     }
     bool allows(int stage,int device) const { return ((policy.at(stage)-L'0') & device)!=0; }
-    bool canWarmCpu() const { return allows(0,1) && allows(1,1) && allows(2,1); }
-    bool canWarmCuda() const { return !ortCpu && allows(0,2) && allows(1,1) && allows(2,2); }
-    bool canWarmAll() const { return allows(0,2) && allows(1,2) && allows(2,2); }
+    bool permits(int mask) const {return !runtimePolicy || (runtimes&mask)!=0;}
+    bool canWarmCpu() const { return permits(Ort|Ov) && allows(0,1) && allows(1,1) && allows(2,1); }
+    bool canWarmCuda() const { return permits(Ort) && permits(Ov) && !ortCpu && allows(0,2) && allows(1,1) && allows(2,2); }
+    bool fullCuda() const { return allows(0,2) && allows(1,2) && allows(2,2); }
+    bool canWarmAll() const { return fullCuda() && (permits(Ort) || (permits(Torch) && graph)); }
+    bool launchable() const {
+        if (!valid()) return false;
+        if (!runtimePolicy) return true;
+        return permits(Ort) || (permits(Ov) && canWarmCpu()) || (permits(Torch) && fullCuda() && graph);
+    }
     bool canGraph() const { return valid() && policy!=L"111"; }
-    HybridLaunch forPackage(bool cuda,const Text& variant={},bool stageOptions=false) const {
+    HybridLaunch forPackage(bool cuda,const Text& variant={},bool stageOptions=false,int installed=-1) const {
         HybridLaunch result=*this;
-        result.ortCpu=variant==L"ort-only" || variant==L"cuda-only";
+        result.runtimePolicy=installed>=0;
+        if (result.runtimePolicy) {
+            result.runtimes&=installed;
+            cuda=cuda && result.permits(Torch|Ort);
+        }
+        result.ortCpu=result.runtimePolicy ? result.permits(Ort) && !result.permits(Ov) :
+            variant==L"ort-only" || variant==L"cuda-only";
         if (!cuda) for (auto& digit:result.policy) digit=(digit==L'1' || digit==L'3')?L'1':L'0';
         if (variant==L"cuda-only" && !stageOptions) {
             // Before Hybrid 1.5, without OpenVINO only complete ORT CPU and CUDA routes exist.
@@ -150,6 +185,7 @@ struct HybridLaunch {
         if (rocm) result["rocm"]=true;
         if (npu) result["npu"]=true;
         if (!ovGpu.empty()) result["ovGpu"]=utf8(ovGpu);
+        if (runtimes!=All) result["runtimes"]=utf8(runtimeList(runtimes));
         return result;
     }
     bool setSlots(const Text& list) {
@@ -179,14 +215,15 @@ struct HybridLaunch {
         vars.erase(std::remove_if(vars.begin(),vars.end(),[](const Text& v){
             for (auto key:{L"VC_HYBRID_PROFILE=",L"VC_HYBRID_PARALLEL=",L"VC_HYBRID_WARM_SLOTS=",
                            L"VC_HYBRID_WARM_PROFILES=",L"VC_HYBRID_METRICS=",L"VC_HYBRID_POLICY=",L"VC_HYBRID_OV_GPU=",L"VC_HYBRID_NPU=",L"VC_HYBRID_ROCM=",
-                           L"VC_HYBRID_ACCEL="})
+                           L"VC_HYBRID_ACCEL=",L"VC_HYBRID_RUNTIMES="})
                 if (!_wcsnicmp(v.c_str(),key,wcslen(key))) return true;
             return false;
         }),vars.end());
     }
     void apply(Args& vars) const {
-        if (!valid()) throw std::runtime_error("Invalid Hybrid policy");
+        if (!launchable()) throw std::runtime_error("Invalid Hybrid policy");
         clearEnvironment(vars);
+        if (runtimePolicy) vars.push_back(L"VC_HYBRID_RUNTIMES="+runtimeList(runtimes));
         vars.push_back(L"VC_HYBRID_POLICY="+policy);
         if (rocm) vars.push_back(L"VC_HYBRID_ROCM=1");
         if (npu) vars.push_back(L"VC_HYBRID_NPU=1");

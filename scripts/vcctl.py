@@ -96,28 +96,46 @@ def _read(path):
     return obj
 
 
-def _hybrid_policy(data, plugin, prefs):
+def _hybrid_policy(data, plugin, prefs, variant, runtime_policy, *, checking=False):
     """Old fixed-profile launches stay fixed. New packages let clients choose their own route."""
+    installed = offline.HYBRID_RUNTIMES[variant]
+    if checking and runtime_policy:
+        # Verify all selected extensions independently of the current server policy.
+        return "333", "graph", "000", "0", "0", installed
     policy = os.environ.get("VC_HYBRID_POLICY")
     rocm = npu = False
     ov_mask = "000"
-    graph = False
-    if hybrid_profiles.supports_precision(plugin) and not prefs["hybrid_profile_saved"]:
+    graph = "torch" in installed and prefs["hybrid_profile"] == "cuda-all"
+    native = {}
+    auto = hybrid_profiles.supports_precision(plugin) and not prefs["hybrid_profile_saved"]
+    if (runtime_policy and "VC_HYBRID_RUNTIMES" not in os.environ) or (policy is None and (auto or runtime_policy)):
+        ui_root = ROOT if data == ROOT / ".runtime/offline" else data
+        path = ui_root / ".runtime/server-gui/settings.json"
+        saved = _read(path) if path.exists() else {}
+        if "hybridPolicy" in saved:
+            native = saved["hybridPolicy"]
+            if not isinstance(native, dict) or not isinstance(native.get("policy"), str):
+                raise ValueError("Invalid saved Hybrid device policy")
+    allowed = installed
+    if runtime_policy:
+        raw = os.environ.get("VC_HYBRID_RUNTIMES", native.get("runtimes", "torch,ort,ov"))
+        names = raw.split(",") if isinstance(raw, str) else []
+        allowed = tuple(name for name in installed if name in names)
+        if not allowed or not set(names) <= {"torch", "ort", "ov"} or len(names) != len(set(names)):
+            raise ValueError("Invalid or unavailable Hybrid runtime permissions")
+        if policy is None and native and prefs["hybrid_profile_saved"]:
+            hybrid_profiles.check_fixed_policy(prefs["hybrid_profile"], native)
+            graph = graph and native.get("graph", True) is True
+    if auto:
         graph = True
         if policy is None:
-            ui_root = ROOT if data == ROOT / ".runtime/offline" else data
-            path = ui_root / ".runtime/server-gui/settings.json"
-            saved = _read(path) if path.exists() else {}
-            if "hybridPolicy" in saved:
+            if native:
                 # Respect device limits across launchers without enabling telemetry or extra loads.
-                native = saved["hybridPolicy"]
-                if not isinstance(native, dict) or not isinstance(native.get("policy"), str):
-                    raise ValueError("Invalid saved Hybrid device policy")
                 policy = native["policy"]
                 rocm = native.get("rocm") is True
                 npu = native.get("npu") is True
                 ov_mask = native.get("ovGpu", "000")
-                graph = native.get("graph") is True
+                graph = native.get("graph", "torch" in installed) is True
             else:
                 policy = "333"
                 ov_mask = "111"
@@ -126,7 +144,7 @@ def _hybrid_policy(data, plugin, prefs):
         raise ValueError("Invalid VC_HYBRID_ACCEL")
     return (policy, accel, os.environ.get("VC_HYBRID_OV_GPU", ov_mask),
             os.environ.get("VC_HYBRID_NPU", "1" if npu else "0"),
-            os.environ.get("VC_HYBRID_ROCM", "1" if rocm else "0"))
+            os.environ.get("VC_HYBRID_ROCM", "1" if rocm else "0"), allowed)
 
 
 def _hybrid_exporter(data):
@@ -159,27 +177,38 @@ def _hybrid_exporter(data):
     return str(python.resolve()), str(server.resolve())
 
 
-def _env(data, plugin=None):
+def _env(data, plugin=None, *, checking=False):
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("PYTHON", "VC_PANEL_", "VC_HYBRID_")) and k.upper() != "VIRTUAL_ENV"}
     if plugin and offline.engine_id(plugin) == "rvc-hybrid":
+        variant, runtime_policy = offline.hybrid_distribution(plugin)
+        env["VC_HYBRID_VARIANT"] = variant
+        prefs = hybrid_profiles.details(data, variant=variant)
+        policy, accel, ov_mask, npu, rocm, allowed = _hybrid_policy(
+            data, plugin, prefs, variant, runtime_policy, checking=checking)
+        if runtime_policy:
+            env["VC_HYBRID_RUNTIMES"] = ",".join(allowed)
+        cuda = variant in offline.HYBRID_CUDA_VARIANTS and ("torch" in allowed or "ort" in allowed)
+        torch_worker = variant in offline.HYBRID_TORCH_VARIANTS
+        if torch_worker and "ort" in allowed and not env.get("HYBRID_CUDA_DLL_DIR"):
+            # ORT can preload the CUDA libraries from this exact managed venv.
+            dlls = offline.worker_python(plugin).parents[1] / "Lib/site-packages/torch/lib"
+            if (dlls / "cudnn64_9.dll").is_file():
+                env["HYBRID_CUDA_DLL_DIR"] = str(dlls)
         # Source builds may already have the CUDA libraries used by VCC.
         # Only reuse them in this checkout. Never import torch into the Host.
-        if (offline.is_hybrid_cuda(plugin) and data == ROOT / ".runtime/offline"
+        if (not torch_worker and cuda and data == ROOT / ".runtime/offline"
                 and not env.get("HYBRID_CUDA_DLL_DIR") and not shutil.which("cudnn64_9.dll")):
             dlls = ROOT / ".venv/Lib/site-packages/torch/lib"
             if (dlls / "cudnn64_9.dll").is_file() and any(
                     (dlls / f"cudart64_{version}.dll").is_file() for version in (12, 13)):
                 env["HYBRID_CUDA_DLL_DIR"] = str(dlls)
-        variant = offline.hybrid_variant(plugin)
-        env["VC_HYBRID_VARIANT"] = variant
         if (offline.worker_dir(plugin) / "prepare.py").is_file():
-            exporter = _hybrid_exporter(data)
+            exporter = ((str(offline.worker_python(plugin)), str(plugin / "server"))
+                        if torch_worker else _hybrid_exporter(data))
             if exporter:
                 env["VC_HYBRID_EXPORT_PYTHON"], env["VC_HYBRID_EXPORT_SERVER"] = exporter
-        prefs = hybrid_profiles.details(data, variant=variant)
-        policy, accel, ov_mask, npu, rocm = _hybrid_policy(data, plugin, prefs)
-        if accel != "off" and offline.is_hybrid_cuda(plugin):
+        if accel != "off" and cuda:
             env["VC_HYBRID_ACCEL"] = accel
         if policy is not None:
             if not (offline.worker_dir(plugin) / "policy.py").is_file():
@@ -188,17 +217,19 @@ def _env(data, plugin=None):
                 raise ValueError("Invalid Hybrid device policy")
             if not isinstance(ov_mask, str) or len(ov_mask) != 3 or not set(ov_mask) <= set("01"):
                 raise ValueError("Invalid OpenVINO GPU policy")
-            if rocm == "1" and variant != "ov-only" and (offline.worker_dir(plugin) / "rocm.py").is_file():
+            if rocm == "1" and "ort" in allowed and (offline.worker_dir(plugin) / "rocm.py").is_file():
                 env["VC_HYBRID_ROCM"] = "1"
-            if variant not in ("ort-only", "cuda-only") and (offline.worker_dir(plugin) / "ov_gpu.py").is_file():
+                if os.environ.get("VC_HYBRID_HIP_GRAPH") == "1":
+                    env["VC_HYBRID_HIP_GRAPH"] = "1"
+            if "ov" in allowed and (offline.worker_dir(plugin) / "ov_gpu.py").is_file():
                 env["VC_HYBRID_OV_GPU"] = ov_mask
                 if npu == "1":
                     env["VC_HYBRID_NPU"] = "1"
-            if not offline.is_hybrid_cuda(plugin):
+            if not cuda:
                 if "2" in policy:
                     raise ValueError("CUDA is required by the execution policy")
                 policy = "111"
-            warm_profiles = os.environ.get("VC_HYBRID_WARM_PROFILES", "")
+            warm_profiles = "" if checking else os.environ.get("VC_HYBRID_WARM_PROFILES", "")
             if warm_profiles:
                 names = warm_profiles.split(",")
                 if len(names) > 3 or len(set(names)) != len(names) or not all(names):
@@ -206,8 +237,15 @@ def _env(data, plugin=None):
             env.update(VC_HYBRID_POLICY=policy, VC_HYBRID_METRICS=os.environ.get("VC_HYBRID_METRICS", "0"),
                        VC_HYBRID_WARM_PROFILES=warm_profiles)
             # Worker resolves permissions against actual hardware before loading a model.
-            prefs["hybrid_profile"] = ("cuda-all" if offline.is_hybrid_cuda(plugin) and "1" not in policy
-                                       else prefs["hybrid_profiles"][0])
+            if cuda and "1" not in policy:
+                prefs["hybrid_profile"] = "cuda-all"
+            elif runtime_policy:
+                prefs["hybrid_profile"] = "cpu" if "ov" in allowed else "ort" if "ort" in allowed else "cuda-all"
+            else:
+                prefs["hybrid_profile"] = prefs["hybrid_profiles"][0]
+            # Legacy workers ignore this hint. The worker checks the actual slot before choosing E.
+            if prefs["hybrid_profile"] == "cuda-all" and accel == "graph" and not prefs["hybrid_profile_saved"]:
+                env["VC_HYBRID_PREFER_QUALITY"] = "1"
         elif prefs["hybrid_profile_invalid"]:
             raise ValueError("Invalid Hybrid profile. Select a supported profile.")
         env["VC_HYBRID_PROFILE"] = prefs["hybrid_profile"]
@@ -216,7 +254,7 @@ def _env(data, plugin=None):
             if parallel not in ("serial", "threads", "streams"):
                 raise ValueError("Invalid VC_HYBRID_PARALLEL mode")
             env["VC_HYBRID_PARALLEL"] = parallel
-            warm = os.environ.get("VC_HYBRID_WARM_SLOTS", "").strip()
+            warm = "" if checking else os.environ.get("VC_HYBRID_WARM_SLOTS", "").strip()
             if warm and parallel in ("threads", "serial"):
                 slots = [part.strip() for part in warm.split(",")]
                 if (len(slots) > 4 or not all(part.isascii() and part.isdecimal()
@@ -292,7 +330,7 @@ def _host(root, data, plugin, port, instance, log, *, checking=False, lan=None):
         cmd += ["--managed-lan", "--lan-ip", lan["ip"]]
         if lan["server_device"]:
             cmd.append("--lan-server-device")
-    env = _env(data, plugin)
+    env = _env(data, plugin, checking=checking)
     env["VC_CHECK_RVC_IMPORTS"] = "1" if checking else "0"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("ab") as stream:
@@ -476,7 +514,7 @@ def _start(data, port, *, local_only=False):
         cmd.append("--local-only")
     # This first hop is another vcctl. Validate only after it has locked and identified the plugin.
     env = _env(data)
-    for name in ("POLICY", "OV_GPU", "NPU", "ACCEL", "PARALLEL", "WARM_PROFILES", "WARM_SLOTS", "METRICS"):
+    for name in ("POLICY", "RUNTIMES", "OV_GPU", "NPU", "ROCM", "ACCEL", "PARALLEL", "WARM_PROFILES", "WARM_SLOTS", "METRICS"):
         key = "VC_HYBRID_" + name
         if key in os.environ:
             env[key] = os.environ[key]
@@ -867,7 +905,8 @@ def _execute(args):
         if component["version"]:
             offline.active(data, verify=not args.quick)
         return _result(True, "OK", verified=bool(component["version"] and not args.quick), data_dir=str(data), component=component,
-                       uv_ready=uv_ready, pth_export=bool(_hybrid_exporter(data)),
+                       uv_ready=uv_ready, pth_export=(component.get("hybrid_variant") in offline.HYBRID_TORCH_VARIANTS
+                                                      or bool(_hybrid_exporter(data))),
                        runtime=sys.executable, **_resource_options(data, component["resources"]),
                        free_bytes=shutil.disk_usage(next(p for p in (data, *data.parents) if p.exists())).free)
     if args.group == "operations":

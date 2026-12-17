@@ -2,6 +2,8 @@
 
 [主页](../README.zh-CN.md) · [日本語](desktop-updates.md) · 简体中文 · [English](desktop-updates.en.md)
 
+第一次用，选 **Desktop** 就好。已经有一台电脑在跑 Server 的话，手边这台只需要 **Client**。
+
 从[发布页](https://github.com/yomihime/voice-changer/releases)选择 Windows x64 ZIP，解压至可写目录并保留文件结构。
 
 | 使用方式 | 压缩包 | 启动入口 |
@@ -23,6 +25,8 @@ Desktop 包含两端应用。引擎和依赖在 Server「组件」中按需安�
 | **RVC Official** | 用上游 RVC 实现对比同一个音色。 |
 
 [准备模型](windows-setup.zh-CN.md) · [音质与性能](development/voice-score.zh-CN.md) · [备份](faq.zh-CN.md)
+
+**关于开发版**　[Hybrid 1.16 的运行时选择](hybrid.zh-CN.md#runtime)需要配套的 Client 和 Server。Alpha 1 的界面还没有这个选项。
 
 ## 引擎更新和回滚
 

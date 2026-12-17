@@ -160,10 +160,13 @@ class LanTest(unittest.IsolatedAsyncioTestCase):
         for text in ("key=modelSlotIndex&val=499", "key=serverReadChunkSize&val=8",
                      "key=beatriceSelection&val=10:beatrice-open", "key=indexRatio&val=0.9"):
             self.assertEqual((await self.remote.post(route, headers=owner, content=text)).status_code, 200)
-        for text in (b"key=volumeMode&val=sqrt", b"key=rmvpeThreshold&val=0.03"):
+        for text in (b"key=volumeMode&val=sqrt", b"key=rmvpeThreshold&val=0.03",
+                     b"key=hybridProfile&val=torch:cuda-all-e", b"key=hybridRuntime&val=auto",
+                     b"key=modelSlotIndex&val=ov:cpu:1"):
             self.assertTrue(allowed_setting(text, False, hybrid=True))
             self.assertFalse(allowed_setting(text, False))
-        for text in (b"key=volumeMode&val=invalid", b"key=rmvpeThreshold&val=nan", b"key=rmvpeThreshold&val=1.1"):
+        for text in (b"key=hybridProfile&val=bad:cpu", b"key=hybridRuntime&val=untrusted",
+                     b"key=volumeMode&val=invalid", b"key=rmvpeThreshold&val=nan", b"key=rmvpeThreshold&val=1.1"):
             self.assertFalse(allowed_setting(text, False, hybrid=True))
         for text in (b"key=recordIO&val=1", b"key=serverAudioStated&val=2", b"key=tran&val=25",
                      b"key=modelSlotIndex&val=500", b"key=serverReadChunkSize&val=-1",
@@ -252,12 +255,13 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await client.get(base + "/api/v1/cover/7")).status_code, 404)
         lease = await client.post(acquire, json={}, headers=exclusive)
         owner = {"x-vcc-session": lease.raise_for_status().json()["token"]}
-        for profile in ("cpu-compact", "cpu"):
+        for profile in ("cpu-compact", "mix-o-o-c-qe", "cpu"):
             update = await client.post(base + SESSION + "update_settings", headers=owner,
                                        data={"key": "hybridProfile", "val": profile})
             self.assertEqual(update.raise_for_status().json()["pipelineInfo"]["profile"], profile)
             info = (await client.get(base + "/info", headers=owner)).raise_for_status().json()
             self.assertEqual(info["pipelineInfo"]["profile"], profile)
+            self.assertEqual(info["pipelineInfo"]["inference"]["qualityTiers"], list("aedfg"))
         (await client.post(base + SESSION + "release", headers=owner, json={})).raise_for_status()
         self.assertEqual((await client.post(acquire, json={}, headers=identity)).status_code, 400)
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as local:

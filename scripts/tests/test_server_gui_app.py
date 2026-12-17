@@ -227,6 +227,53 @@ class ServerUiTests(unittest.TestCase):
         self.assertEqual(window.profile_combo.currentData(), "auto")
         self.assertTrue(window.profile_button.isEnabled())
 
+    def test_runtime_permissions_and_additive_recipe(self):
+        package = dict(path="hybrid.zip", engine_id="rvc-hybrid", version="1.16.0", error="",
+                       kind="engine", runtime_state="missing")
+        window, service = self.launcher_window(packages=[package])
+        current = dict(engine_id="rvc-hybrid", version="1.16.0", hybrid_cuda=True, hybrid_precision=True,
+                       hybrid_torch=True, hybrid_ov=False, hybrid_ort=True, hybrid_variant="torch-ort")
+        state = service.components.return_value
+        state.update(**current, engines=[current])
+        window._show_components(state)
+        window._update_controls()
+        checks = window.runtime_checks
+        self.assertFalse(window.permission_row.isHidden())
+        self.assertFalse(checks["ov"].isEnabled())
+        self.assertTrue(checks["ort"].isChecked())
+        checks["torch"].click()
+        self.assertEqual(gui.runtime_permissions(window.data_root, {"torch", "ort"}), {"ort"})
+        with patch.object(window, "_notify") as notice:
+            checks["ort"].click()
+            notice.assert_called_once()
+        self.assertTrue(checks["ort"].isChecked())
+        window._component_controls(False)
+        self.assertFalse(checks["torch"].isEnabled())
+        window._update_controls()
+        for lang in range(3):
+            window.language_combo.setCurrentIndex(lang)
+            self.qt.processEvents()
+            self.assertEqual(window.env_page.horizontalScrollBar().maximum(), 0)
+
+        def choose(dialog):
+            boxes = dialog.widget.findChildren(gui.CheckBox)
+            self.assertEqual(len(boxes), 4)
+            torch, gpu, ov, cpu = boxes
+            self.assertTrue(torch.isChecked())
+            torch.click()
+            self.assertFalse(dialog.yesButton.isEnabled())
+            cpu.click()
+            torch.click()
+            self.assertFalse(cpu.isChecked())
+            self.assertTrue(gpu.isChecked())
+            ov.click()
+            return True
+
+        with patch.object(gui.MessageBox, "exec", choose):
+            plan = {"hybrid_variants": list(gui.HYBRID_COMPONENTS), "variant": "torch-cuda"}
+            self.assertEqual(window._choose_hybrid_runtime(plan), "torch-all")
+        service.install.assert_not_called()
+
     def test_hybrid_profiles_only_apply_while_stopped_and_active(self):
         from scripts import downloads, engines
         profiles = ["cpu", "cpu-compact", "ort", "cuda", "npu-vec"]

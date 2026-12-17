@@ -2,7 +2,11 @@
 
 [日本語](README.md) · [简体中文](README.zh-CN.md) · English
 
-Change your voice live on Windows or try a voice with a WAV file first.
+How would you like your “Welcome home” to sound today?
+
+VCClient changes your voice in real time on Windows. Chat through your microphone, or try a few voices on the same little WAV clip and see which one feels like you.
+
+Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
 
 ![Live view showing audio devices, inference time and buffer history](docs/images/live-en.png)
 
@@ -33,34 +37,37 @@ Voice names and load readings are examples.
 
 </details>
 
-Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
+## Try a few words
 
-## Get started
-
-**For one Windows x64 PC, start with the Desktop ZIP.** Bring a voice model you have permission to use.
+On one Windows x64 PC, the **Desktop ZIP** gives you both Client and Server. Have a voice model you’re allowed to use handy.
 
 1. Choose [`voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.1.0-alpha.1/voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip) on the [Releases page](https://github.com/yomihime/voice-changer/releases), extract it and open `Start.bat`.
-2. Follow the setup guide in **Server** to prepare Python, uv, **RVC Hybrid** and the required weights. You choose when to start each download.
-3. Start the service. Import your model in **Client**, select your microphone and output device, then start conversion.
+2. In **Server → Components**, prepare Python, uv, **RVC Hybrid** and the required weights. You start each download yourself.
+3. Start the service. In **Client**, add your voice in Model Manager and choose your microphone and main output. Set your headphones as the monitor, turn the volume down a little and start conversion. Try saying “Welcome home.”
 
-For RVC v2 **PTH** files, install the [PTH converter](docs/windows-setup.en.md#pth) in Server → Components before starting the service. Skip this step for compatible ONNX files.
+**Using PTH with Alpha 1?** [Set up the PTH converter](docs/windows-setup.en.md#pth) before starting the service. You can skip this step for compatible ONNX files.
 
 [First setup](docs/windows-setup.en.md) · [Compare quality and speed](docs/development/voice-score.en.md) · [Updates](docs/desktop-updates.en.md)
 
+## A little less setup in the development build
+
+These features need **Hybrid 1.16 and matching Client and Server builds**. The Alpha 1 download above predates them.
+
+- **Open PTH directly.** With a compatible NVIDIA GPU, PyTorch CUDA alone can run a standard RVC v2 PTH voice. If you pick up an ONNX voice later, add ONNX Runtime or OpenVINO then.
+- **Unsure what to pick?** Leave [Compute](docs/hybrid.en.md#runtime) on Auto. Server decides which runtimes are available, and you choose in Client. Start with Quality, try Balanced if you hear gaps, then Performance if you need a little more headroom.
+
 ## Run voice conversion on a second PC
 
-You can run Client and Server on one PC. To free up resources for a game, [run Server on another PC on your LAN](docs/server-gui.en.md). Keep your microphone and headphones connected to your gaming PC.
+Want a little more room for your game? Leave your mic and headphones where they are and [run Server on a second PC on your LAN](docs/server-gui.en.md).
 
 ![Client sends microphone audio over HTTPS to the remote Host. The Worker converts it and the Host returns the result to Client for output and monitoring.](docs/images/lan-en.svg)
 
-Choose your voice and output device in [Client](https://github.com/yomihime/voice-changer-client). On the server, the Host manages connections and the Worker converts audio. With [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.en.md), [several clients can share one Worker](docs/server-gui.en.md#shared-lan). You can [update or roll back each engine](docs/desktop-updates.en.md) independently.
+With [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.en.md) and RVC, [up to five sessions can share a server](docs/server-gui.en.md#shared-lan). Each [Client](https://github.com/yomihime/voice-changer-client) can pick a voice, change pitch and clear its own buffer.
 
 ## Common settings
 
-- **Quality and speed**　Try CUDA Balanced on NVIDIA, or choose OpenVINO or CPU. [Compare engines](docs/development/voice-score.en.md)
-- **Models**　Engines share slots. Switch engines to use an unsupported voice. Hybrid 1.15.0 accepts Beatrice V2 rc.0 ZIP files and prefers OpenVINO CPU. To use integrated graphics, select your OpenVINO GPU in Compute. For the older independent engine, we recommend the faster [original VCClient](https://github.com/w-okada/voice-changer).
+- **Models**　Engines share slots. Switch engines to use an unsupported voice. Hybrid 1.15.0 and later accept Beatrice V2 rc.0 ZIP files and prefers OpenVINO CPU. To use integrated graphics, select your OpenVINO GPU in Compute. For the older independent engine, we recommend the faster [original VCClient](https://github.com/w-okada/voice-changer).
 - **Experimental devices**　Intel NPU and ROCm require a compatible setup. [See requirements](docs/hybrid-reference.md#experimental-devices)
-- **Sharing**　Each user can choose a different voice with Hybrid RVC. [Set up sharing](docs/server-gui.en.md#shared-lan)
 - **Appearance**　Both apps follow the system language and support Japanese, Simplified Chinese and English. Other languages default to Japanese. Each app saves your language, theme and accent color automatically.
 
 Maintained independently by yomihime, based on w-okada’s VCClient. [User guides](docs/README.en.md) · [Terms of use](README.md#利用規約) · [License](LICENSE)

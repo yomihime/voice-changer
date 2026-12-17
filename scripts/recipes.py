@@ -100,12 +100,14 @@ def _recipe(manifest, variant=None):
     return name, LOCK, CATALOG
 
 
-def _catalog(pins, catalog=None, *, excluded=None):
+def _catalog(pins, catalog=None, *, excluded=None, subset=False):
     result = {}
     for row in json.loads((catalog or CATALOG).read_bytes()):
         if row.keys() != {"filename", "size", "sha256"}:
             raise ValueError("Unexpected wheel recipe fields")
         pin = _pin(row["filename"])
+        if subset and pin not in pins:
+            continue
         # The Hybrid catalog contains both mutually exclusive ONNX Runtime builds.
         if catalog == HYBRID_CATALOG and pin[0] in ("onnxruntime", "onnxruntime-gpu") and pin not in pins:
             if excluded is not None:
@@ -173,8 +175,22 @@ def _selection(manifest, variant):
     pins = offline_tools.locked_hashes(trusted_lock)
     excluded = set()
     registered = _catalog(pins, catalog, excluded=excluded if variants else None)
-    if variant in ("ov-only", "ort-only", "cuda-only"):
-        omit = {"onnxruntime", "flatbuffers"} if variant == "ov-only" else {"openvino", "openvino-telemetry"}
+    if variants:
+        runtimes = offline.HYBRID_RUNTIMES[variant]
+        bundled = HYBRID_CATALOG.with_name("windows-hybrid-torch.lock")
+        if "torch-cuda" in variants:
+            extra = offline_tools.locked_hashes(bundled if bundled.is_file() else offline.ROOT / offline.HYBRID_TORCH_LOCK)
+            if "torch" in runtimes:
+                # The CUDA catalog already pins these exact Windows wheels.
+                registered.update(_catalog(extra, CATALOG, subset=True))
+                pins.update(extra)
+            else:
+                excluded.update(extra)
+        omit = set()
+        if "ort" not in runtimes:
+            omit.update(("onnxruntime", "onnxruntime-gpu", "flatbuffers"))
+        if "ov" not in runtimes:
+            omit.update(("openvino", "openvino-telemetry"))
         # A local wheelhouse can contain the complete set for several variants.
         for pin in [pin for pin in pins if pin[0] in omit]:
             excluded.add(pin)
@@ -196,6 +212,23 @@ def choices(engine, version):
     return list(groups.values())
 
 
+def _recommend_hybrid():
+    """Preselect only. Manual choices also work on a separate staging machine."""
+    if os.name != "nt":
+        return "ov-only"
+    import ctypes
+    try:
+        driver = ctypes.WinDLL("nvcuda.dll", winmode=0x800)
+        version, count = ctypes.c_int(), ctypes.c_int()
+        if (not driver.cuInit(0) and not driver.cuDriverGetVersion(ctypes.byref(version))
+                and version.value >= 13000 and not driver.cuDeviceGetCount(ctypes.byref(count))
+                and count.value > 0):
+            return "torch-cuda"
+    except (OSError, AttributeError):
+        pass
+    return "ov-only"
+
+
 def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
     transfer.check()
     manifest = source.manifest
@@ -211,7 +244,7 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
     if variant is not None and variant not in variants:
         raise ValueError("Select a supported variant of a Hybrid 1.3.0 or newer lightweight engine")
     if variants:
-        variant = variant or "cpu"
+        variant = variant or (_recommend_hybrid() if "torch-cuda" in variants else "cpu")
     pins, registered, excluded = _selection(manifest, variant)
     # A lock supplied explicitly by the operator only authorizes additional local files.
     if wheel_lock is not None:
@@ -431,7 +464,7 @@ def _metadata(source, wheels, variant=None):
     # A local override has a different trust root and must use a separate runtime.
     name, trusted_lock, catalog = _recipe(source.manifest, variant)
     trusted = _catalog(offline_tools.locked_hashes(trusted_lock), catalog)
-    if len(wheels) == len(trusted) and all(
+    if variant not in offline.HYBRID_TORCH_VARIANTS and len(wheels) == len(trusted) and all(
             row["sha256"] == trusted[row["name"], row["version"]]["sha256"] for row in wheels):
         lock = trusted_lock.read_bytes() if variant == "cuda" else source.metadata("payload/" + name, 4 * 1024**2)
     else:

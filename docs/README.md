@@ -3,7 +3,9 @@
 [ホーム](../README.md) · [简体中文](README.zh-CN.md) · [English](README.en.md)
 
 - [はじめてのセットアップ](windows-setup.md)
-- [声の選び方と音切れ対策](hybrid.md)
+- [PTH・ONNX・Beatrice の準備](windows-setup.md#pth)
+- [声とランタイムの選び方](hybrid.md#runtime) · [音切れ対策](hybrid.md#埋め込みモデルの選択)
+- [みんなで変声する](server-gui.md#shared-lan)
 - [サーバーの起動と LAN 接続](server-gui.md)
 - [アプリの追加と更新](desktop-updates.md)
 - [困ったとき・データの移行](faq.md)
@@ -34,7 +36,7 @@
 | `client/lib/` | 上流原版のブラウザ音声処理、通信、React hooks |
 | `native-server/` | Windows 用 C++ サーバー管理画面 |
 | `host/` | ローカル API、LAN 接続、セッション管理、Worker の監視と状態配信 |
-| `hybrid/` | 独立した Git サブモジュール。Hybrid Worker、ストリーム処理、ONNX モデルの推論 |
+| `hybrid/` | 独立した Git サブモジュール。Hybrid Worker、ストリーム処理、RVC v2 と Beatrice の推論 |
 | `server/` | VCC Worker、既存 API、音声処理、モデル管理、推論バックエンド |
 | `third_party/rvc/` | 固定した Official RVC の推論コード |
 | `scripts/`、ルートの Windows `.bat` | 現行のインストール・起動・検証・パッケージ作成 |
