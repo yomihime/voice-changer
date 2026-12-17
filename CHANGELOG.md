@@ -2,6 +2,16 @@
 
 [日本語ガイド](README.md) · [简体中文指南](README.zh-CN.md) · [English guide](README.en.md)
 
+## 未发布
+
+## v0.2.0-beta（Beta 1，2026-12-17）
+
+- 在支持的 NVIDIA 显卡上，Hybrid 1.16.0 可以用 PyTorch CUDA 直接运行标准 RVC v2 PTH。只用这条路径时可以省去 ONNX Runtime。
+- Client 可自动选择运行时，也可手动指定。切换失败时恢复之前的音色和参数。多路变声可以共享兼容的模型和计算资源。
+- Server 可按需组合安装依赖、限制可用运行时，并在清理运行环境前预览占用。AMD ROCm 和 Intel NPU 仍为实验性选项，未在对应硬件上验收。
+- 更新清单开始使用签名，保留 Legacy 和 Official 1.2.0 的原始下载。Windows 程序本身没有代码签名。
+- 从 Alpha 迁移时请解压到新目录，保留原目录，重新选择需要的环境并导入模型。请勿直接覆盖旧版或复制旧的更新缓存。
+
 ## v0.1.0-alpha.1（2026-12-17）
 
 首个 Windows x64 便携版，未签名。请解压到新目录，保留原有安装和设置。

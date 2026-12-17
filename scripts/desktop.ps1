@@ -354,7 +354,7 @@ try {
     if ($Action -eq 'Build') {
         if ($withNative) { Build-NativeClient }
         if ($withNative -or $withServer) { Complete-DesktopPackages }
-        if ($Desktop -and !$Alpha) {
+        if ($Desktop -and !$Alpha -and !$env:VC_DESKTOP_FEED) {
             # Keep StartClient and Desktop Center on the same path, preserving user settings.
             $dev = Join-Path $frontend 'build/native-x64'
             New-Item -ItemType Directory -Path $dev -Force | Out-Null

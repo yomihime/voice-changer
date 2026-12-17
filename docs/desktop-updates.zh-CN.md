@@ -26,7 +26,9 @@ Desktop 包含两端应用。引擎和依赖在 Server「组件」中按需安�
 
 [准备模型](windows-setup.zh-CN.md) · [音质与性能](development/voice-score.zh-CN.md) · [备份](faq.zh-CN.md)
 
-**关于开发版**　[Hybrid 1.16 的运行时选择](hybrid.zh-CN.md#runtime)需要配套的 Client 和 Server。Alpha 1 的界面还没有这个选项。
+**Beta 1**　[Hybrid 1.16 的运行时选择](hybrid.zh-CN.md#runtime)需要配套的 Client 和 Server。Alpha 1 的界面还没有这个选项。
+
+Beta 1 请解压到新目录。先保留 Alpha 里的模型和设置，等新版本正常变声后再整理旧目录。
 
 ## 引擎更新和回滚
 

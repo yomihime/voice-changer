@@ -1,4 +1,4 @@
-"""Local-only first Alpha verification. No publishing credentials."""
+"""Shared desktop archive checks and the historical Alpha entry point."""
 import argparse
 import json
 from pathlib import Path
@@ -30,7 +30,9 @@ def audit_zip(package):
         require(not set(parts).intersection({"..", ".git", ".venv", ".agent-workspace", "agents.md",
                                               "agents.override.md", "model_dir", "stored_setting.json",
                                               "recordings", "upload_dir", ".env", "__pycache__"})
-                and not re.search(r"\.(wav|mp3|pt|pth|onnx|index|pfx|key|whl|pyc)$", member, re.I),
+                and (not member.lower().endswith(".pem") or member == "_support/site-packages/certifi/cacert.pem"
+                     or member == "Server/_support/site-packages/certifi/cacert.pem")
+                and not re.search(r"\.(wav|mp3|pt|pth|onnx|index|pfx|key|dpapi|whl|pyc)$", member, re.I),
                 "Unexpected file " + member)
     return names
 
@@ -43,8 +45,15 @@ def verify(folder):
             and catalog["schema"] == 2 and catalog["sequence"] == 2, "Unexpected Alpha catalog")
     require(items.keys() == desktop.APP.keys() | desktop.ENGINE_PROFILES.keys(), "Incomplete catalog")
     require(items["rvc-hybrid"]["version"] == "1.15.0", "Unexpected Hybrid version")
-    combined = desktop.release_zip(desktop.BUNDLE, VERSION)
-    assets = {combined, desktop.INDEX} | {item["name"] for item in items.values()}
+    verify_archives(folder, catalog, VERSION, ASSETS, FEED, None, {})
+
+
+def verify_archives(folder, catalog, version, assets_url, feed, public_key, inherited):
+    items = catalog["components"]
+    published_at = catalog["publishedAt"]
+    sequence = catalog["sequence"]
+    combined = desktop.release_zip(desktop.BUNDLE, version)
+    assets = {combined, desktop.INDEX} | {item["name"] for k, item in items.items() if k not in inherited}
     require({p.name for p in folder.iterdir()} == assets | {"SHA256SUMS"}, "Release directory differs")
     lines = (folder / "SHA256SUMS").read_text(encoding="ascii").splitlines()
     expected = {name: desktop.sha((folder / name).read_bytes()) for name in assets}
@@ -53,10 +62,13 @@ def verify(folder):
     with zipfile.ZipFile(folder / combined) as bundle:
         members = {"Start.bat"}
         for key, item in items.items():
+            if key in inherited:
+                require(item == inherited[key], "Modified historical component: " + key)
+                continue
             name = item["name"]
             path = folder / name
-            require(item["publishedAt"] == published_at and item["url"] == ASSETS + name and item["sha256"] == expected[name]
-                    and item["size"] == path.stat().st_size and item["sequence"] == 2, name)
+            require(item["publishedAt"] == published_at and item["url"] == assets_url + name and item["sha256"] == expected[name]
+                    and item["size"] == path.stat().st_size and item["sequence"] == sequence, name)
             with zipfile.ZipFile(path) as package:
                 names = audit_zip(package)
                 if key in desktop.ENGINE_PROFILES:
@@ -69,8 +81,13 @@ def verify(folder):
                         require(engine.manifest["engine"] == key and engine.manifest["version"] == item["version"], key)
                     continue
                 record = json.loads(package.read("desktop-app.json"))
-                require(record["publishedAt"] == published_at and record["app"] == key and record["version"] == item["version"] == VERSION
-                        and record["unsignedAlpha"] is True and record["sequence"] == 2
+                if public_key is not None:
+                    record = desktop.verified_payload(record, public_key)
+                else:
+                    require(record["unsignedAlpha"] is True, key)
+                require(desktop.trust_config(public_key, feed) in package.read("update.exe"), "Updater trust mismatch")
+                require(record["publishedAt"] == published_at and record["app"] == key and record["version"] == item["version"] == version
+                        and record["sequence"] == sequence
                         and record["protocol"] == 1, key)
                 require(set(record["files"]) == names - {"desktop-app.json", ".desktop/app.lock", "packages/"}
                         and "update.exe" in record["files"], key)
@@ -89,7 +106,7 @@ def verify(folder):
                     require(bundle.read(full) == package.read(member), full)
                     members.add(full)
         require(audit_zip(bundle) == members, "Desktop contains unexpected files")
-    print("Verified six ZIPs, licenses, app manifests, engine payloads and checksums.")
+    print("Verified ZIPs, licenses, app manifests, engine payloads and checksums.")
 
 
 if __name__ == "__main__":

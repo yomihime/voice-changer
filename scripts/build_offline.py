@@ -407,7 +407,8 @@ def main():
         if args.target in {"official", "all"} or include_engines:
             sources = plugin_files(args.wheel_dir, lock, lock_digest, official=True)
             sums.write(build(args.output / OFFICIAL, sources, kind="engine", official=True))
-        if args.target in {"hybrid", "hybrid-cuda"} or include_engines or args.hybrid_wheel_dir:
+        if (args.target in {"hybrid", "hybrid-cuda"} or include_engines or args.hybrid_wheel_dir
+                or (args.target == "lightweight" and os.environ.get("VC_BUILD_HYBRID") == "1")):
             cuda = args.target == "hybrid-cuda"
             source = (args.hybrid_source or HYBRID_ROOT).resolve()
             if not (source / "VERSION").is_file():

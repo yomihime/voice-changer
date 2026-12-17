@@ -6,7 +6,7 @@ How would you like your “Welcome home” to sound today?
 
 VCClient changes your voice in real time on Windows. Chat through your microphone, or try a few voices on the same little WAV clip and see which one feels like you.
 
-Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
+Windows x64 · [v0.2.0-beta · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.2.0-beta)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
 
 ![Live view showing audio devices, inference time and buffer history](docs/images/live-en.png)
 
@@ -41,17 +41,17 @@ Voice names and load readings are examples.
 
 On one Windows x64 PC, the **Desktop ZIP** gives you both Client and Server. Have a voice model you’re allowed to use handy.
 
-1. Choose [`voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.1.0-alpha.1/voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip) on the [Releases page](https://github.com/yomihime/voice-changer/releases), extract it and open `Start.bat`.
+1. Choose [`voice-changer-desktop-0.2.0-beta-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.2.0-beta/voice-changer-desktop-0.2.0-beta-windows-x64.zip) on the [Releases page](https://github.com/yomihime/voice-changer/releases), extract it and open `Start.bat`.
 2. In **Server → Components**, prepare Python, uv, **RVC Hybrid** and the required weights. You start each download yourself.
 3. Start the service. In **Client**, add your voice in Model Manager and choose your microphone and main output. Set your headphones as the monitor, turn the volume down a little and start conversion. Try saying “Welcome home.”
 
-**Using PTH with Alpha 1?** [Set up the PTH converter](docs/windows-setup.en.md#pth) before starting the service. You can skip this step for compatible ONNX files.
+For a standard RVC v2 PTH voice on a compatible NVIDIA GPU, start with **PyTorch CUDA**.
 
 [First setup](docs/windows-setup.en.md) · [Compare quality and speed](docs/development/voice-score.en.md) · [Updates](docs/desktop-updates.en.md)
 
-## A little less setup in the development build
+## A little less setup in Beta 1
 
-These features need **Hybrid 1.16 and matching Client and Server builds**. The Alpha 1 download above predates them.
+[Beta 1 release notes](docs/development/beta1-notes.md#en) · Extract Beta 1 to a fresh folder. Keep your Alpha models and settings in place until the new installation works.
 
 - **Open PTH directly.** With a compatible NVIDIA GPU, PyTorch CUDA alone can run a standard RVC v2 PTH voice. If you pick up an ONNX voice later, add ONNX Runtime or OpenVINO then.
 - **Unsure what to pick?** Leave [Compute](docs/hybrid.en.md#runtime) on Auto. Server decides which runtimes are available, and you choose in Client. Start with Quality, try Balanced if you hear gaps, then Performance if you need a little more headroom.
