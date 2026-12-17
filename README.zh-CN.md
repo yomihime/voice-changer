@@ -6,7 +6,7 @@
 
 VCClient 是一款 Windows 实时变声工具。可以开着麦克风聊天，也可以拿同一小段 WAV 换几种音色听听，慢慢挑出最喜欢的那一个。
 
-Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1)　｜　[安装包选择](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md)
+Windows x64 · [v0.2.0-beta · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.2.0-beta)　｜　[安装包选择](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md)
 
 ![Client 实时变声界面，显示输入输出设备、推理耗时和缓冲曲线](docs/images/live-zh-CN.png)
 
@@ -41,11 +41,11 @@ Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice
 
 一台 Windows x64 电脑，下载 **Desktop ZIP** 就有 Client 和 Server 了。再准备一个你有权使用的音色模型，跟着下面三步试试吧。
 
-1. 从[发布页](https://github.com/yomihime/voice-changer/releases)选择 [`voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.1.0-alpha.1/voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip)，解压后打开 `Start.bat`。
+1. 从[发布页](https://github.com/yomihime/voice-changer/releases)选择 [`voice-changer-desktop-0.2.0-beta-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.2.0-beta/voice-changer-desktop-0.2.0-beta-windows-x64.zip)，解压后打开 `Start.bat`。
 2. 在 **Server** 的「组件」里准备 Python、uv、**RVC Hybrid** 和所需权重。所有下载都由你手动开始。
 3. 启动服务，在 **Client** 的「模型管理」里导入音色。选好麦克风和主输出，监听选耳机，音量调小一点。开始变声，试着说一句「欢迎回来」吧。
 
-**用 Alpha 1 导入 PTH** 时，记得先在 Server [准备 PTH 转换器](docs/windows-setup.zh-CN.md#pth)，再启动服务。手里是兼容的 ONNX 就可以跳过这一步。
+有兼容的 NVIDIA 显卡，想直接用标准 RVC v2 PTH 时，先选 **PyTorch CUDA** 就好。
 
 [首次配置](docs/windows-setup.zh-CN.md) · [音质与速度对比](docs/development/voice-score.zh-CN.md) · [更新方法](docs/desktop-updates.zh-CN.md)
 

@@ -4,7 +4,7 @@
 
 ## 未发布
 
-## v0.2.0-beta（Beta 1 候选）
+## v0.2.0-beta（Beta 1，2026-12-17）
 
 - 在支持的 NVIDIA 显卡上，Hybrid 1.16.0 可以用 PyTorch CUDA 直接运行标准 RVC v2 PTH。只用这条路径时可以省去 ONNX Runtime。
 - Client 可自动选择运行时，也可手动指定。切换失败时恢复之前的音色和参数。多路变声可以共享兼容的模型和计算资源。

@@ -8,7 +8,7 @@
 
 VCClient は Windows 用のリアルタイムボイスチェンジャーです。マイクでそのままおしゃべりしたり、短い WAV でいくつかの声を聴き比べたり。お気に入りの声を、ゆっくり探してみてね。
 
-Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.1.0-alpha.1)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
+Windows x64 · [v0.2.0-beta · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.2.0-beta)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
 
 ![Client で音声機器、推論時間、バッファーの推移を確認](docs/images/live-ja.png)
 
@@ -43,11 +43,11 @@ Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice
 
 Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server がそろっています。使いたい声のモデルは、利用が許可されているものをひとつ用意してくださいね。
 
-1. [配布ページ](https://github.com/yomihime/voice-changer/releases) の [`voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.1.0-alpha.1/voice-changer-desktop-0.1.0-alpha.1-windows-x64.zip) を展開し、`Start.bat` を開きます。
+1. [配布ページ](https://github.com/yomihime/voice-changer/releases) の [`voice-changer-desktop-0.2.0-beta-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.2.0-beta/voice-changer-desktop-0.2.0-beta-windows-x64.zip) を展開し、`Start.bat` を開きます。
 2. **Server** の「構成」で Python、uv、**RVC Hybrid** と必要な重みを準備します。必要なものを選んでから、手動でダウンロードしてください。
 3. サービスを起動し、**Client** の「モデル管理」で声を追加します。マイクと出力先を選んだら、モニターをヘッドホンにして、音量は小さめに。変声を始めて「おかえり」と言ってみてね。
 
-**Alpha 1 で PTH を使うとき**は、サービスの起動前に [PTH 変換の準備](docs/windows-setup.md#pth) を済ませます。対応する ONNX をお持ちなら、そのまま登録できます。
+対応する NVIDIA GPU で標準の RVC v2 PTH を使うなら、まず **PyTorch CUDA** を選んでね。
 
 [初回セットアップ](docs/windows-setup.md) · [音質と速度の比較](docs/development/voice-score.md) · [更新方法](docs/desktop-updates.md)
 

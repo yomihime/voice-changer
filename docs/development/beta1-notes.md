@@ -1,5 +1,7 @@
 # v0.2.0-beta · Beta 1
 
+[Windows x64 · Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v0.2.0-beta/voice-changer-desktop-0.2.0-beta-windows-x64.zip)
+
 [日本語](#ja) · [简体中文](#zh) · [English](#en)
 
 <a id="ja"></a>
