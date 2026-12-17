@@ -279,6 +279,10 @@ try {
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         if (($HybridOnly -or $OfficialOnly) -and $env:VC_DESKTOP_FEED -and !$WheelDir) {
             & "$PSScriptRoot/build-center.ps1" -OutputDirectory $output -Options @('--catalog-only')
+            if ($HybridOnly -and $env:VC_DESKTOP_VERIFY -eq '1') {
+                & "$root/.venv/Scripts/python.exe" -E -s -B -X utf8 "$PSScriptRoot/release.py" hybrid --previous $env:VC_DESKTOP_PREVIOUS --sequence $env:VC_DESKTOP_SEQUENCE --verify $output
+                if ($LASTEXITCODE) { throw 'Hybrid release audit failed.' }
+            }
         }
         exit $LASTEXITCODE
     }
@@ -364,7 +368,10 @@ try {
             (Get-VCFileSha256 $_.FullName) + '  ' + $_.Name
         }
         Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS') -Value $hashes -Encoding ASCII
-        if ($Alpha) {
+        if ($env:VC_DESKTOP_VERIFY -eq '1') {
+            & "$root/.venv/Scripts/python.exe" -E -s -B -X utf8 "$PSScriptRoot/release.py" $zipVersion --previous $env:VC_DESKTOP_PREVIOUS --sequence $env:VC_DESKTOP_SEQUENCE --verify $output
+            if ($LASTEXITCODE) { throw 'Signed release audit failed.' }
+        } elseif ($Alpha) {
             & "$root/.venv/Scripts/python.exe" -E -s -B "$PSScriptRoot/alpha.py" verify $output
             if ($LASTEXITCODE) { throw 'Alpha package audit failed.' }
         }

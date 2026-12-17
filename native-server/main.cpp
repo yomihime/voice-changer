@@ -12,7 +12,7 @@ void App::trayIcon(bool show) {
         icon.uID=1;
         icon.uFlags=NIF_ICON | NIF_MESSAGE | NIF_TIP;
         icon.uCallbackMessage=trayMessage;
-        icon.hIcon=smallIcon ? smallIcon : LoadIconW(nullptr,IDI_APPLICATION);
+        icon.hIcon=smallIcon ? smallIcon : largeIcon;
         wcscpy_s(icon.szTip,title);
         registered=notify(NIM_ADD,&icon)!=FALSE;
         if (!registered) retryTray=GetTickCount64()+5000;
@@ -619,7 +619,15 @@ int exercise(App& app, const fs::path& output) {
     if (!checkPreferences(app)) return 48;
     if(!product::version("10.0.0.1").empty() || !product::version("C:/user").empty() ||
        product::version("1.0.0-alpha.1")!="1.0.0-alpha.1") return 104;
-    if (fs::exists(app.cli.root / "scripts/server_gui/voice-changer.png") && (!app.smallIcon || !app.largeIcon))
+    auto instance=GetModuleHandleW(nullptr);
+    if (!FindResourceW(instance, MAKEINTRESOURCEW(1), RT_VERSION) ||
+        !FindResourceW(instance, MAKEINTRESOURCEW(IDI_VC_SERVER), RT_GROUP_ICON) ||
+        GetClassLongPtrW(app.win,GCLP_HICON)!=ULONG_PTR(LoadIconW(instance,MAKEINTRESOURCEW(IDI_VC_SERVER))) ||
+        !GetClassLongPtrW(app.win,GCLP_HICONSM) ||
+        !app.smallIcon || !app.largeIcon || app.icon.hIcon!=app.smallIcon ||
+        !SendMessageW(app.win,WM_GETICON,ICON_SMALL2,0) ||
+        SendMessageW(app.win,WM_GETICON,ICON_SMALL,0)!=LRESULT(app.smallIcon) ||
+        SendMessageW(app.win,WM_GETICON,ICON_BIG,0)!=LRESULT(app.largeIcon))
         return 10;
     app.cli.root = L"C:\\VoiceChanger";
     if (app.monitor || app.busy() || app.host.alive() ||
@@ -717,6 +725,61 @@ int exercise(App& app, const fs::path& output) {
         if (sample(0)!=idle) return 46;
         app.dpi=savedDpi;
     }
+    // Drive setup from local observations only. No downloads, commands, clipboard or Host.
+    {
+        App setup;
+        setup.win=app.win;
+        setup.test=true;
+        setup.notify=app.notify;
+        setup.page=Components;
+        if (setup.setupAction()!=PythonDownload) return 114;
+        setup.ready=setup.hostReady=true;
+        setup.doctor={{"component",Json::object()},{"uv_ready",false}};
+        if (setup.setupAction()!=Uv) return 115;
+        setup.packages=Json::array({{{"kind","runtime"},{"path","C:/test/runtime.zip"}},
+                                   {{"error","invalid"},{"path","C:/test/broken.zip"}}});
+        setup.doctor["uv_ready"]=true;
+        if (setup.setupAction()!=GetEngine) return 116;
+        setup.packages.push_back({{"path","C:/test/hybrid.zip"},{"runtime_state","available"}});
+        setup.doctor["uv_ready"]=false;
+        if (setup.setupAction()!=Install) return 117;
+        setup.packages.back()["runtime_state"]="recipe";
+        if (setup.setupAction()!=Uv) return 118;
+        setup.doctor["uv_ready"]=true;
+        setup.doctor["component"]={{"engine_id","rvc-hybrid"},{"version","1.16.0+private"},
+            {"hybrid_variant","torch-all"},{"runtime_mode","wheels"},{"resources",{"private.bin"}}};
+        setup.doctor["missing_resources"]={"private.bin"};
+        if (setup.setupAction()!=Weight) return 119;
+        setup.doctor["missing_resources"]=Json::array();
+        if (setup.setupAction()!=Toggle) return 120;
+        setup.draw({dc,96,0,{false}},900,600);
+        setup.action(GoPanel);
+        if (setup.page!=Panel || setup.busy() || setup.host.alive()) return 125;
+        setup.page=Components;
+        setup.net={{"proxy","http://private:8090"}};
+        setup.runtime=L"3.12.14-private";
+        setup.release.version="0.3.0-beta.1+private";
+        setup.retrySetup=Fetch;
+        setup.note(L"C:/private/config.txt",true);
+        auto report=setup.diagnostics();
+        if (report.find(L"private")!=Text::npos || report.find(L"0.3.0-beta.1")==Text::npos ||
+            report.find(L"Setup failure: dependencies")==Text::npos ||
+            report.find(L"Local runtime: torch-all")==Text::npos || report.find(L"Missing weights: 0")==Text::npos)
+            return 121;
+        for (int lang=0;lang<3;++lang) {
+            setup.language=lang;
+            setup.draw({dc,96,lang,{false}},900,600);
+            if (!setup.buttons.at(RetrySetup).enabled || !setup.buttons.at(CopyReport).enabled ||
+                setup.buttons.at(CopyReport).x+setup.buttons.at(CopyReport).w>setup.buttons.at(RetrySetup).x)
+                return 122;
+        }
+        setup.hostReady=false;
+        if (setup.setupAction()!=Refresh) return 123;
+        setup.retrySetup=Weight;
+        setup.doctor["component"]["resources"]=Json::array();
+        setup.draw({dc,96,0,{false}},900,600);
+        if (setup.buttons.count(RetrySetup)) return 124;
+    }
     Json broken;
     broken["version"]["runtime"]="3.12.14";
     broken["error"]="doctor: missing worker";
@@ -725,7 +788,7 @@ int exercise(App& app, const fs::path& output) {
         {{"engine_id","rvc-official"},{"active",false}}});
     app.showChecks(broken);
     app.layout({dc,96,0,{false}},900,600);
-    if (IsWindowEnabled(app.controls.at(Toggle))) return 21;
+    if (IsWindowEnabled(app.controls.at(Toggle)) || app.retrySetup!=Refresh) return 21;
     app.page=Components;
     app.layout({dc,96,0,{false}},900,600);
     for (auto id : {Install,SelectEngine,Rollback})
@@ -737,7 +800,7 @@ int exercise(App& app, const fs::path& output) {
     checks["doctor"]["component"] = hybrid;
     checks["engines"]["engines"] = Json::array({{{"engine_id","vcc"},{"active",false}},hybrid});
     app.showChecks(checks);
-    if (app.hasPolicy()) return 25;
+    if (app.hasPolicy() || app.retrySetup) return 25;
     for (int lang=0;lang<3;++lang) {
         app.language=lang;
         app.layout({dc,96,lang,{false}},900,600);
@@ -1086,13 +1149,16 @@ int mainWindow(HINSTANCE instance, int show) {
             app.inform(msg);
         });
     }
-    WNDCLASSW cls{};
+    WNDCLASSEXW cls{};
+    cls.cbSize=sizeof(cls);
     cls.hInstance=instance;
     cls.lpszClassName=L"VCNativeServer";
     cls.lpfnWndProc=procedure;
     cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-    cls.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
-    if (!RegisterClassW(&cls)) return 3;
+    cls.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(IDI_VC_SERVER));
+    cls.hIconSm=static_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_VC_SERVER),
+        IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));
+    if (!RegisterClassExW(&cls)) return 3;
     RECT area{};
     SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
     app.dpi=fitDpi(GetDpiForSystem(),area);

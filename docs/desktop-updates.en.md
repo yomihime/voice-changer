@@ -26,9 +26,9 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 
 [Prepare models](windows-setup.en.md) · [Compare quality and speed](development/voice-score.en.md) · [Backups](faq.en.md)
 
-**Beta 1 builds** need matching Client and Server apps for [Hybrid 1.16 runtime selection](hybrid.en.md#runtime). Alpha 1 doesn’t have this control.
+Beta 2 builds need matching Client and Server apps for [Hybrid 1.16 runtime selection](hybrid.en.md#runtime). Alpha 1 doesn’t have this control.
 
-Extract Beta 1 to a fresh folder. Keep your Alpha models and settings in place until the new installation works.
+On Beta 1, update each app separately. From Alpha, extract to a fresh folder and import your settings and models before first launch.
 
 ## Update or roll back an engine
 
@@ -43,3 +43,11 @@ Updates are manual. The update catalog does not expire, and you can keep using y
 Open ⓘ in Client or About in Server and select **Check for updates**. Use **Manage apps** to add the other app.
 
 Alpha is unsigned. Verify the source. SHA-256 detects file corruption but cannot authenticate the publisher. After downloading, close the target app and stop the service if updating Server. Apply the update when convenient. For offline updates, put the individual app ZIP and its matching `desktop.json` in the same folder.
+
+## Update channels and migration
+
+- **Update channel**　Choose Stable for official releases or Preview to include betas. Each app remembers its own choice. Switching channels never installs a download or downgrades your app. You can keep using your current version while waiting for the first stable release. If the Stable catalog predates a Preview catalog you already checked, the updater rejects it. Wait for a newer stable release.
+- **Import old data**　Extract the new ZIP to a separate folder. Stop the service and close both apps. Before the first launch, open `update.exe` in the new `Client` and `Server` folders in turn. Choose **Import old data** and select the matching folder from your own previous installation.
+- **Getting help**　Open the guide in the Client’s About window. In either app, **Copy diagnostics** puts a report on your clipboard for you to review before sharing.
+
+Import copies Client preferences, Server display settings and models. It skips existing settings files and occupied slots. Recordings and runtimes stay in the old folder. Set up the runtime on the new Server and check that you can change your voice before removing the old copy.

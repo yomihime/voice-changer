@@ -6,6 +6,7 @@ using System.Net;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using VoiceChanger;
 
 class CenterTransfer {
@@ -20,6 +21,84 @@ class CenterTransfer {
         catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
     static int Run(string[] args) {
+        if(args[0]=="--layout" || args[0]=="--channel") {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException+=(sender,e)=>{Console.Error.WriteLine(e.Exception);Environment.Exit(2);};
+            var center=typeof(Network).Assembly.GetType("VoiceChanger.Center");
+            var options=new Dictionary<string,string>{{"--action","manage"},{"--lang",args[1]}};
+            using(var form=(Form)Activator.CreateInstance(center,Directory.GetCurrentDirectory(),args[2],options)) {
+                const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                Func<string,Control> field=name=>(Control)center.GetField(name,flags).GetValue(form);
+                if(args[0]=="--layout") {
+                    var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(center.Assembly.Location);
+                    if(version.FileDescription!="Voice Changer Update" || version.ProductName!="Voice Changer" ||
+                       version.ProductVersion!="0.0.0-local" || form.Icon==null || form.Icon.Handle==IntPtr.Zero)
+                        throw new InvalidDataException("Missing updater identity or window icon");
+                    if(form.FormBorderStyle!=FormBorderStyle.None || field("apply").Enabled || !field("launch").Enabled)return 3;
+                    var route=(ComboBox)field("route");
+                    var proxy=(TextBox)field("proxy");
+                    var scale=center.GetMethod("ScaleWindow",flags);
+                    // Exercise the first-frame gate without showing a window on the user's desktop.
+                    if(form.Opacity!=0)return 8;
+                    bool ready=false;
+                    form.Shown+=delegate{ready=form.Opacity==1;};
+                    center.GetMethod("OnShown",flags).Invoke(form,new object[]{EventArgs.Empty});
+                    if(!ready)return 9;
+                    var painted=new HashSet<Control>();
+                    foreach(Control c in form.Controls)
+                        if(c is ComboBox)c.Paint+=(sender,e)=>painted.Add((Control)sender);
+                    foreach(int dpi in new[]{96,96,120,144,192,192,96}) {
+                        var area=Screen.PrimaryScreen.WorkingArea;
+                        if(dpi==192)area.Height=Math.Min(768,area.Height);
+                        scale.Invoke(form,new object[]{dpi,area});
+                        if(form.Width>area.Width || form.Height>area.Height)return 4;
+                        route.SelectedIndex=2;
+                        if(proxy.ReadOnly || !proxy.TabStop)return 5;
+                        foreach(Control c in form.Controls) {
+                            var handle=c.Handle;
+                            if(!form.ClientRectangle.Contains(c.Bounds) || c.Font.Height<=0)return 6;
+                        }
+                        painted.Clear();
+                        using(var image=new System.Drawing.Bitmap(form.Width,form.Height))
+                            form.DrawToBitmap(image,form.ClientRectangle);
+                        if(!painted.Contains(route) || !painted.Contains(field("targets")) ||
+                           !painted.Contains(field("channel")))return 10;
+                        route.SelectedIndex=1;
+                        if(!proxy.ReadOnly || proxy.TabStop)return 7;
+                    }
+                    return form.Visible?1:0;
+                }
+                var channel=(ComboBox)field("channel");
+                for(int i=3;i<args.Length;i++) {
+                    if(args[i]=="--inspect") {
+                        string cert64=args[++i];
+                        ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+                        ServicePointManager.ServerCertificateValidationCallback=(sender,cert,chain,errors)=>
+                            Convert.ToBase64String(cert.GetRawCertData())==cert64;
+                        ((ComboBox)field("route")).SelectedIndex=2;
+                        field("proxy").Text=args[++i];
+                        center.GetMethod("Check",flags).Invoke(form,null);
+                        while((bool)center.GetField("busy",flags).GetValue(form)) {
+                            Application.DoEvents();
+                            Thread.Sleep(10);
+                        }
+                    } else if(args[i]=="--catalog") {
+                        var bytes=File.ReadAllBytes(args[++i]);
+                        center.GetMethod("SaveCatalog",flags).Invoke(form,new object[]{bytes,true});
+                        center.GetMethod("ShowAvailability",flags).Invoke(form,null);
+                    } else channel.SelectedIndex=int.Parse(args[i]);
+                }
+                Console.OutputEncoding=new System.Text.UTF8Encoding(false);
+                Console.WriteLine(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new {
+                    channel=channel.SelectedIndex,enabled=channel.Enabled,
+                    feed=center.GetProperty("Feed",flags).GetValue(form,null),
+                    check=field("check").Enabled,download=field("download").Enabled,
+                    launch=field("launch").Enabled,status=field("status").Text,
+                    notes=field("notes").Text,info=field("info").Text,hint=field("channelHint").Text
+                }));
+                return form.Visible?1:0;
+            }
+        }
         if(args[0]=="--engines") {
             var center=typeof(Network).Assembly.GetType("VoiceChanger.Center");
             var options=new Dictionary<string,string>{{"--action","engines"},{"--lang",args[1]}};

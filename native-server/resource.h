@@ -1,0 +1,1 @@
+#define IDI_VC_SERVER 101

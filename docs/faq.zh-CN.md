@@ -11,13 +11,15 @@
 
 ## 断音、爆音或延迟累积
 
+**从开口起就有延迟**　使用 Hybrid 单独运行 RVC 时，试试在「模型设置」把「音频分块」调到 120 ms，按 F6 应用。如果声音稳定，还可以试试 80 ms。额外推理使用已经采集的历史音频，设置 5 秒不需要额外等待 5 秒。
+
 断音时先将分块调大一档。RTF 持续高于 1 说明推理跟不上实时输入，试试更轻的档位，或减少同时变声的人数。等到说话间隙再按 F7 清理积压的缓冲。出现削波失真时先降低输入和输出增益。
 
 <a id="runtime"></a>
 ## 模型、设备或连接不可用
 
-- **PTH 导入失败**　在 Server 所在的电脑上导入。使用 Alpha 1 或需要 ONNX 副本时，先检查 [PTH 转换器](windows-setup.zh-CN.md#pth)。开发版的 PyTorch CUDA 可以直接读取兼容的 PTH。
-- **找不到运行时，或选项是灰色的**　选择栏需要 Hybrid 1.16 和配套的开发版应用。确认 Server 已[安装并允许使用](server-gui.zh-CN.md#runtime)，再到 Client 按 F5。只有 PyTorch CUDA 时，还不能用 ONNX 音色。
+- **PTH 导入失败**　在 Server 所在的电脑上导入。使用 Alpha 1 或需要 ONNX 副本时，先检查 [PTH 转换器](windows-setup.zh-CN.md#pth)。PyTorch CUDA 可以直接读取兼容的 PTH。
+- **找不到运行时，或选项是灰色的**　选择栏需要 Hybrid 1.16 和配套的应用。确认 Server 已[安装并允许使用](server-gui.zh-CN.md#runtime)，再到 Client 按 F5。只有 PyTorch CUDA 时，还不能用 ONNX 音色。
 - **共享时换不了音色**　大家还在说话时，服务可能暂时无法加载新音色或新设置。等其他人结束变声再试一次吧。
 - **没有 CUDA 选项**　停止服务，在 Server「组件」检查 Hybrid 的 CUDA 依赖。在「推理策略」中允许需要的阶段使用 CUDA，重启服务后在 Client 按 F5。
 - **另一台电脑连不上**　核对[局域网地址、端口和配对信息](server-gui.zh-CN.md)。服务重启后使用新的配对信息，多人使用还需重新开启「局域网共享」。

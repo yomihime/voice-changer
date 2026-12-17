@@ -1,0 +1,30 @@
+#include "resource.h"
+#include <winver.h>
+
+// Multi-resolution Windows icon from scripts/server_gui/voice-changer.png.
+IDI_VC_SERVER ICON "@CMAKE_CURRENT_SOURCE_DIR@/server.ico"
+
+// The process group can be displayed independently of the top-level window.
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @server_version_numbers@
+PRODUCTVERSION @server_version_numbers@
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Voice Changer Server"
+            VALUE "FileVersion", "@server_version@"
+            VALUE "InternalName", "VoiceChangerServer"
+            VALUE "OriginalFilename", "VoiceChangerServer.exe"
+            VALUE "ProductName", "Voice Changer"
+            VALUE "ProductVersion", "@server_version@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

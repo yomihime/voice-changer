@@ -62,9 +62,8 @@ inline void App::draw(Surface s, int width, int height) {
     bool missing = !ready || repairing;
     const bool needsUv = ready && get(doctor,"uv_ready")==false;
     const bool pthReady = get(doctor,"pth_export")==true;
-    const bool needsEngine = field(comp,"version").empty();
-    const bool needsWeights = !get(doctor,"missing_resources").empty();
-    const bool guide = !live && !host.alive() && (!ready || needsEngine || needsWeights);
+    const int next=setupAction();
+    const bool guide = !live && !host.alive() && next!=Toggle && next!=Refresh;
     if (page == Panel) {
         card(84,147);
         s.box(x+23,107,52,52,p.tint,14);
@@ -98,12 +97,12 @@ inline void App::draw(Surface s, int width, int height) {
              tr(L"在客户端选择模型、设备和音频路由。",L"モデルと音声デバイスはクライアントで選択します。",L"Choose models and audio devices in the client."));
         }
         if (guide) {
-            int step = !ready || (needsEngine && needsUv) ? 0 : needsEngine ? 1 : 2;
+            int step = next==PythonDownload || next==Uv ? 0 : next==Weight ? 2 : 1;
             card(247,161);
             heading(259,tr(L"初次设置",L"初期設定",L"Getting started"));
             const Text steps[] = {
-                tr(L"配置 Python 和 uv",L"Python と uv を用意",L"Set up Python and uv"),
-                tr(L"获取引擎并安装依赖",L"エンジンと依存関係を導入",L"Get an engine and install dependencies"),
+                tr(L"配置 Python，按需安装 uv",L"Python と必要に応じて uv を用意",L"Set up Python and, if needed, uv"),
+                tr(L"选择引擎 ZIP 和推理依赖",L"エンジンの ZIP と実行環境を選択",L"Choose an engine ZIP and inference runtime"),
                 tr(L"补齐权重并启动服务",L"重みを取得して起動",L"Get weights and start the service"),
                 tr(L"在客户端导入模型，选择设备并开始变声",L"クライアントでモデルと機器を選んで変換",L"Import a model and start conversion in Client")
             };
@@ -114,10 +113,12 @@ inline void App::draw(Surface s, int width, int height) {
                 s.label(x+54,y,w-76,25,steps[i],i==step?p.ink:p.muted,15,i==step?600:400);
             }
             card(424,bottom-424);
-            heading(440,!ready?name(PythonDownload):step==0?name(Uv):step==1?name(GetEngine):name(Weight),w-213);
-            desc(477,step==0?tr(L"也可以选择本机环境。",L"既存の環境も選択できます。",L"You can also use local files."):
-                 step==1?tr(L"建议从 RVC Hybrid 开始。",L"まずは RVC Hybrid がおすすめです。",L"We recommend RVC Hybrid."):
-                 tr(L"仅在确认后下载所需文件。",L"確認後に必要なものだけ取得します。",L"Downloads start only after confirmation."),w-213);
+            heading(440,name(next),w-213);
+            desc(477,next==PythonDownload?tr(L"确认后下载，也可指定本机 Python。",L"確認後に取得します。既存の Python も選べます。",L"Confirm the download or choose a local Python."):
+                 next==Uv?tr(L"安装依赖需要 uv，可下载或导入。",L"依存関係の導入に使う uv を取得またはインポート。",L"Download or import uv to install dependencies."):
+                 next==GetEngine?tr(L"推荐 Hybrid。下载后返回组件页安装 ZIP。",L"Hybrid がおすすめです。取得後に「ZIP から導入」へ。",L"Try Hybrid. After downloading, choose Install ZIP."):
+                 next==Install?tr(L"已找到 ZIP。选择后确认依赖和下载量。",L"ZIP が見つかりました。依存関係と取得量を確認。",L"ZIP found. Review dependencies and download size."):
+                 tr(L"补齐缺少的权重后，返回此处启动服务。",L"不足する重みを追加し、ここに戻って起動します。",L"Add missing weights, then return here to start."),w-213);
             button(GoComponents,x+w-174,451,151,Primary,!busy(),name(Components));
         } else {
         card(247,161);
@@ -161,25 +162,32 @@ inline void App::draw(Surface s, int width, int height) {
         button(Refresh,x+w-169,97,148,Outline,!busy());
         if (missing) {
             desc(126,L"Astral   ·   3.12.14   ·   21.98 MB",w-205);
-            button(PythonFile,x+20,160,151,Primary,!locked());
+            button(PythonFile,x+20,160,151,Outline,!locked());
             button(PythonLocal,x+181,160,147,Outline,!locked());
-            button(PythonDownload,x+338,160,151,Outline,!locked());
+            button(PythonDownload,x+338,160,151,Primary,!locked());
             button(Network,x+w-139,160,118,Soft,!busy(),name(Settings));
         } else {
-            desc(130,needsUv?tr(L"安装依赖或 PTH 转换器前，请先配置 uv。",L"依存関係や PTH 変換の導入には uv が必要です。",
-                               L"Set up uv before installing dependencies or PTH conversion."):field(doctor,"runtime"),w-201);
+            desc(130,!hostReady?tr(L"检查失败。查看日志后重试，或回退引擎。",L"確認に失敗。ログを確認し、再試行または復元してください。",
+                                 L"Check failed. See Logs, retry or roll back the engine."):
+                needsUv?tr(L"安装依赖或 PTH 转换器前，请先配置 uv。",L"依存関係や PTH 変換の導入には uv が必要です。",
+                            L"Set up uv before installing dependencies or PTH conversion."):
+                get(doctor,"uv_ready")==true?tr(L"uv 已安装，可管理依赖。",L"uv 導入済み。依存関係を管理できます。",L"uv installed. Dependencies can be managed."):
+                tr(L"uv 状态未知",L"uv の状態は不明です",L"uv status unknown"),w-201);
             button(Repair,x+20,164,144,Outline,!locked(),tr(L"修复 Python",L"Python を修復",L"Repair Python"));
-            button(Uv,x+173,164,133,needsUv?Primary:Outline,available);
+            button(Uv,x+173,164,133,next==Uv?Primary:Outline,available);
             button(Converter,x+316,164,163,pthReady?Soft:Outline,available && !pthReady && !needsUv,
                    pthReady?L"PTH → ONNX  ✓":name(Converter));
             button(Folder,x+w-169,164,148,Outline,!busy());
         }
         card(230,180);
         heading(245,engine,w-365);
-        button(Install,x+w-327,244,148,Primary,available);
-        button(GetEngine,x+w-169,244,148,Outline,!busy());
-        desc(279,engines.empty()?tr(L"可安装 VCC、RVC Official 或 RVC Hybrid。",L"VCC、RVC Official、RVC Hybrid に対応しています。",
-                                     L"Install VCC, RVC Official or RVC Hybrid."):
+        button(Install,x+w-327,244,148,next==Install?Primary:Outline,available);
+        button(GetEngine,x+w-169,244,148,next==GetEngine?Primary:Outline,!busy());
+        desc(279,next==Install?tr(L"已找到本地 ZIP。选择安装包后可查看依赖。",L"ローカル ZIP が見つかりました。選択後に依存関係を確認できます。",
+                                   L"Local ZIP found. Select the package to review dependencies."):
+             engines.empty()?tr(L"推荐 Hybrid。在线下载后，点击「检查组件」再安装 ZIP。",
+                                L"Hybrid がおすすめです。取得後に「構成を確認」→「ZIP から導入」へ。",
+                                L"Try Hybrid. After downloading, click Check setup, then Install ZIP."):
              tr(L"已安装",L"導入済み",L"Installed")+L"    "+rows(engines));
         int bw = (w-71)/4;
         button(Fetch,x+20,312,bw,Soft,available);
@@ -199,9 +207,9 @@ inline void App::draw(Surface s, int width, int height) {
         card(424,bottom-424);
         heading(436,tr(L"权重与离线迁移",L"重みとオフライン移行",L"Weights and offline transfer"),w-210);
         button(Storage,x+w-169,432,148,Soft,available);
-        const bool missingWeights=hybrid && !get(doctor,"missing_resources").empty();
-        button(Weight,x+20,475,149,missingWeights?Soft:Outline,available && !get(comp,"resources").empty(),
-               missingWeights?tr(L"补齐权重",L"重みを追加",L"Add weights"):name(Weight));
+        button(Weight,x+20,475,149,next==Weight?Primary:Outline,available && !get(comp,"resources").empty());
+        if (next==Toggle && available)
+            button(GoPanel,x+179,475,147,Primary,true,tr(L"返回服务面板",L"サーバー画面へ",L"Back to server"));
         button(Import,x+w-326,475,147,Outline,available);
         button(Export,x+w-169,475,148,Outline,available && !engines.empty());
         if (bottom >= 560) desc(524,tr(L"离线包不包含个人模型和设置。",L"個人のモデルと設定は含まれません。",L"Bundles exclude personal models and settings."));
@@ -325,6 +333,7 @@ inline void App::draw(Surface s, int width, int height) {
         if (page == Logs) {
             button(ShowActions,x+20,101,142,readHostLog ? Outline : Soft);
             button(ShowHostLog,x+172,101,142,readHostLog ? Soft : Outline);
+            button(CopyReport,x+324,101,w-508,Soft);
             button(Folder,x+w-174,101,152);
         } else {
             s.box(x+18,99,w-36,77,p.nav,12);
@@ -372,6 +381,13 @@ inline void App::draw(Surface s, int width, int height) {
         const int offset=int((w-w/4)*(1.-std::cos(double(GetTickCount64())/740.))*.5);
         s.box(x+offset,height-61,w/4,4,p.accent,2);
         s.label(x,height-54,w,42,startupStage()+L" …",p.accent,14,600);
+        return;
+    }
+    if (page==Components && retrySetup && !locked() && buttons.count(retrySetup) && buttons.at(retrySetup).enabled) {
+        s.label(x,height-54,w-345,42,failed?name(retrySetup)+tr(L"失败，检查设置或日志。",L"に失敗。設定・ログを確認。",
+                    L" failed. See Settings or Logs."):message,failed?p.red:p.muted,14,500);
+        button(CopyReport,x+w-335,height-54,160,HeaderAction);
+        button(RetrySetup,x+w-165,height-54,165,HeaderAction,true,tr(L"重新选择并重试",L"再確認して再試行",L"Review and retry"));
         return;
     }
     s.label(x,height-54,w-(cancelable ? 111 : 0),42,(busy() ? L"…  " : L"") + message + progress,

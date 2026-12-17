@@ -8,7 +8,7 @@
 
 VCClient は Windows 用のリアルタイムボイスチェンジャーです。マイクでそのままおしゃべりしたり、短い WAV でいくつかの声を聴き比べたり。お気に入りの声を、ゆっくり探してみてね。
 
-Windows x64 · [v0.2.0-beta · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.2.0-beta)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
+Windows x64 · [v0.3.0-beta · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.3.0-beta)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
 
 ![Client で音声機器、推論時間、バッファーの推移を確認](docs/images/live-ja.png)
 
@@ -43,7 +43,7 @@ Windows x64 · [v0.2.0-beta · Pre-release](https://github.com/yomihime/voice-ch
 
 Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server がそろっています。使いたい声のモデルは、利用が許可されているものをひとつ用意してくださいね。
 
-1. [配布ページ](https://github.com/yomihime/voice-changer/releases) の [`voice-changer-desktop-0.2.0-beta-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.2.0-beta/voice-changer-desktop-0.2.0-beta-windows-x64.zip) を展開し、`Start.bat` を開きます。
+1. [配布ページ](https://github.com/yomihime/voice-changer/releases) の [`voice-changer-desktop-0.3.0-beta-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.3.0-beta/voice-changer-desktop-0.3.0-beta-windows-x64.zip) を展開し、`Start.bat` を開きます。
 2. **Server** の「構成」で Python、uv、**RVC Hybrid** と必要な重みを準備します。必要なものを選んでから、手動でダウンロードしてください。
 3. サービスを起動し、**Client** の「モデル管理」で声を追加します。マイクと出力先を選んだら、モニターをヘッドホンにして、音量は小さめに。変声を始めて「おかえり」と言ってみてね。
 
@@ -51,9 +51,11 @@ Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server が�
 
 [初回セットアップ](docs/windows-setup.md) · [音質と速度の比較](docs/development/voice-score.md) · [更新方法](docs/desktop-updates.md)
 
-## Beta 1 で、もう少し手軽に
+## Beta 2 で、声をもっと心地よく
 
-[Beta 1 の変更点](docs/development/beta1-notes.md#ja) · Beta 1 は新しいフォルダーに展開してね。Alpha のモデルや設定は、移行が済むまで元のフォルダーに残してください。
+[Beta 2 の変更点](docs/development/beta2-notes.md#ja) · Beta 1 をお使いなら、Client と Server をそれぞれ更新してね。
+
+- モデル画像を見ながら声を選べます。マイクの雑音が気になるときは、対応する NVIDIA GPU で「音声処理」から AFX を追加できます。まずは入力だけで試してね。
 
 - **PTH をそのまま。** 対応する NVIDIA GPU なら、標準の RVC v2 PTH は PyTorch CUDA だけで変声できます。ONNX の声も使いたくなったら、ONNX Runtime か OpenVINO を追加すれば大丈夫です。
 - **迷ったら「自動」で。** Server で使えるものを決めて、Client の[推論設定](docs/hybrid.md#runtime)で選びます。まずは「高品質」で聴いてみてね。音が途切れたら「バランス」、もう少し軽くしたいときは「高速」も試せます。

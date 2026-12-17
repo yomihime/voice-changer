@@ -40,12 +40,25 @@ void checkPeer(const fs::path& base) {
     App client(true,base/"Client"),server(false,base/"Server");
     assert(server.peer()==Peer::Missing && client.peer()==Peer::Missing);
     assert(!client.launch(L"check",2));
+    CenterLaunch pending;
+    auto finish=[&] {
+        for(int i=0;i<300;++i) {
+            if(auto ok=pending.poll()) return *ok;
+            Sleep(10);
+        }
+        throw std::runtime_error("No first-frame acknowledgement");
+    };
+    assert(pending.begin(true,L"check",2,0,{},client.root));
+    assert(!finish() && !pending.active());
     const auto c=client.root/"VoiceChangerNative.exe",s=server.root/"VoiceChangerServer.exe";
     image(c);
     image(s);
     assert(server.peer()==Peer::Incomplete && client.peer()==Peer::Incomplete);
     image(client.center);
     image(server.center);
+    assert(pending.begin(false,L"manage",0,0,{},server.root));
+    assert(pending.active() && !pending.begin(false,L"manage",0,0,{},server.root));
+    assert(finish() && !pending.active() && file(server.root/"shown"));
     assert(server.peer()==Peer::Incomplete && client.peer()==Peer::Incomplete);
     put(client.root/"licenses/VoiceChangerNative/THIRD-PARTY-NOTICES.txt");
     for(auto name:{"scripts/offline.py","scripts/native-setup.ps1","host/__main__.py","scripts/vcctl.py"}) put(server.root/name);
@@ -123,6 +136,14 @@ void checkSource(const fs::path& base) {
 
 int wmain(int argc,wchar_t** argv) {
     if(argc>1) {
+        if(argc==11 && std::wstring(argv[6])==L"manage" && std::wstring(argv[9])==L"--ready-event") {
+            HANDLE ready=OpenEventW(EVENT_MODIFY_STATE,FALSE,argv[10]);
+            if(!ready)return 3;
+            put(fs::current_path()/"shown");
+            SetEvent(ready);
+            CloseHandle(ready);
+            return 0;
+        }
         if(argc!=13 || std::wstring(argv[1])!=L"--app" || std::wstring(argv[2])!=L"server" ||
            std::wstring(argv[3])!=L"--root" || fs::path(argv[4])!=fs::current_path() ||
            std::wstring(argv[5])!=L"--action" || std::wstring(argv[6])!=L"open" ||

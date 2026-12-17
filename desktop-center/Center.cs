@@ -42,7 +42,6 @@ namespace VoiceChanger {
         [STAThread] static int Main(string[] args) {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
             var opts=new Dictionary<string,string>();
             try {
                 for(int i=0;i<args.Length;i+=2) opts.Add(args[i],args[i+1]);
@@ -96,24 +95,68 @@ namespace VoiceChanger {
         }
     }
 
-    sealed class Center : Form {
+    sealed partial class Center : Form {
         readonly string app,peer,root,source,lang,action,dataDir;
         readonly int port;
-        readonly ComboBox targets=new ComboBox(),route=new ComboBox();
-        readonly TextBox proxy=new TextBox();
-        readonly Label info=new Label(),status=new Label(),detail=new Label();
-        readonly ProgressBar progress=new ProgressBar();
+        readonly Choice targets=new Choice(),route=new Choice(),channel=new Choice();
+        readonly TextBox proxy=new TextBox(),notes=new TextBox();
+        readonly Label info,status,detail,channelHint;
+        readonly Meter progress=new Meter();
         readonly List<Control> busyControls=new List<Control>();
         readonly Button stop,apply,download,check,launch,save;
         CancellationTokenSource cancel;
         Index catalog;
         byte[] raw;
         string ready,readyIndex,readyId,readyDir,readyHash;
-        bool busy;
+        bool busy,onlineCatalog,newerInstalled;
         string T(string zh,string ja,string en) {return lang=="zh"?zh:lang=="ja"?ja:en;}
         static string Option(Dictionary<string,string> opts,string k,string def="") {return opts.ContainsKey(k)?opts[k]:def;}
         string[] componentIds;
         string Target {get{return componentIds[targets.SelectedIndex];}}
+        string ChannelFile {get{return Install.Child(root,".desktop/channel.txt");}}
+        string Feed {
+            get {
+                if(!Catalog.HasChannels)return Catalog.Key.feed;
+                return channel.SelectedIndex==0?Catalog.Stable:channel.SelectedIndex==1?Catalog.Preview:"";
+            }
+        }
+        void LoadChannel() {
+            channel.DropDownStyle=ComboBoxStyle.DropDownList;
+            channel.AccessibleName=T("更新渠道","更新チャンネル","Update channel");
+            if(!Catalog.HasChannels) {
+                channel.Items.Add(Feed==""?T("本地开发版 · 离线","開発版 · オフライン","Local build · Offline"):
+                    Catalog.Key.unsignedAlpha?"Alpha":T("固定更新源","固定の配布元","Fixed feed"));
+                channel.SelectedIndex=0;
+                return;
+            }
+            channel.Items.AddRange(new[]{"Stable","Preview"});
+            try {
+                var file=ChannelFile;
+                var saved=File.Exists(file)?Encoding.UTF8.GetString(Catalog.Manifest(file)):
+                    Catalog.Key.feed==Catalog.Stable?"stable":"preview";
+                channel.SelectedIndex=Array.IndexOf(new[]{"stable","preview"},saved);
+            } catch(Exception) {channel.SelectedIndex=-1;}
+            channel.SelectedIndexChanged+=delegate {
+                if(channel.SelectedIndex<0)return;
+                ClearCatalog();
+                try {
+                    Install.Text(ChannelFile,channel.SelectedIndex==0?"stable":"preview");
+                    Status(T("已保存渠道。请手动检查更新。","保存しました。「更新の確認」を選んでください。","Channel saved. Select Check updates to refresh."));
+                } catch(Exception ex) {
+                    channel.SelectedIndex=-1;
+                    Status(ErrorMessage(ex),true);
+                }
+                RefreshState();
+            };
+        }
+        string ChannelDescription() {
+            if(!Catalog.HasChannels)
+                return Feed==""?T("请导入与 desktop.json 配套的离线 ZIP。","desktop.json と同じ場所にある ZIP を選択してください。","Import an offline ZIP alongside desktop.json."):
+                    Catalog.Key.unsignedAlpha?T("请将签名版解压到新目录，保留 Alpha。","署名版は別の場所に展開し、Alpha を残してください。","Keep Alpha. Extract the signed desktop ZIP to a new folder."):Feed;
+            if(Feed=="")return T("无法读取更新渠道，请重新选择。","更新チャンネルを読み込めません。選び直してください。","Cannot read update channel. Select it again.");
+            return Feed==Catalog.Stable?T("更新渠道 · 仅正式版","更新チャンネル · 正式版のみ","Update channel · Stable releases only"):
+                T("更新渠道 · 正式版和预览版","更新チャンネル · 正式版とプレビュー版","Update channel · Stable and preview releases");
+        }
         sealed class Registry {
             public Engine current {get;set;}
             public Dictionary<string,Registry> inactive {get;set;}
@@ -211,25 +254,22 @@ namespace VoiceChanger {
                 if(peer=="client" && port>0 && port<=65535) args="--port "+port;
                 Start(exe,args);
                 return true;
-            } catch(Exception ex) {Status(ex.Message,true);return false;}
+            } catch(Exception ex) {Status(ErrorMessage(ex),true);return false;}
         }
-        Label LabelAt(string text,int x,int y,int w,int h,float size=10,bool bold=false) {
-            var l=new Label{Text=text,Location=new Point(x,y),Size=new Size(w,h),AutoEllipsis=true,
-               Font=new Font(Font.FontFamily,size,bold?FontStyle.Bold:FontStyle.Regular),UseMnemonic=false};
-            Controls.Add(l);return l;
-        }
-        Button ButtonAt(string text,int x,int y,int w,Action handler,bool primary=false,bool lockBusy=true) {
-            var b=new Button{Text=text,Location=new Point(x,y),Size=new Size(w,38),
-                FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,BackColor=primary?Color.FromArgb(21,106,141):Color.White,
-                ForeColor=primary?Color.White:ForeColor};
-            b.FlatAppearance.BorderSize=0;
-            b.Click+=delegate{try {handler();} catch(Exception ex) {Status(ex.Message,true);}};
-            Controls.Add(b);
-            if(lockBusy) busyControls.Add(b);
-            return b;
+        string ErrorMessage(Exception ex) {
+            var missing=ex as FileNotFoundException;
+            if(missing!=null && missing.FileName==Catalog.Stable)
+                return T("暂未找到正式版更新清单。可继续使用当前版本，或选择 Preview。",
+                         "正式版の一覧が見つかりません。現在の版を使うか、Preview を選択してください。",
+                         "No Stable catalog found. Keep your current version or select Preview.");
+            if(ex is AlphaMigrationException)
+                return T("请保留 Alpha 目录，将签名版解压到新目录，并使用新版更新清单。",
+                         "Alpha のフォルダーを残し、署名版を別の場所に展開して新しい更新一覧を使ってください。",
+                         "Keep Alpha. Extract the signed ZIP to a new folder and use its update list.");
+            return ex.Message;
         }
         void Status(string message,bool error=false) {
-            status.Text=message;status.ForeColor=error?Color.FromArgb(171,57,39):ForeColor;
+            status.Text=message;status.ForeColor=error?colors.Error:colors.Ink;
         }
         public Center(string path,string id,Dictionary<string,string> opts) {
             app=id;root=path;peer=id=="client"?"server":"client";
@@ -242,40 +282,76 @@ namespace VoiceChanger {
             if(dataDir!="") dataDir=Program.Local(dataDir);
             int.TryParse(Option(opts,"--port"),out port);
             if(source!="") source=Program.Local(source);
-            Text="Voice Changer   /   "+T("组件中心","コンポーネント","Components");
-            AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-            Font=new Font("Segoe UI",10);ForeColor=Color.FromArgb(26,55,78);
-            BackColor=Color.FromArgb(241,246,250);ClientSize=new Size(680,486);
-            MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedSingle;StartPosition=FormStartPosition.CenterScreen;
-            LabelAt(T("组件与更新","コンポーネントと更新","Components and updates"),24,20,433,40,17,true);
-            launch=ButtonAt(T("打开 ","開く  ","Open ")+Install.Display(peer),478,19,176,()=>{if(OpenPeer() && !busy) Close();},true,false);
-            if(Catalog.Key.unsignedAlpha)Text+=" · "+T("未签名 Alpha","未署名 Alpha","Unsigned Alpha");
-            targets.DropDownStyle=ComboBoxStyle.DropDownList;
+            SetupWindow();
+            if(source=="" && !Catalog.Key.unsignedAlpha && File.Exists(Path.Combine(root,Install.Meta)))
+                ButtonAt(T("从旧版迁移","旧版から移行","Import old data"),322,13,138,Migrate,Kind.Launch);
+            launch=ButtonAt(T("打开 ","開く  ","Open ")+Install.Display(peer),470,13,136,()=>{if(OpenPeer() && !busy) Close();},Kind.Launch,false);
+            CaptionButtons();
             componentIds=new[]{peer,app,"rvc-hybrid","vcc","rvc-official"};
             targets.Items.AddRange(new[]{Install.Display(peer),Install.Display(app),"RVC Hybrid","VCC · Legacy","RVC Official"});
-            targets.SetBounds(26,82,204,34);Controls.Add(targets);
-            info=LabelAt("",246,82,408,32,11,true);
-            detail=LabelAt("",26,124,626,47);
-            route.DropDownStyle=ComboBoxStyle.DropDownList;
+            targets.AccessibleName=T("组件","コンポーネント","Component");
+            LabelAt(targets.AccessibleName,40,87,208,22,13,true);
+            Selector(targets,40,114);
+            info=LabelAt("",270,90,404,62,15,true);
+            detail=LabelAt("",40,159,360,31,13);
+            detail.ForeColor=colors.Muted;
+            detail.TextChanged+=delegate{tips.SetToolTip(detail,detail.Text);};
+            ButtonAt(T("定位 ","参照  ","Locate ")+Install.Display(peer),408,157,134,Locate,Kind.Link);
+            ButtonAt(T("恢复默认位置","既定の場所","Reset path"),548,157,126,()=>{
+                if(File.Exists(Remember)) File.Delete(Remember);ready=null;RefreshState();},Kind.Link);
+
+            LoadChannel();
+            Selector(channel,40,227);
+            channelHint=LabelAt("",270,223,404,42,14);
+            channelHint.ForeColor=colors.Muted;
+            route.AccessibleName=T("下载方式","接続方法","Download connection");
             route.Items.AddRange(new[]{T("系统代理","システム","System proxy"),T("直连","直接接続","Direct"),T("仅使用代理","プロキシのみ","Proxy only")});
-            route.SetBounds(26,181,204,34);proxy.SetBounds(246,181,408,34);
-            Controls.AddRange(new Control[]{route,proxy});
+            Selector(route,40,275);
+            var network=LabelAt("",270,272,404,42,14);
+            network.ForeColor=colors.Muted;
+            proxy.BorderStyle=BorderStyle.None;
+            proxy.BackColor=colors.Paper;proxy.ForeColor=colors.Ink;
+            proxy.AccessibleName=T("代理地址","プロキシアドレス","Proxy address");
+            Place(proxy,282,283,378,24,14);
             busyControls.AddRange(new Control[]{targets,route,proxy});
-            route.SelectedIndexChanged+=delegate{proxy.ReadOnly=route.SelectedIndex!=2;};
+            route.SelectedIndexChanged+=delegate{
+                network.Text=route.SelectedIndex==0?
+                    T("使用 Windows 的代理设置","Windows のプロキシ設定を使用","Use Windows proxy settings"):
+                    T("不通过代理下载","プロキシを使用しない","Download without a proxy");
+                network.Visible=proxy.ReadOnly=route.SelectedIndex!=2;
+                proxy.Visible=route.SelectedIndex==2;
+                proxy.TabStop=!proxy.ReadOnly;
+                Invalidate();
+            };
+            proxy.GotFocus+=delegate{Invalidate();};
+            proxy.LostFocus+=delegate{Invalidate();};
             route.SelectedIndex=0;
-            check=ButtonAt(T("检查更新","更新の確認","Check updates"),26,234,146,Check);
-            download=ButtonAt(T("下载","ダウンロード","Download"),182,234,146,Download,true);
-            ButtonAt(T("导入离线包","オフライン ZIP","Import ZIP"),338,234,146,Import);
-            apply=ButtonAt(T("应用更新","更新を適用","Apply update"),494,234,160,Apply,true);
-            ButtonAt(T("定位现有程序","既存のアプリ","Locate peer"),26,286,146,Locate);
-            ButtonAt(T("恢复默认位置","既定の場所","Reset path"),182,286,146,()=>{
-                if(File.Exists(Remember)) File.Delete(Remember);ready=null;RefreshState();});
-            save=ButtonAt(T("另存离线包","ZIP を保存","Save ZIP"),338,286,146,SaveZip);
-            stop=ButtonAt(T("取消下载","取得を中止","Cancel transfer"),494,286,160,()=>{if(cancel!=null)cancel.Cancel();},false,false);
-            progress.SetBounds(26,346,628,5);Controls.Add(progress);
-            status=LabelAt("",26,364,628,102);
+
+            notes.AccessibleName=T("更新说明","変更内容","Release notes");
+            LabelAt(notes.AccessibleName,40,349,218,34,16,true);
+            ButtonAt(T("导入离线包","オフライン ZIP","Import ZIP"),396,349,134,Import,Kind.Link);
+            save=ButtonAt(T("另存离线包","ZIP を保存","Save ZIP"),540,349,134,SaveZip,Kind.Link);
+            var blank=LabelAt(T("检查更新或导入离线包后，更新说明会显示在这里。","更新の確認または ZIP の読み込み後に、変更内容が表示されます。",
+                "Check for updates or import a ZIP to see release notes."),40,391,632,70,14);
+            blank.ForeColor=colors.Muted;blank.TextAlign=ContentAlignment.MiddleCenter;
+            notes.Multiline=true;notes.ReadOnly=true;notes.ScrollBars=ScrollBars.Vertical;
+            notes.BorderStyle=BorderStyle.None;notes.BackColor=colors.Paper;notes.ForeColor=colors.Ink;
+            notes.TextChanged+=delegate{notes.Visible=notes.TextLength>0;blank.Visible=notes.TextLength==0;};
+            notes.Visible=false;
+            Place(notes,40,392,634,70,14);
+            progress.Skin=colors;
+            Place(progress,20,494,676,6);
+            status=LabelAt("",22,505,670,44,14);
+            status.BackColor=colors.Canvas;
+            status.TextChanged+=delegate{tips.SetToolTip(status,status.Text);};
+            check=ButtonAt(T("检查更新","更新の確認","Check updates"),20,556,162,Check,Kind.Primary);
+            download=ButtonAt(T("下载","ダウンロード","Download"),192,556,162,Download);
+            apply=ButtonAt(T("应用更新","更新を適用","Apply update"),364,556,162,Apply);
+            stop=ButtonAt(T("取消下载","取得を中止","Cancel transfer"),536,556,160,()=>{if(cancel!=null)cancel.Cancel();},Kind.Normal,false);
+            ScaleWindow(CurrentDpi(),Screen.FromControl(this).WorkingArea);
+            ResumeLayout(false);
             targets.SelectedIndex=action=="engines"?EngineIndex():action=="check" || action=="manage"?1:0;
-            targets.SelectedIndexChanged+=delegate{RefreshState();};
+            targets.SelectedIndexChanged+=delegate{RefreshState();ShowAvailability();};
             FormClosing+=delegate(object sender,FormClosingEventArgs e) {
                 if(busy){if(cancel!=null)cancel.Cancel();e.Cancel=true;}
             };
@@ -293,31 +369,79 @@ namespace VoiceChanger {
                 Status(T("请确认代理设置","プロキシ設定を確認してください","Check proxy settings"),true);
             }
             RefreshState();
-            if(action=="check") Shown+=delegate{Check();};
+            var readyEvent=Option(opts,"--ready-event");
+            if(readyEvent.StartsWith(@"Local\VoiceChanger.CenterReady.",StringComparison.Ordinal))
+                Shown+=delegate {
+                    // The native launcher can exit while the helper is starting.
+                    try {using(var signal=EventWaitHandle.OpenExisting(readyEvent))signal.Set();}
+                    catch(WaitHandleCannotBeOpenedException) {}
+                    catch(UnauthorizedAccessException) {}
+                    catch(IOException) {}
+                };
+            if(action=="check" && check.Enabled) Shown+=delegate{BeginInvoke((Action)Check);};
         }
         Item Available(string target) {
             Item value;
             return catalog!=null && catalog.components.TryGetValue(target,out value)?value:null;
         }
+        string DowngradeMessage() {
+            return T("已安装的版本更新，已阻止降级。","導入済みの版の方が新しいため、変更しません。","Installed version is newer. Downgrade blocked.");
+        }
         void RefreshState() {
             foreach(var control in busyControls)control.Enabled=!busy;
             stop.Enabled=busy && cancel!=null;
+            channel.Enabled=!busy && Catalog.HasChannels;
+            channelHint.Text=ChannelDescription();
+            check.Enabled=!busy && Feed!="";
             var id=Target;
             var item=Available(id);
-            download.Enabled=!busy && (item==null || item.url!="");
+            download.Enabled=check.Enabled && (!onlineCatalog || (item!=null && item.url!=""));
             save.Enabled=!busy && readyId==id && ready!=null;
             apply.Enabled=save.Enabled && readyDir!=null;
+            newerInstalled=false;
             string installed=T("未安装","未導入","Not installed");
             try {
                 string dir=Destination(id);
                 if(id==app || id==peer) {
                     if(SourcePath(dir,id)) installed=T("源码版","ソース版","Source build");
-                    else if(File.Exists(Path.Combine(dir,Install.Meta))) installed=Install.Read(dir,id,false).version;
+                    else if(File.Exists(Path.Combine(dir,Install.Meta))) {
+                        var receipt=Install.Read(dir,id,false);
+                        installed=receipt.version;
+                        if(item!=null && receipt.sequence>item.sequence) {
+                            newerInstalled=true;
+                            apply.Enabled=false;
+                            if(onlineCatalog)download.Enabled=false;
+                        }
+                    }
                     else if(File.Exists(Path.Combine(dir,Install.Exe(id)))) installed=T("需要确认","要確認","Unverified");
                 } else installed=InstalledEngine(id)??installed;
-                info.Text=installed+(item==null?"":"   →   "+item.version+"  ·  "+(item.size/1048576d).ToString("0.00")+" MiB");
+                info.Text=T("当前  ","現在  ","Current  ")+installed+"\n"+
+                    (catalog!=null && !onlineCatalog?T("离线包  ","オフライン  ","Offline  "):T("发布版  ","配布版  ","Available  "))+
+                    (item==null?"—":item.version+"  ·  "+(item.size/1048576d).ToString("0.00")+" MiB");
                 detail.Text=dir;
-            } catch(Exception ex){detail.Text=ex.Message;info.Text=T("需要修复","修復が必要","Repair required");}
+            } catch(Exception ex){
+                detail.Text=ErrorMessage(ex);info.Text=T("需要修复","修復が必要","Repair required");
+                if(ex is AlphaMigrationException)apply.Enabled=false;
+            }
+        }
+        void Migrate() {
+            var name=Install.Display(app);
+            using(var dialog=new FolderBrowserDialog{ShowNewFolderButton=false,
+                Description=T("关闭新旧程序和服务，选择旧版目录","新旧のアプリとサービスを閉じ、旧版のフォルダーを選択","Close both apps and services. Select your old folder")+" ("+name+")"}) {
+                if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                var from=dialog.SelectedPath;
+                if(!Confirm(name+"\n"+from+"\n→ "+root+"\n\n"+
+                    T("仅从你信任的旧版复制缺少的配置或模型槽。不会覆盖已有数据。继续？",
+                      "信頼できる旧版から未導入の設定やモデルだけをコピーします。既存のデータは上書きしません。続けますか？",
+                      "Copy missing preferences or model slots only from your own trusted installation? Existing data will be kept.")))return;
+                Run(async delegate {
+                    var token=cancel.Token;
+                    Status(T("正在复制…","コピー中…","Copying…"));
+                    var counts=await Task.Run(()=>Migration.Import(from,root,app,token));
+                    Status(name+T("  已导入 ","  移行済み ","  Imported ")+counts[0]+
+                        T("  已跳过（已存在或无法复制） ","  スキップ（既存またはコピー不可） ","  Skipped (existing or unavailable) ")+counts[1]);
+                },true);
+            }
         }
         void Locate() {
             using(var dialog=new OpenFileDialog{Filter=Install.Display(peer)+"|"+Install.Exe(peer)}) {
@@ -332,12 +456,19 @@ namespace VoiceChanger {
             }
         }
         Network Settings() {return new Network{mode=new[]{"system","direct","proxy"}[route.SelectedIndex],proxy=proxy.Text.Trim()};}
-        void SaveCatalog(byte[] bytes) {
+        void ClearCatalog() {
+            catalog=null;raw=null;ready=null;onlineCatalog=false;
+            notes.Clear();progress.Value=0;
+        }
+        void SaveCatalog(byte[] bytes,bool online) {
             var index=Catalog.Parse(bytes);
+            if(online && Feed==Catalog.Stable && Catalog.HasChannels && index.components.Values.Any(x=>x.version.Contains("-")))
+                throw new InvalidDataException(T("Stable 清单含预览版，已拒绝。","プレビュー版を含む Stable の一覧は使えません。","Rejected a Stable catalog containing prereleases."));
             string file=Install.Child(root,".desktop/last-index.json");
             if(File.Exists(file)) {
-                var previous=Catalog.Decode<Index>(Catalog.Manifest(file));
-                if(previous.sequence>index.sequence) throw new InvalidDataException("Stale release catalog");
+                var previous=Catalog.Parse(Catalog.Manifest(file));
+                if(previous.sequence>index.sequence)
+                    throw new InvalidDataException(T("更新清单早于上次检查的版本，已阻止降级。","以前の一覧より古いため、ダウングレードを中止しました。","This catalog is older than the last verified one. Downgrade blocked."));
                 if(previous.schema==2) {
                     foreach(var pair in previous.components) {
                         Item next;
@@ -351,31 +482,45 @@ namespace VoiceChanger {
             }
             Install.Write(file,bytes);
             ready=null;
-            catalog=index;raw=bytes;RefreshState();
+            catalog=index;raw=bytes;onlineCatalog=online;
+            notes.Text=(index.notes??"").Replace("\r\n","\n").Replace("\n","\r\n");
+            RefreshState();
         }
         async Task Inspect() {
-            if(Catalog.Key.feed=="")throw new IOException(T("本地构建未配置更新源。请选择与 desktop.json 配套的离线 ZIP。",
-                "ローカルビルドです。desktop.json と同梱の ZIP を選択してください。",
-                "No release feed in this local build. Import a ZIP alongside desktop.json."));
+            ClearCatalog();
+            RefreshState();
+            if(Feed=="")throw new IOException(ChannelDescription());
             using(var data=new MemoryStream()) {
-                await Catalog.Fetch(Catalog.Key.feed,data,2097152,Settings(),cancel.Token,n=>{});
-                SaveCatalog(data.ToArray());
+                await Catalog.Fetch(Feed,data,2097152,Settings(),cancel.Token,n=>{});
+                cancel.Token.ThrowIfCancellationRequested();
+                SaveCatalog(data.ToArray(),true);
             }
+        }
+        void ShowAvailability() {
+            if(catalog==null)return;
+            if(newerInstalled){Status(DowngradeMessage());return;}
+            var item=Available(Target);
+            bool current=false;
+            try {
+                if(item!=null && (Target==app || Target==peer) && File.Exists(Path.Combine(Destination(Target),Install.Meta))) {
+                    var installed=Install.Read(Destination(Target),Target,false);
+                    current=installed.sequence==item.sequence;
+                }
+                if(item!=null && Target!=app && Target!=peer)
+                    current=InstalledEngine(Target)==item.version;
+            } catch(Exception ex) {Status(ErrorMessage(ex),true);return;}
+            Status(item==null?T("此组件尚未发布","配布なし","Component unavailable"):
+                current?T("当前已是最新版本","最新バージョンです","Already up to date"):
+                !onlineCatalog || item.url==""?T("请选择对应的离线 ZIP。","対応するオフライン ZIP を選んでください。","Select the matching offline ZIP."):
+                T("可以下载，应用前请先正常关闭目标程序。","取得できます。適用前に対象のアプリを終了してください。","Available. Close the target normally before applying."));
         }
         void Check() {Run(async delegate {
             await Inspect();
-            var item=Available(Target);
-            bool current=false;
-            if(item!=null && (Target==app || Target==peer) && File.Exists(Path.Combine(Destination(Target),Install.Meta)))
-                current=Install.Read(Destination(Target),Target,false).sequence>=item.sequence;
-            if(item!=null && Target!=app && Target!=peer)
-                current=InstalledEngine(Target)==item.version;
-            Status(item==null?T("此组件尚未发布","配布なし","Component unavailable"):
-                current?T("当前已是最新版本","最新バージョンです","Already up to date"):
-                T("可以下载，应用前请先正常关闭目标程序。","取得できます。適用前に対象のアプリを終了してください。","Available. Close the target normally before applying.")+"\n"+catalog.notes);
+            ShowAvailability();
         });}
         void Download() {Run(async delegate {
-            if(Available(Target)==null)await Inspect();
+            if(!onlineCatalog || Available(Target)==null)await Inspect();
+            if(newerInstalled)throw new IOException(DowngradeMessage());
             var item=Available(Target);
             if(item==null || item.url=="")throw new IOException(T("没有可下载的版本","取得できるバージョンがありません","No downloadable version"));
             var warning=Catalog.Key.unsignedAlpha ? T("Alpha 未签名，请确认来源。","Alpha は未署名です。配布元を確認してください。","Unsigned Alpha. Verify the source.")+"\n" : "";
@@ -411,7 +556,7 @@ namespace VoiceChanger {
                 Item it;
                 if(!index.components.TryGetValue(Target,out it))throw new InvalidDataException("Component unavailable");
                 Catalog.Verify(file,it);
-                SaveCatalog(bytes);
+                SaveCatalog(bytes,false);
                 Prepare(file);
             }
         }
@@ -433,6 +578,7 @@ namespace VoiceChanger {
             }
         }
         void Prepare(string file) {
+            if(newerInstalled)throw new IOException(DowngradeMessage());
             var item=Available(Target);
             Catalog.Verify(file,item);
             if(Target=="vcc" || Target=="rvc-official" || Target=="rvc-hybrid") {
@@ -496,13 +642,14 @@ namespace VoiceChanger {
                 Status(T("完成。可打开程序。","完了しました。起動できます。","Done. You can now open the app."));
             });
         }
-        async void Run(Func<Task> work) {
+        async void Run(Func<Task> work,bool localCopy=false) {
             if(busy)return;
-            cancel=new CancellationTokenSource();cancel.CancelAfter(TimeSpan.FromMinutes(5));
+            cancel=new CancellationTokenSource();
+            if(!localCopy)cancel.CancelAfter(TimeSpan.FromMinutes(5));
             busy=true;RefreshState();progress.Value=0;
             Status(T("正在处理…","処理中…","Working…"));
             try {await work();progress.Value=100;}
-            catch(Exception ex) {Status(cancel!=null && cancel.IsCancellationRequested?T("已取消或超时","中止またはタイムアウト","Cancelled or timed out"):ex.Message,true);}
+            catch(Exception ex) {Status(cancel!=null && cancel.IsCancellationRequested?T("已取消或超时","中止またはタイムアウト","Cancelled or timed out"):ErrorMessage(ex),true);}
             finally {if(cancel!=null) cancel.Dispose();cancel=null;busy=false;RefreshState();}
         }
     }

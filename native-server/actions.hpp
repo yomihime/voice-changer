@@ -26,6 +26,11 @@ inline void App::action(int id) {
     if (id == Quit) return closeWindow(CloseAction::Exit,false,true);
     if (id == Hide) return closeWindow(CloseAction::Tray,false);
     if (!buttons.count(id) || !buttons[id].enabled) return;
+    if (id==RetrySetup) {
+        if (page!=Components || locked() || !buttons.count(retrySetup) || !buttons.at(retrySetup).enabled) return;
+        id=retrySetup;
+    }
+    if (id == GoPanel) id = Panel;
     if (id == GoComponents) id = Components;
     if (id == Network) id = Settings;
     if (id == GoLan) id = Lan;
@@ -86,13 +91,14 @@ inline void App::action(int id) {
     case ManageApps:
     case CheckUpdates:
     case GetEngine: {
+        if(centerLaunch.active())break;
         const auto task=id==GetEngine?L"engines":id==CheckUpdates?L"check":id==ManageApps?L"manage":
             client==desktop::Peer::Ready?L"open":L"download";
-        if(!desktopApp.launch(task,language,port,cli.data))
+        if(centerLaunch.begin(false,task,language,port,cli.data,desktopApp.root))opening=id;
+        else
             note(tr(L"无法打开 update.exe，请重新解压完整的服务端包。",
                     L"update.exe を開けません。サーバー一式を再展開してください。",
                     L"Cannot open update.exe. Extract the complete server ZIP again."),true);
-        nextProbe=0;
         break;
     }
     case Converter:
@@ -214,7 +220,7 @@ inline void App::action(int id) {
             c.setup(method,file,settings,cancel,path);
             return Json();
         },[this](Json){check();});
-        trackTask(name(id));
+        trackTask(id,name(id));
         break;
     }
     case Cancel:
@@ -295,7 +301,19 @@ inline void App::tick() {
     if (taskOpen) return;
     if (closing && !host.alive()) { DestroyWindow(win); return; }
     if (!registered && !closing && GetTickCount64()>=retryTray) trayIcon(true);
-    if (!test && IsWindowVisible(win) && GetTickCount64()>=nextProbe) {
+    if(auto ok=centerLaunch.poll()) {
+        if(!*ok)
+            note(tr(L"无法打开 update.exe，请重新解压完整的服务端包。",
+                    L"update.exe を開けません。サーバー一式を再展開してください。",
+                    L"Cannot open update.exe. Extract the complete server ZIP again."),true);
+        else if(opening==GetEngine)
+            note(tr(L"下载完成后，点击「检查组件」，再用「安装引擎 ZIP」选择依赖。",
+                    L"取得後に「構成を確認」を押し、「ZIP から導入」で依存関係を選んでください。",
+                    L"After downloading, click Check setup, then Install ZIP to select dependencies."));
+        opening=0;
+        InvalidateRect(win,nullptr,FALSE);
+    }
+    if (!test && !opening && IsWindowVisible(win) && GetTickCount64()>=nextProbe) {
         nextProbe=GetTickCount64()+1500;
         const auto stateNow=desktopApp.peer();
         if(client!=stateNow) {client=stateNow;InvalidateRect(win,nullptr,FALSE);}
@@ -317,13 +335,17 @@ inline void App::tick() {
             progress.clear();
             cancelable = false;
         }
+        const bool wasChecking=checking;
         checking=false;
         auto callback = std::move(completed);
         auto future = std::move(job);
         try {
             auto result = future.get();
             if (callback) callback(std::move(result));
-        } catch (const std::exception& e) { note(wide(e.what()),true); }
+        } catch (const std::exception& e) {
+            if (wasChecking) retrySetup=Refresh;
+            note(wide(e.what()),true);
+        }
     }
     if (cancelable) {
         auto current = read(progressFile);

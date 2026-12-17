@@ -76,7 +76,7 @@ inline void App::dependencies(const Json& engine,const Text& selection) {
         }
         planRecipe(field(j,"package"),selection==L"fixed"?Text{}:selection,field(j,"sha256"),expected);
     });
-    trackTask(label,true);
+    trackTask(Fetch,label,true);
 }
 
 inline Text App::recipePrompt(const Json& plan,const Text& zip,const Text& variant) const {
@@ -139,7 +139,7 @@ inline void App::planRecipe(const Text& zip,const Text& variant,const Text& dige
                 install(package,true,existing);
             });
         });
-    trackTask(label,true);
+    trackTask(existing.empty()?Install:Fetch,label,true);
 }
 inline Text taskStage(const Popup& p,const Text& key) {
     if (key==L"index") return p.local(L"查询软件源",L"配布元を確認中",L"Looking up packages");
@@ -180,7 +180,7 @@ inline void showSnapshot(Popup& p,const Json& snap) {
 }
 
 // DialogBox pumps Win32 messages; only this dialog owns completion while it is open.
-inline void App::trackTask(const Text& titleText,bool continueNext) {
+inline void App::trackTask(int actionId,const Text& titleText,bool continueNext) {
     if (!busy() || taskOpen) return;
     Popup p(dpi,language,dark);
     p.task=true;
@@ -224,7 +224,12 @@ inline void App::trackTask(const Text& titleText,bool continueNext) {
     cancelable=false;
     auto callback=std::move(completed);
     if (!p.details.empty()) log+=p.details;
-    if (p.error) {note(failure,true);return;}
+    if (p.error) {
+        retrySetup=failure==L"CANCELLED"?0:actionId;
+        note(failure,retrySetup!=0);
+        return;
+    }
+    retrySetup=0;
     if (!continueNext) note(titleText+L"   ✓");
     if (callback) callback(std::move(result));
 }

@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -132,9 +134,11 @@ struct App {
         return line;
     }
 
-    bool launch(const std::wstring& action,int language,int port=0,const fs::path& data={}) const {
+    bool launch(const std::wstring& action,int language,int port=0,const fs::path& data={},
+                const std::wstring& signal={}) const {
         if(!localPath(center) || !file(center)) return false;
         auto line=command(action,language,port,data);
+        if(!signal.empty())line+=L" --ready-event "+signal;
         STARTUPINFOW si{};
         si.cb=sizeof(si);
         PROCESS_INFORMATION pi{};
@@ -143,6 +147,51 @@ struct App {
         AllowSetForegroundWindow(pi.dwProcessId);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+        return true;
+    }
+};
+
+// Start the helper off the UI thread. A packaged updater may relaunch itself,
+// so process creation and WaitForInputIdle are not first-frame notifications.
+class CenterLaunch {
+    std::future<bool> result;
+    HANDLE shown=nullptr;
+    ULONGLONG deadline=0;
+    bool started=false;
+    void clear() {
+        if(shown) CloseHandle(shown);
+        shown=nullptr;
+        started=false;
+    }
+public:
+    ~CenterLaunch() {clear();}
+    bool active() const {return started || result.valid();}
+    bool begin(bool client,std::wstring action,int language,int port=0,fs::path data={},fs::path root={}) {
+        if(active())return false;
+        try {
+            std::wstring signal;
+            if(action!=L"open") {
+                signal=L"Local\\VoiceChanger.CenterReady."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64());
+                shown=CreateEventW(nullptr,TRUE,FALSE,signal.c_str());
+                if(!shown || GetLastError()==ERROR_ALREADY_EXISTS) {clear();signal.clear();}
+            }
+            result=std::async(std::launch::async,[=] {
+                App app(client,root.empty()?imageDirectory():root);
+                return app.launch(action,language,port,data,signal);
+            });
+            return true;
+        } catch(...) {clear();return false;}
+    }
+    // Empty until completion. Older helpers lack the signal, so bound the wait.
+    std::optional<bool> poll() {
+        if(result.valid()) {
+            if(result.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return {};
+            try {started=result.get();} catch(...) {started=false;}
+            if(!started) {clear();return false;}
+            deadline=GetTickCount64()+4000;
+        }
+        if(!started || (shown && GetTickCount64()<deadline && WaitForSingleObject(shown,0)==WAIT_TIMEOUT))return {};
+        clear();
         return true;
     }
 };

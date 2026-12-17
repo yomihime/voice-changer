@@ -3,6 +3,7 @@
 #include "popup.hpp"
 #include "desktop.hpp"
 #include "product.hpp"
+#include "resource.h"
 #include <commctrl.h>
 
 namespace vc {
@@ -20,7 +21,7 @@ enum Action {
     VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm,
     PermitTorch, PermitOrt, PermitOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, ShareLoad, AccentChoice, AccentLast=AccentChoice+accentCount-1,
     Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue, Converter,
-    ScanStorage, CleanSafe, CleanDownloads, CleanUnused, CleanGpu
+    ScanStorage, CleanSafe, CleanDownloads, CleanUnused, CleanGpu, RetrySetup, GoPanel
 };
 enum class CloseAction { Ask, Tray, Exit };
 inline const Args languages{L"简体中文",L"日本語",L"English"};
@@ -66,6 +67,8 @@ inline Text tail(const fs::path& path) {
 struct App {
     Launcher cli;
     desktop::App desktopApp{false};
+    desktop::CenterLaunch centerLaunch;
+    int opening=0;
     desktop::Peer client=desktop::Peer::Missing;
     ULONGLONG nextProbe=0;
     fs::path bin, prefs, work;
@@ -84,23 +87,57 @@ struct App {
     bool cancelable = false, repairing = false;
     int aboutTab=Overview;
     product::Release release;
-    Text productEngine() const {
+    Text productEngine(bool report=false) const {
         auto& list=get(state,"engines");
         const auto& row=online() && list.is_array() && !list.empty()?list.front():component();
         if (get(row,"installed")==false) return L"—";
         auto name=product::engineName(utf8(field(row,"engine_id",field(row,"engine"))));
-        auto v=product::version(utf8(field(row,"version")));
+        auto rawVersion=utf8(field(row,"version"));
+        auto v=report?product::reportVersion(rawVersion):product::version(rawVersion);
         return name.empty()?L"—":wide(name+(v.empty()?"":"  "+v));
     }
     Text deviceName() const {
         return online()?wide(product::device(utf8(field(get(state,"model"),"device")))):L"—";
     }
+    // Only remember which setup UI to reopen. Never replay an old plan or confirmation.
+    int retrySetup=0;
+    const wchar_t* setupFailure() const {
+        switch (retrySetup) {
+        case PythonDownload: case PythonLocal: case PythonFile: return L"python";
+        case Refresh: return L"check";
+        case Uv: return L"uv";
+        case Install: return L"engine-zip";
+        case Fetch: return L"dependencies";
+        case Converter: return L"converter";
+        case Weight: return L"weights";
+        default: return L"none";
+        }
+    }
     Text diagnostics() const {
-        const auto python=product::version(utf8(runtime));
-        return L"Voice Changer Server "+(release.version.empty()?L"dev":wide(release.version))+
+        const auto python=ready?product::reportVersion(utf8(runtime)):std::string{};
+        const auto app=product::reportVersion(release.version);
+        const auto& missing=get(doctor,"missing_resources");
+        auto flag=[&](const char* key) {
+            auto& value=get(doctor,key);
+            return !ready || !value.is_boolean()?L"unknown":value==true?L"ready":L"missing";
+        };
+        const auto& worker=get(get(state,"worker"),"state");
+        auto mode=ready?field(component(),"runtime_mode"):Text{};
+        if (mode!=L"bundled" && mode!=L"wheels" && mode!=L"prebuilt") mode=L"unknown";
+        return L"Voice Changer Server "+(app.empty()?L"dev":wide(app))+
             L"\r\nWindows x64 / Win32\r\nPython: "+(python.empty()?L"—":wide(python))+
+            L"\r\nuv: "+flag("uv_ready")+L" / PTH export: "+flag("pth_export")+
+            L"\r\nLocal setup: "+(!ready?L"unchecked":!hostReady?L"failed":
+                field(component(),"version").empty()?L"no engine":L"quick check OK")+
+            L"\r\nMissing weights: "+(ready && missing.is_array()?std::to_wstring(missing.size()):L"unknown")+
+            L"\r\nSetup failure: "+setupFailure()+
             L"\r\nHost API v1 / "+(!online()?L"offline":get(state,"lan").is_object()?L"LAN":L"local")+
-            L"\r\nEngine: "+productEngine()+L"\r\nDevice: "+deviceName();
+            L"\r\nWorker: "+(!online()?L"offline":worker=="ready"?L"ready":worker=="failed"?L"failed":
+                worker=="stopped"?L"stopped":worker=="starting"?L"starting":worker=="absent"?L"absent":L"unknown")+
+            L"\r\nEngine: "+(ready || online()?productEngine(true):L"—")+
+            L"\r\nLocal dependencies: "+mode+
+            L"\r\nLocal runtime: "+(ready && isHybrid() && !variantName(hybridVariant()).empty()?hybridVariant():L"—")+
+            L"\r\nDevice: "+deviceName();
     }
     Text runtime, message, log, progress, stateKey, lastView;
     bool checking=false;
@@ -135,7 +172,7 @@ struct App {
     std::map<int, HWND> controls;
     bool taskOpen=false;
     std::future<Json> job;
-    void trackTask(const Text& title, bool continueNext=false);
+    void trackTask(int actionId, const Text& title, bool continueNext=false);
     std::function<void(Json)> completed;
     fs::path cancelFile, progressFile;
     UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
@@ -193,7 +230,7 @@ struct App {
             if(client==desktop::Peer::Ready) return tr(L"打开客户端",L"クライアントを開く",L"Open client");
             if(client==desktop::Peer::Incomplete) return tr(L"修复客户端",L"クライアントを修復",L"Repair client");
             return tr(L"下载客户端",L"クライアントを取得",L"Get client");
-        case ManageApps: return tr(L"应用管理",L"アプリ管理",L"Manage apps");
+        case ManageApps: return tr(L"应用与更新通道",L"アプリと更新チャネル",L"Apps & channels");
         case CheckUpdates: return tr(L"检查更新",L"更新を確認",L"Check for updates");
         case GetEngine: return tr(L"在线获取引擎",L"エンジンを取得",L"Get engine");
         case Save: return tr(L"保存下载设置",L"取得設定を保存",L"Save downloads");
@@ -306,6 +343,10 @@ struct App {
     void drawSharing(Surface s, int x, int w, int bottom);
     void button(int id, int x, int y, int w, Style style = Outline, bool enable = true,
                 Text text = {}, int h = 40) {
+        if(opening && (id==OpenClient || id==ManageApps || id==CheckUpdates || id==GetEngine)) {
+            enable=false;
+            if(id==opening)text=tr(L"正在打开…",L"起動中…",L"Opening…");
+        }
         buttons[id] = {id, text.empty() ? name(id) : text, x,y,w,h,style,enable};
     }
     const Json& component() const {
@@ -505,20 +546,14 @@ struct App {
         MONITORINFO screen{sizeof(screen)};
         GetMonitorInfoW(MonitorFromWindow(win,MONITOR_DEFAULTTONEAREST),&screen);
         dpi = fitDpi(GetDpiForWindow(win),screen.rcWork);
-        Gdiplus::Bitmap logo((cli.root / "scripts/server_gui/voice-changer.png").c_str());
-        if (logo.GetLastStatus() == Gdiplus::Ok) {
-            auto setIcon = [&](int metric, int type, HICON& iconHandle) {
-                int side = type==ICON_BIG ? MulDiv(48,dpi,96) : GetSystemMetricsForDpi(metric,dpi);
-                Gdiplus::Bitmap scaled(side,side,PixelFormat32bppARGB);
-                Gdiplus::Graphics canvas(&scaled);
-                canvas.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-                canvas.DrawImage(&logo,0,0,side,side);
-                if (scaled.GetHICON(&iconHandle) == Gdiplus::Ok)
-                    SendMessageW(win,WM_SETICON,type,LPARAM(iconHandle));
-            };
-            setIcon(SM_CXSMICON,ICON_SMALL,smallIcon);
-            setIcon(SM_CXICON,ICON_BIG,largeIcon);
-        }
+        auto setIcon = [this](int type, int side) {
+            auto handle = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+                MAKEINTRESOURCEW(IDI_VC_SERVER), IMAGE_ICON, side, side, LR_DEFAULTCOLOR));
+            if (handle) SendMessageW(win, WM_SETICON, type, LPARAM(handle));
+            return handle;
+        };
+        smallIcon = setIcon(ICON_SMALL, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+        largeIcon = setIcon(ICON_BIG, MulDiv(48, dpi, 96));
         auto edit = [this](DWORD style, const wchar_t* label) {
             return CreateWindowExW(0, L"EDIT", label, WS_CHILD | WS_TABSTOP | style,
                                    0,0,0,0,win,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -605,6 +640,7 @@ struct App {
             net = saved;
         }
         auto error = field(j,"error");
+        retrySetup=error.empty()?0:Refresh;
         if (!error.empty()) note(error,true);
         else note(tr(L"本机检查完成",L"ローカル確認が完了しました",L"Local checks complete"));
     }
@@ -654,17 +690,32 @@ struct App {
             if (next) next(result);
             else check();
         });
-        if (download || id==Uv || id==Weight) trackTask(label,bool(next));
+        if (download || id==Uv || id==Weight) trackTask(id,label,bool(next));
     }
-    Text suggestedZip() const {
+    const Json* suggestedPackage() const {
         // vcctl orders the local catalog by active engine, or Hybrid on a fresh install.
         for (auto& item:packages) {
             const auto path=field(item,"path");
             if (!field(item,"error").empty() || get(item,"kind")=="runtime" ||
                 _wcsicmp(fs::path(path).extension().c_str(),L".zip")) continue;
-            return path;
+            return &item;
         }
-        return {};
+        return nullptr;
+    }
+    Text suggestedZip() const {
+        auto package=suggestedPackage();
+        return package?field(*package,"path"):Text{};
+    }
+    int setupAction() const {
+        if (!ready) return PythonDownload;
+        if (!hostReady) return Refresh;
+        if (!field(component(),"version").empty())
+            return get(doctor,"missing_resources").empty()?Toggle:Weight;
+        auto package=suggestedPackage();
+        auto mode=package?field(*package,"runtime_state"):Text{};
+        if (get(doctor,"uv_ready")==false && mode!=L"bundled" && mode!=L"available" && mode!=L"reused")
+            return Uv;
+        return package?Install:GetEngine;
     }
     void install(const Text& package,bool prepared=false,const Text& existing={}) {
         auto path = work / (uuid() + L".plan");
@@ -721,9 +772,10 @@ struct App {
                 auto result=c.call(args);
                 return c.call({L"operations",L"wait",L"--id",field(result,"operation_id"),L"--timeout",L"7200"});
             },[this](Json){check();});
-            trackTask(name(existing.empty()?Install:Fetch)+L"   ·   "+engineLabel(engine));
+            int target=existing.empty()?Install:Fetch;
+            trackTask(target,name(target)+L"   ·   "+engineLabel(engine));
         });
-        trackTask(tr(L"识别安装包",L"パッケージを確認",L"Inspecting package"),true);
+        trackTask(existing.empty()?Install:Fetch,tr(L"识别安装包",L"パッケージを確認",L"Inspecting package"),true);
     }
     Text recipePrompt(const Json& plan,const Text& zip,const Text& variant) const;
     void planRecipe(const Text& zip,const Text& variant={},const Text& digest={},const Text& existing={});
@@ -768,6 +820,7 @@ struct App {
                 if (!ask(info)) { note(name(Cancel)); return; }
                 command(id,args,mode && get(p,"cached") != true);
             });
+        trackTask(id,name(id),true);
     }
     void tick();
     void action(int id);
