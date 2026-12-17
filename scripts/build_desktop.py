@@ -53,31 +53,49 @@ def signed(value, key):
     return encode(dict(payload=b64(data), signature=b64(signature)))
 
 
+def _protect(operation, data):
+    if operation not in ("Protect", "Unprotect"):
+        raise ValueError("Unknown DPAPI operation")
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+
+    script = (
+        "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;"
+        "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd());"
+        f"$r=[Security.Cryptography.ProtectedData]::{operation}($b,$null,'CurrentUser');"
+        "[Console]::Write([Convert]::ToBase64String($r))")
+    result = subprocess.run([str(shell), "-NonInteractive", "-NoProfile", "-Command", script],
+                            input=base64.b64encode(data), stdout=subprocess.PIPE, check=True,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    return base64.b64decode(result.stdout, validate=True)
+
+def init_release_key(path):
+    """One-time provisioning only. Builds never replace or create release keys."""
+    path = path.resolve()
+    if path.is_relative_to(ROOT) or path.suffix != ".dpapi":
+        raise ValueError("Choose a .dpapi file outside the checkout")
+    key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+    data = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                             serialization.NoEncryption())
+    protected = _protect("Protect", data)
+    if _protect("Unprotect", protected) != data:
+        raise ValueError("Cannot recover protected release key")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as stream:
+        stream.write(protected)
+
+
 def _local_key():
     """Pair independent local builds in this checkout, never use this key for releases."""
     vault = ROOT / ".runtime/desktop-local/key.dpapi"
     vault.parent.mkdir(exist_ok=True, parents=True)
-    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-
-    def protect(operation, data):
-        script = (
-            "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;"
-            "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd());"
-            f"$r=[Security.Cryptography.ProtectedData]::{operation}($b,$null,'CurrentUser');"
-            "[Console]::Write([Convert]::ToBase64String($r))")
-        result = subprocess.run([str(shell), "-NonInteractive", "-NoProfile", "-Command", script],
-                                input=base64.b64encode(data), stdout=subprocess.PIPE, check=True,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
-        return base64.b64decode(result.stdout, validate=True)
-
     if not vault.exists():
         key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
         blob = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
                                  serialization.NoEncryption())
-        protected = protect("Protect", blob)
+        protected = _protect("Protect", blob)
         with vault.open("xb") as f:
             f.write(protected)
-    return serialization.load_der_private_key(protect("Unprotect", vault.read_bytes()), password=None)
+    return serialization.load_der_private_key(_protect("Unprotect", vault.read_bytes()), password=None)
 
 
 def settings():
@@ -94,7 +112,10 @@ def settings():
         path = Path(path).resolve(strict=True)
         if path.is_relative_to(ROOT):
             raise ValueError("Keep the release signing key outside the repository")
-        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+        if path.suffix == ".dpapi":
+            key = serialization.load_der_private_key(_protect("Unprotect", path.read_bytes()), password=None)
+        else:
+            key = serialization.load_pem_private_key(path.read_bytes(), password=None)
         if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 3072:
             raise ValueError("Use an RSA release key of at least 3072 bits")
     feed = os.environ["VC_DESKTOP_FEED"]
@@ -113,14 +134,18 @@ def settings():
     return key, feed, assets, version, sequence
 
 
-def compile_center(folder, key, feed):
-    trust = dict(feed=feed, unsignedAlpha=key is None)
-    if key is not None:
-        numbers = key.public_key().public_numbers()
+def trust_config(public_key, feed):
+    trust = dict(feed=feed, unsignedAlpha=public_key is None)
+    if public_key is not None:
+        numbers = public_key.public_numbers()
         trust.update(modulus=b64(numbers.n.to_bytes((numbers.n.bit_length()+7)//8)),
                      exponent=b64(numbers.e.to_bytes((numbers.e.bit_length()+7)//8)))
+    return encode(trust)
+
+
+def compile_center(folder, key, feed):
     config = folder / "trust.json"
-    config.write_bytes(encode(trust))
+    config.write_bytes(trust_config(key.public_key() if key is not None else None, feed))
     csc = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     binary = folder / CENTER
     subprocess.run([str(csc), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
@@ -160,6 +185,33 @@ def wrap(path, app, center, version, sequence, key, published_at):
     tmp.replace(path)
 
 
+ALPHA1_SHA256 = "218830b3e0ead7bb21b08e110aa9572f0c285436d1869df33e9c11d6c666bf2c"
+
+
+def bootstrap_alpha(path):
+    """Pin the single historical unsigned release at build time, never in the updater."""
+    path = Path(path)
+    raw = path.read_bytes()
+    if sha(raw) != ALPHA1_SHA256:
+        raise ValueError("Expected the original Alpha 1 desktop.json")
+    previous = json.loads(raw)
+    for engine in ("vcc", "rvc-official"):
+        row = previous["components"][engine]
+        archive = path.with_name(row["name"])
+        if archive.stat().st_size != row["size"] or sha(archive.read_bytes()) != row["sha256"]:
+            raise ValueError(f"Invalid Alpha 1 archive: {engine}")
+    return previous
+
+
+def verified_payload(envelope, public_key):
+    if set(envelope) != {"payload", "signature"}:
+        raise ValueError("Expected a signed manifest")
+    data = base64.b64decode(envelope["payload"], validate=True)
+    public_key.verify(base64.b64decode(envelope["signature"], validate=True), data,
+                      padding.PKCS1v15(), hashes.SHA256())
+    return json.loads(data)
+
+
 def previous_catalog(path, key):
     """Carry immutable assets forward, including their original release timestamps."""
     envelope = json.loads(Path(path).read_bytes())
@@ -168,10 +220,11 @@ def previous_catalog(path, key):
             raise ValueError("Expected an unsigned Alpha catalog")
         original = envelope
     else:
-        data = base64.b64decode(envelope["payload"], validate=True)
-        key.public_key().verify(base64.b64decode(envelope["signature"], validate=True), data,
-                                padding.PKCS1v15(), hashes.SHA256())
-        original = json.loads(data)
+        original = verified_payload(envelope, key.public_key())
+    return check_catalog(original)
+
+
+def check_catalog(original):
     if (original["schema"] not in (1, 2) or original["platform"] != "windows-x64"
             or not 0 < original["sequence"] < 2**53):
         raise ValueError("Invalid previous release catalog")
@@ -216,7 +269,12 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
         previous = os.environ.get("VC_DESKTOP_PREVIOUS", "").strip()
         legacy = os.environ.get("VC_VCC_RELEASE", "").strip()
         if previous:
-            prior = previous_catalog(previous, key)
+            if os.environ.get("VC_BOOTSTRAP_ALPHA1") == "1":
+                if key is None or not combined or version != "0.2.0-beta" or sequence != 3:
+                    raise ValueError("Only signed Beta 1 may import Alpha 1")
+                prior = bootstrap_alpha(previous)
+            else:
+                prior = previous_catalog(previous, key)
             if sequence <= prior["sequence"]:
                 raise ValueError("Increase the catalog sequence")
             components.update(prior["components"])

@@ -49,9 +49,9 @@ On one Windows x64 PC, the **Desktop ZIP** gives you both Client and Server. Hav
 
 [First setup](docs/windows-setup.en.md) · [Compare quality and speed](docs/development/voice-score.en.md) · [Updates](docs/desktop-updates.en.md)
 
-## A little less setup in the development build
+## A little less setup in Beta 1
 
-These features need **Hybrid 1.16 and matching Client and Server builds**. The Alpha 1 download above predates them.
+[Beta 1 release notes](docs/development/beta1-notes.md#en) · Extract Beta 1 to a fresh folder. Keep your Alpha models and settings in place until the new installation works.
 
 - **Open PTH directly.** With a compatible NVIDIA GPU, PyTorch CUDA alone can run a standard RVC v2 PTH voice. If you pick up an ONNX voice later, add ONNX Runtime or OpenVINO then.
 - **Unsure what to pick?** Leave [Compute](docs/hybrid.en.md#runtime) on Auto. Server decides which runtimes are available, and you choose in Client. Start with Quality, try Balanced if you hear gaps, then Performance if you need a little more headroom.

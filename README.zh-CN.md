@@ -49,9 +49,9 @@ Windows x64 · [v0.1.0-alpha.1 · Pre-release](https://github.com/yomihime/voice
 
 [首次配置](docs/windows-setup.zh-CN.md) · [音质与速度对比](docs/development/voice-score.zh-CN.md) · [更新方法](docs/desktop-updates.zh-CN.md)
 
-## 开发版可以直接用 PTH 啦
+## Beta 1 可以直接用 PTH 啦
 
-以下功能需要 **Hybrid 1.16 和配套的 Client、Server**，上面的 Alpha 1 尚未包含。
+[Beta 1 更新说明](docs/development/beta1-notes.md#zh) · Beta 1 请解压到新目录。先保留 Alpha 里的模型和设置，等新版本正常变声后再整理旧目录。
 
 - **用的是 NVIDIA 显卡？**　只要显卡兼容，装好 PyTorch CUDA 就能直接用标准 RVC v2 PTH。以后有了 ONNX 音色，再补装 ONNX Runtime 或 OpenVINO 就好。
 - **不知道选哪个，就留在「自动」**　Server 决定开放哪些运行时，你在 Client 的[推理设置](docs/hybrid.zh-CN.md#runtime)里挑。先听听「质量」档，断音时试试「均衡」，还想再轻一点就选「性能」。

@@ -32,7 +32,9 @@
 
 [モデルの準備](windows-setup.md) · [音質と速度](development/voice-score.md) · [バックアップ](faq.md)
 
-**開発版について**　[Hybrid 1.16 のランタイム選択](hybrid.md#runtime)には対応する Client と Server が必要です。Alpha 1 の画面には選択欄がありません。
+**Beta 1**　[Hybrid 1.16 のランタイム選択](hybrid.md#runtime)には対応する Client と Server が必要です。Alpha 1 の画面には選択欄がありません。
+
+Beta 1 は新しいフォルダーに展開してね。Alpha のモデルや設定は、移行が済むまで元のフォルダーに残してください。
 
 ## エンジンだけを更新・復元する
 

@@ -51,9 +51,9 @@ Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server が�
 
 [初回セットアップ](docs/windows-setup.md) · [音質と速度の比較](docs/development/voice-score.md) · [更新方法](docs/desktop-updates.md)
 
-## 開発版で、もう少し手軽に
+## Beta 1 で、もう少し手軽に
 
-**Hybrid 1.16 と対応する Client・Server** の機能です。上の Alpha 1 には含まれていません。
+[Beta 1 の変更点](docs/development/beta1-notes.md#ja) · Beta 1 は新しいフォルダーに展開してね。Alpha のモデルや設定は、移行が済むまで元のフォルダーに残してください。
 
 - **PTH をそのまま。** 対応する NVIDIA GPU なら、標準の RVC v2 PTH は PyTorch CUDA だけで変声できます。ONNX の声も使いたくなったら、ONNX Runtime か OpenVINO を追加すれば大丈夫です。
 - **迷ったら「自動」で。** Server で使えるものを決めて、Client の[推論設定](docs/hybrid.md#runtime)で選びます。まずは「高品質」で聴いてみてね。音が途切れたら「バランス」、もう少し軽くしたいときは「高速」も試せます。
