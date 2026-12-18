@@ -53,7 +53,22 @@ With five streams submitted together and the next set sent as soon as all five r
 
 To test the development build, set `VC_HYBRID_A_UNFOLD=1` for A or `VC_HYBRID_GROUPED=1` for D, F and G before starting the Worker.
 
-## Measurement and scoring
+## CPU and integrated graphics
+
+**On a Core i7-12700K with UHD 770, try OpenVINO CPU, Quality E and 400 ms blocks first.** All 36 blocks finished on time, with a P95 of 299 ms. Moving only content extraction to the integrated GPU also met all 36 deadlines, with a P95 of 335 ms. Larger blocks add time waiting for input audio.
+
+At 200 ms, every path below still missed all 64 deadlines after optimization. GPU + CPU in this table runs only pitch estimation on the CPU.
+
+| Quality E | P50 (ms) | Time saved | New P95 (ms) | Voice |
+| --- | ---: | ---: | ---: | ---: |
+| OpenVINO CPU | 335.47 → 230.56 | 31.3% | 251.30 | 89.33 → 89.33 |
+| OpenVINO GPU + CPU | 705.40 → 322.14 | 54.3% | 324.98 | 86.93 → 88.70 |
+| OpenVINO GPU | 738.89 → 374.33 | 49.3% | 377.05 | 86.97 → 88.46 |
+| ONNX Runtime CPU | 513.83 → 397.37 | 22.7% | 407.87 | 89.33 → 89.33 |
+
+Windows x64, OpenVINO 2026.5.1, ONNX Runtime 1.29.0, RVC v2 ONNX, 48 kHz, 3 s of extra context, 85 ms crossfade, no index. We requested FP16 on the integrated GPU and FP32 on CPU. Each path ran separately with one stream and six warm-up blocks, followed by a reset of the audio history. The automated score uses 12 seconds of aligned audio, a different window from the CUDA table above. NPU and ROCm are experimental and unverified on hardware.
+
+## Measurement and scoring (CUDA)
 
 - Windows x64, RTX 5090 D v2, PyTorch 2.11.0+cu130. Hybrid development build based on 1.17.0, RVC Official 1.2.0 and VCC Legacy 1.2.0. Hybrid used PyTorch CUDA Graph with pitch batching off.
 - One stream, the same RVC v2 PTH, 48 kHz mono, 200 ms blocks, 3 s of context, 85 ms crossfade, RMVPE, pitch shift 0 and index mix 0. Hybrid used a voicing threshold of 0.03 and RMS mix of 0.5. Each engine kept its own volume and precision settings.
