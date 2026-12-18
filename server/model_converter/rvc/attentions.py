@@ -7,6 +7,12 @@ from .commons import subsequent_mask, convert_pad_shape
 from .modules import LayerNorm
 
 
+def _relative_band(padded, radius):
+    """View [B,H,T,T+2R] as the T diagonal neighbourhoods of width 2R+1."""
+    windows = padded.unfold(-1, 2 * radius + 1, 1)
+    return windows.diagonal(dim1=2, dim2=3).transpose(2, 3)
+
+
 class Encoder(nn.Module):
     def __init__(self, hidden_channels, filter_channels, n_heads, n_layers, kernel_size=1, p_dropout=0.0, window_size=10, **kwargs):
         super().__init__()
@@ -155,6 +161,7 @@ class MultiHeadAttention(nn.Module):
         self.proximal_bias = proximal_bias
         self.proximal_init = proximal_init
         self.attn = None
+        self.compact_relative = False
 
         self.k_channels = channels // n_heads
         self.conv_q = nn.Conv1d(channels, channels, 1)
@@ -194,11 +201,20 @@ class MultiHeadAttention(nn.Module):
         key = key.view(b, self.n_heads, self.k_channels, t_s).transpose(2, 3)
         value = value.view(b, self.n_heads, self.k_channels, t_s).transpose(2, 3)
 
-        scores = torch.matmul(query / math.sqrt(self.k_channels), key.transpose(-2, -1))
-        if self.window_size is not None:
+        scaled = query / math.sqrt(self.k_channels)
+        scores = torch.matmul(scaled, key.transpose(-2, -1))
+        w = self.window_size
+        compact = self.compact_relative and t_s >= 512 and w is not None and 0 < w < t_s == t_t
+        if compact:
+            # Only the relative embedding is local. All keys still participate
+            # in the softmax, including positions outside this band.
+            padded = F.pad(scores, (w, w))
+            _relative_band(padded, w).add_(self._matmul_with_relative_keys(scaled, self.emb_rel_k))
+            scores = padded[..., w:-w]
+        elif self.window_size is not None:
             assert t_s == t_t, "Relative attention is only available for self-attention."
             key_relative_embeddings = self._get_relative_embeddings(self.emb_rel_k, t_s)
-            rel_logits = self._matmul_with_relative_keys(query / math.sqrt(self.k_channels), key_relative_embeddings)
+            rel_logits = self._matmul_with_relative_keys(scaled, key_relative_embeddings)
             scores_local = self._relative_position_to_absolute_position(rel_logits)
             scores = scores + scores_local
         if self.proximal_bias:
@@ -213,7 +229,10 @@ class MultiHeadAttention(nn.Module):
         p_attn = F.softmax(scores, dim=-1)  # [b, n_h, t_t, t_s]
         p_attn = self.drop(p_attn)
         output = torch.matmul(p_attn, value)
-        if self.window_size is not None:
+        if compact:
+            weights = _relative_band(F.pad(p_attn, (w, w)), w).contiguous()
+            output = output + self._matmul_with_relative_values(weights, self.emb_rel_v)
+        elif self.window_size is not None:
             relative_weights = self._absolute_position_to_relative_position(p_attn)
             value_relative_embeddings = self._get_relative_embeddings(self.emb_rel_v, t_s)
             output = output + self._matmul_with_relative_values(relative_weights, value_relative_embeddings)

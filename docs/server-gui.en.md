@@ -12,7 +12,7 @@ Open `VoiceChangerServer.exe`, complete [initial setup](windows-setup.en.md), se
 <a id="runtime"></a>
 ## Found another voice you like?
 
-The **Hybrid 1.16 and matching Server** let you add runtimes later. If you already use PyTorch for PTH and want to try an ONNX voice, here’s how.
+The **Hybrid 1.16+ and matching Server** let you add runtimes later. If you already use PyTorch for PTH and want to try an ONNX voice, here’s how.
 
 1. Stop the service and choose Hybrid under **Components → Dependencies**.
 2. Keep PyTorch selected if you still want it. Add ONNX Runtime or OpenVINO, check the download size and confirm the plan.
@@ -43,6 +43,8 @@ For dedicated RVC sessions on Windows, allow ROCm and restart after installing A
 ## Share one Hybrid Worker across clients
 
 Everyone can pick a voice, adjust pitch and clear their own buffer. Compatible sessions share loaded models to save memory. Sharing also works with PyTorch CUDA.
+
+If several voices arrive together and requests queue up, stop the service, turn on **Inference → Pitch batching**, then start it again. This option requires compatible Hybrid and Server versions, PyTorch CUDA for every stage and CUDA Graph. It uses extra VRAM, so leave it off by default for a single voice.
 
 ![The Host routes two audio streams to one Hybrid Worker. Each voice has its own settings and buffer, and the streams share compatible models.](images/shared-en.svg)
 

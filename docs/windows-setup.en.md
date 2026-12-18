@@ -16,13 +16,13 @@ Extract the Windows x64 desktop ZIP to a writable folder and open `Start.bat`. C
 | Model | What to prepare before starting the service |
 | --- | --- |
 | RVC v2 PTH on Alpha 1 | Check **Components → PTH converter**. If it’s ready, you’re all set. |
-| Standard RVC v2 PTH with Hybrid 1.16 in Beta 2 | On a compatible NVIDIA GPU, choose PyTorch CUDA to open the file directly. No separate converter needed. |
+| Standard RVC v2 PTH with Hybrid 1.17 in Beta 3 | On a compatible NVIDIA GPU, choose PyTorch CUDA to open the file directly. No separate converter needed. |
 | Compatible RVC v2 ONNX | Choose ONNX Runtime or OpenVINO. Skip the converter. |
 | [Beatrice V2 rc.0 ZIP](hybrid.en.md#beatrice) | Install OpenVINO and try the CPU first. |
 
 To use PTH with ONNX Runtime or OpenVINO, you’ll need an environment that can make an ONNX copy. If you don’t have one, add **PTH converter**. The standalone download is up to 149 MiB. Your original PTH and optional index stay in place.
 
-[Runtime selection](hybrid.en.md#runtime) in Beta 2 also needs matching Client and Server versions.
+[Runtime selection](hybrid.en.md#runtime) in Beta 3 also needs matching Client and Server versions.
 
 ## Set up Client
 

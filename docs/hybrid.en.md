@@ -2,12 +2,14 @@
 
 [Home](../README.en.md) · [日本語](hybrid.md) · [简体中文](hybrid.zh-CN.md) · English
 
+Hybrid RVC can keep an 85 ms crossfade with 40 or 80 ms blocks. Server can batch pitch estimation across concurrent streams. This uses extra GPU memory and is off by default.
+
 RVC v2 and Beatrice V2 rc.0 use shared model slots. Incompatible models remain visible after an engine change. Moving or deleting a slot affects every engine.
 
 <a id="runtime"></a>
 ## Which runtime suits your voice?
 
-You can choose a runtime in the **Beta 2 package with Hybrid 1.16 and matching Client and Server apps**. Using Alpha 1? Start with [your model file](windows-setup.en.md#pth).
+You can choose a runtime in the **Beta 3 package with Hybrid 1.17 and matching Client and Server apps**. Using Alpha 1? Start with [your model file](windows-setup.en.md#pth).
 
 1. **Set up Server.** For a standard RVC v2 PTH voice on a compatible NVIDIA GPU, PyTorch CUDA is enough. Add ONNX Runtime or OpenVINO for ONNX voices or a custom embedder.
 2. **Choose Compute → Runtime → Auto in Client.** With the standard embedder, CUDA Graph enabled and all stages on one compatible GPU, Auto prefers PyTorch for PTH. Hybrid makes an ONNX copy only when needed and keeps your original.

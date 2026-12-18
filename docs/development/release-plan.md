@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `v0.2.0-beta` | Beta 1。Hybrid 1.16.0、実行環境の選択、署名付き更新一覧 | Preview |
 | `v0.3.0-beta` | Beta 2。配布・移行と初回セットアップの改善 | Preview |
+| `v0.4.0-beta` | Beta 3。Hybrid 1.17.0 の独立配布、短いブロックと同時接続の改善 | Preview |
 | `v1.0.0-rc.1` | 必要に応じて最終確認 | Preview |
 | `v1.0.0` | 最初の正式版 | Stable |
 
@@ -19,11 +20,11 @@ Beta 2 までの作業は、共通ビルド（B0）、更新チャンネルと�
 
 ```powershell
 # 計画の確認のみ
-.\Release.bat v0.3.0-beta --previous .\previous\desktop.json
+.\Release.bat v0.4.0-beta --previous .\previous\desktop.json
 # ローカルでビルドし、公開鍵で検証
-.\Release.bat v0.3.0-beta --previous .\previous\desktop.json --build --notes "Beta 2"
+.\Release.bat v0.4.0-beta --previous .\previous\desktop.json --build --notes "Beta 3"
 # 配布時のソースと公開鍵を使って再確認
-.\Release.bat v0.3.0-beta --previous .\previous\desktop.json --verify .\dist\windows-xxxx
+.\Release.bat v0.4.0-beta --previous .\previous\desktop.json --verify .\dist\windows-xxxx
 ```
 
 通常の開発には引き続き `Build.bat` を使います。`Release.bat` はタグ作成・アップロード・公開を行いません。変更のないエンジンは URL、配布番号、日時を引き継ぎます。Hybrid のバージョンが上がった場合だけ新しい軽量 ZIP を作成します。

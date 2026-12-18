@@ -282,14 +282,14 @@ bool checkPreferences(App& app) {
         write(app.prefs,existing);
         app.loadPreferences(existing);
         app.inference.warmCpu=app.inference.warmCuda=app.inference.metrics=true;
-        app.inference.warmAll=app.inference.graph=true;
+        app.inference.warmAll=app.inference.graph=app.inference.pitchBatch=true;
         change(app.warmBox,L"3,3");
         if (app.preparePolicy(launch) || read(app.prefs)!=existing) return false;
         app.page=Panel;
         change(app.warmBox,L"3, 4");
         if (!app.preparePolicy(launch)) return false;
         existing["hybridPolicy"]={{"policy","333"},{"metrics",true},{"warmCpu",true},{"warmAll",true},
-                                  {"warmCuda",true},{"graph",true},{"warmSlots","3,4"}};
+                                  {"warmCuda",true},{"graph",true},{"pitchBatch",true},{"warmSlots","3,4"}};
         app.inference={};
         app.loadPreferences(read(app.prefs));
         if (app.inference.settings()!=existing["hybridPolicy"] || content(app.warmBox)!=L"3,4") return false;
@@ -462,7 +462,29 @@ bool checkVariants(App& app,HDC dc) {
     engine.update({{"hybrid_variant","torch-all"},{"hybrid_torch",true},{"hybrid_ort",true},{"hybrid_ov",true}});
     app.inference=app.defaultPolicy();
     app.layout({dc,96,2,{false}},900,600);
-    if (!app.buttons.at(PermitTorch).enabled || !app.packagePolicy().launchable()) return false;
+    if (!app.buttons.at(PermitTorch).enabled || !app.packagePolicy().launchable() ||
+        app.buttons.count(PitchBatch)) return false;
+    engine["hybrid_pitch_batch"]=true;
+    app.layout({dc,96,2,{false}},900,600);
+    if (!app.buttons.at(PitchBatch).enabled || app.packagePolicy().pitchBatch) return false;
+    app.action(PitchBatch);
+    if (!app.packagePolicy().pitchBatch || app.inference.settings()["pitchBatch"]!=true) return false;
+    app.packagePolicy().apply(variables);
+    if (std::count(variables.begin(),variables.end(),L"VC_HYBRID_PITCH_BATCH=1")!=1) return false;
+    app.action(CudaGraph);
+    app.layout({dc,96,2,{false}},900,600);
+    if (app.buttons.at(PitchBatch).enabled || app.packagePolicy().pitchBatch) return false;
+    app.action(CudaGraph);
+    app.action(PermitTorch);
+    if (app.packagePolicy().pitchBatch) return false;
+    app.action(PermitTorch);
+    app.action(PitchCuda);
+    if (app.packagePolicy().pitchBatch) return false;
+    app.action(PitchCuda);
+    app.layout({dc,96,2,{false}},900,600);
+    app.action(PitchBatch);
+    if (app.inference.pitchBatch) return false;
+    engine.erase("hybrid_pitch_batch");
     app.action(PermitOrt);
     app.action(PermitOv);
     app.action(PermitTorch); // Cannot disable the only remaining runtime.
@@ -496,7 +518,7 @@ bool checkVariants(App& app,HDC dc) {
 bool checkSharing(App& app,HDC dc) {
     Args vars{L"vc_hybrid_parallel=streams",L"VC_HYBRID_PROFILE=cuda-vec",L"VC_HYBRID_WARM_SLOTS=99",
               L"VC_HYBRID_POLICY=111",L"VC_HYBRID_METRICS=1",L"VC_HYBRID_WARM_PROFILES=cuda-all",
-              L"VC_HYBRID_ACCEL=graph",L"VC_HYBRID_RUNTIMES=ov",L"X=1"};
+              L"VC_HYBRID_ACCEL=graph",L"VC_HYBRID_RUNTIMES=ov",L"vc_hybrid_pitch_batch=1",L"X=1"};
     HybridLaunch launch;
     launch.apply(vars);
     if (vars!=Args{L"X=1",L"VC_HYBRID_POLICY=333",L"VC_HYBRID_METRICS=0",L"VC_HYBRID_ACCEL=off"}) return false;
@@ -973,9 +995,9 @@ int exercise(App& app, const fs::path& output) {
         app.engines[1]["hybrid_npu"]=true;
         app.engines[1]["hybrid_ov_gpu"]=true;
         if (!render(L"policy",900,600,policyRender) || !app.buttons.count(AllowNpu) || !app.buttons.count(AllowRocm)) return 51;
-        app.engines[1].update({{"hybrid_torch",true},{"hybrid_ort",false},{"hybrid_ov",true}});
+        app.engines[1].update({{"hybrid_torch",true},{"hybrid_ort",false},{"hybrid_ov",true},{"hybrid_pitch_batch",true}});
         if (!render(L"runtime-access",900,600,policyRender)) return 112;
-        for (auto key:{"hybrid_torch","hybrid_ort","hybrid_ov"}) app.engines[1].erase(key);
+        for (auto key:{"hybrid_torch","hybrid_ort","hybrid_ov","hybrid_pitch_batch"}) app.engines[1].erase(key);
         app.engines[1].erase("hybrid_rocm");
         app.engines[1].erase("hybrid_npu");
         app.engines[1].erase("hybrid_ov_gpu");

@@ -139,7 +139,7 @@ struct HybridLaunch {
     // ContentVec, F0, decoder. Bit 0 allows CPU, bit 1 CUDA.
     bool npu=false,rocm=false;
     Text policy=L"333", slots, ovGpu; // Empty on pre-1.6 settings. Independent OpenVINO GPU permissions.
-    bool metrics=false, warmCpu=false, warmCuda=false, warmAll=false, graph=false;
+    bool metrics=false, warmCpu=false, warmCuda=false, warmAll=false, graph=false, pitchBatch=false;
     bool ortCpu=false; // Installed runtime, never a persisted preference.
     bool valid() const {
         return policy.size()==3 && policy.find_first_not_of(L"123")==Text::npos &&
@@ -157,6 +157,9 @@ struct HybridLaunch {
         return permits(Ort) || (permits(Ov) && canWarmCpu()) || (permits(Torch) && fullCuda() && graph);
     }
     bool canGraph() const { return valid() && policy!=L"111"; }
+    bool canBatch() const {
+        return runtimePolicy && permits(Torch) && graph && valid() && fullCuda();
+    }
     HybridLaunch forPackage(bool cuda,const Text& variant={},bool stageOptions=false,int installed=-1) const {
         HybridLaunch result=*this;
         result.runtimePolicy=installed>=0;
@@ -177,11 +180,13 @@ struct HybridLaunch {
         result.warmCuda&=result.canWarmCuda();
         result.warmAll&=result.canWarmAll();
         result.graph&=result.canGraph();
+        result.pitchBatch&=result.canBatch();
         return result;
     }
     Json settings() const {
         Json result={{"policy",utf8(policy)},{"metrics",metrics},{"warmCpu",warmCpu},
                 {"warmCuda",warmCuda},{"warmAll",warmAll},{"graph",graph},{"warmSlots",utf8(slots)}};
+        if (pitchBatch) result["pitchBatch"]=true;
         if (rocm) result["rocm"]=true;
         if (npu) result["npu"]=true;
         if (!ovGpu.empty()) result["ovGpu"]=utf8(ovGpu);
@@ -215,7 +220,7 @@ struct HybridLaunch {
         vars.erase(std::remove_if(vars.begin(),vars.end(),[](const Text& v){
             for (auto key:{L"VC_HYBRID_PROFILE=",L"VC_HYBRID_PARALLEL=",L"VC_HYBRID_WARM_SLOTS=",
                            L"VC_HYBRID_WARM_PROFILES=",L"VC_HYBRID_METRICS=",L"VC_HYBRID_POLICY=",L"VC_HYBRID_OV_GPU=",L"VC_HYBRID_NPU=",L"VC_HYBRID_ROCM=",
-                           L"VC_HYBRID_ACCEL=",L"VC_HYBRID_RUNTIMES="})
+                           L"VC_HYBRID_ACCEL=",L"VC_HYBRID_RUNTIMES=",L"VC_HYBRID_PITCH_BATCH="})
                 if (!_wcsnicmp(v.c_str(),key,wcslen(key))) return true;
             return false;
         }),vars.end());
@@ -230,6 +235,7 @@ struct HybridLaunch {
         if (!ovGpu.empty()) vars.push_back(L"VC_HYBRID_OV_GPU="+ovGpu);
         vars.push_back(metrics?L"VC_HYBRID_METRICS=1":L"VC_HYBRID_METRICS=0");
         vars.push_back(graph && canGraph()?L"VC_HYBRID_ACCEL=graph":L"VC_HYBRID_ACCEL=off");
+        if (pitchBatch && canBatch()) vars.push_back(L"VC_HYBRID_PITCH_BATCH=1");
         Text warm;
         if (warmCpu && canWarmCpu()) warm=ortCpu?L"ort":L"cpu";
         if (warmCuda && canWarmCuda()) warm+=warm.empty()?L"cuda-vec":L",cuda-vec";

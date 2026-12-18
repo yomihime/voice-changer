@@ -19,7 +19,7 @@ enum Action {
     SaveLan, RevertLan, CopyAddress, CopyPair, RotatePair, DisconnectLan, GoLan, Certificate,
     QuickLanguage, SharedLimit, SharedLan, SharedStop, SharedLast=SharedStop+4,
     VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm,
-    PermitTorch, PermitOrt, PermitOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, ShareLoad, AccentChoice, AccentLast=AccentChoice+accentCount-1,
+    PermitTorch, PermitOrt, PermitOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, PitchBatch, ShareLoad, AccentChoice, AccentLast=AccentChoice+accentCount-1,
     Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue, Converter,
     ScanStorage, CleanSafe, CleanDownloads, CleanUnused, CleanGpu, RetrySetup, GoPanel
 };
@@ -210,6 +210,7 @@ struct App {
         case Lan: return tr(L"局域网",L"ネットワーク",L"Network");
         case Sharing: return tr(L"共享会话",L"共有セッション",L"Sessions");
         case Policy: return tr(L"推理策略",L"推論ポリシー",L"Inference");
+        case PitchBatch: return tr(L"音高微批处理",L"ピッチ一括処理",L"Pitch batching");
         case ShareLoad: return tr(L"共享负载",L"負荷を共有",L"Share load");
         case CudaGraph: return tr(L"CUDA Graph 加速",L"CUDA Graph 高速化",L"CUDA Graph acceleration");
         case SharedLimit: return tr(L"上限",L"上限",L"Limit");
@@ -301,6 +302,7 @@ struct App {
     bool isHybrid() const {return get(component(),"engine_id")=="rvc-hybrid";}
     bool hasPolicy() const {return isHybrid() && get(component(),"hybrid_policy_version")==1;}
     bool hasCuda() const {return get(component(),"hybrid_cuda")==true;}
+    bool hasPitchBatch() const {return hasPolicy() && get(component(),"hybrid_pitch_batch")==true;}
     bool hasPrecision() const {return hasPolicy() && hasCuda() && get(component(),"hybrid_precision")==true;}
     bool hasRocm() const {return hasPolicy() && get(component(),"hybrid_rocm")==true;}
     bool hasNpu() const {return hasPolicy() && get(component(),"hybrid_npu")==true;}
@@ -323,6 +325,7 @@ struct App {
     }
     HybridLaunch packagePolicy() const {
         auto result=inference.forPackage(hasCuda(),hybridVariant(),hasStageOptions(),installedRuntimes());
+        if (!hasPitchBatch()) result.pitchBatch=false;
         if (!hasRocm() || !result.permits(HybridLaunch::Ort)) result.rocm=false;
         if (!hasNpu() || !result.permits(HybridLaunch::Ov)) result.npu=false;
         if (!hasOvGpu() || !result.permits(HybridLaunch::Ov)) result.ovGpu.clear();
@@ -443,6 +446,7 @@ struct App {
             inference.warmCuda=get(savedPolicy,"warmCuda")==true;
             inference.warmAll=get(savedPolicy,"warmAll")==true;
             inference.graph=get(savedPolicy,"graph")==true;
+            inference.pitchBatch=get(savedPolicy,"pitchBatch")==true;
             if (!get(savedPolicy,"policy").is_string() || !inference.valid() ||
                 !inference.setSlots(field(savedPolicy,"warmSlots"))) {
                 // Invalid persisted permissions must never expand to the defaults.

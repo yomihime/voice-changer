@@ -324,6 +324,7 @@ class HybridLifecycle(unittest.TestCase):
                 self.assertEqual(engine["hybrid_ort"], "flatbuffers" in names)
                 self.assertEqual(engine["hybrid_ov"], "openvino" in names)
                 self.assertEqual(engine["hybrid_torch"], "torch" in names)
+                self.assertEqual(engine["hybrid_pitch_batch"], "torch" in names)
                 self.assertEqual(engine["hybrid_beatrice"], variant != "torch-cuda")
                 self.assertEqual(engine["hybrid_beatrice_ov"], "openvino" in names)
                 self.assertEqual(engine["hybrid_npu"], "openvino" in names)

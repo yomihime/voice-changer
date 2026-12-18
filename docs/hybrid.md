@@ -2,12 +2,14 @@
 
 [ホーム](../README.md) · [简体中文](hybrid.zh-CN.md) · [English](hybrid.en.md)
 
+Hybrid の RVC では、40 ms や 80 ms のブロックでもクロスフェードを 85 ms に保てます。 複数人で使うときは、Server で音高の推定をまとめて処理できます。ビデオメモリーを多く使うため、初期設定ではオフです。
+
 標準の RVC v2 と Beatrice V2 rc.0 に対応しています。登録したモデルは各エンジンで同じ番号に表示されます。「非対応」の場合は対応するエンジンに切り替えてください。移動や削除は他のエンジンにも反映されます。
 
 <a id="runtime"></a>
 ## どのランタイムにしよう？
 
-**Beta 2 の Hybrid 1.16 と対応する Client・Server** で選べます。Alpha 1 をお使いなら、[モデル別の準備](windows-setup.md#pth)からどうぞ。
+**Beta 3 の Hybrid 1.17 と対応する Client・Server** で選べます。Alpha 1 をお使いなら、[モデル別の準備](windows-setup.md#pth)からどうぞ。
 
 1. **Server で準備。** 標準の RVC v2 PTH と対応する NVIDIA GPU なら、まずは PyTorch CUDA だけで大丈夫。ONNX の声や別の埋め込みモデルも使うなら、ONNX Runtime か OpenVINO を追加します。
 2. **Client で「推論設定」→「ランタイム」→「自動」。** 標準の埋め込みモデルを使い、同じ GPU で全段を処理できる場合は、CUDA Graph を有効にすると PyTorch を優先します。ONNX のコピーが必要になったら、元の PTH を残したまま作成します。

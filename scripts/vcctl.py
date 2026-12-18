@@ -101,7 +101,7 @@ def _hybrid_policy(data, plugin, prefs, variant, runtime_policy, *, checking=Fal
     installed = offline.HYBRID_RUNTIMES[variant]
     if checking and runtime_policy:
         # Verify all selected extensions independently of the current server policy.
-        return "333", "graph", "000", "0", "0", installed
+        return "333", "graph", "000", "0", "0", installed, False
     policy = os.environ.get("VC_HYBRID_POLICY")
     rocm = npu = False
     ov_mask = "000"
@@ -142,9 +142,10 @@ def _hybrid_policy(data, plugin, prefs, variant, runtime_policy, *, checking=Fal
     accel = os.environ.get("VC_HYBRID_ACCEL", "graph" if graph and policy != "111" else "off")
     if accel not in ("off", "static", "bound", "graph"):
         raise ValueError("Invalid VC_HYBRID_ACCEL")
+    pitch_batch = os.environ.get("VC_HYBRID_PITCH_BATCH", "1" if native.get("pitchBatch") is True else "0")
     return (policy, accel, os.environ.get("VC_HYBRID_OV_GPU", ov_mask),
             os.environ.get("VC_HYBRID_NPU", "1" if npu else "0"),
-            os.environ.get("VC_HYBRID_ROCM", "1" if rocm else "0"), allowed)
+            os.environ.get("VC_HYBRID_ROCM", "1" if rocm else "0"), allowed, pitch_batch == "1")
 
 
 def _hybrid_exporter(data):
@@ -184,10 +185,12 @@ def _env(data, plugin=None, *, checking=False):
         variant, runtime_policy = offline.hybrid_distribution(plugin)
         env["VC_HYBRID_VARIANT"] = variant
         prefs = hybrid_profiles.details(data, variant=variant)
-        policy, accel, ov_mask, npu, rocm, allowed = _hybrid_policy(
+        policy, accel, ov_mask, npu, rocm, allowed, pitch_batch = _hybrid_policy(
             data, plugin, prefs, variant, runtime_policy, checking=checking)
         if runtime_policy:
             env["VC_HYBRID_RUNTIMES"] = ",".join(allowed)
+        if not checking and os.environ.get("VC_HYBRID_PARALLEL_FRONT") in ("0", "1"):
+            env["VC_HYBRID_PARALLEL_FRONT"] = os.environ["VC_HYBRID_PARALLEL_FRONT"]
         cuda = variant in offline.HYBRID_CUDA_VARIANTS and ("torch" in allowed or "ort" in allowed)
         torch_worker = variant in offline.HYBRID_TORCH_VARIANTS
         if torch_worker and "ort" in allowed and not env.get("HYBRID_CUDA_DLL_DIR"):
@@ -210,6 +213,10 @@ def _env(data, plugin=None, *, checking=False):
                 env["VC_HYBRID_EXPORT_PYTHON"], env["VC_HYBRID_EXPORT_SERVER"] = exporter
         if accel != "off" and cuda:
             env["VC_HYBRID_ACCEL"] = accel
+            if (not checking and torch_worker and "torch" in allowed and accel == "graph"
+                    and pitch_batch and (policy is None or set(policy) <= {"2", "3"})
+                    and hybrid_profiles.supports_pitch_batch(plugin)):
+                env["VC_HYBRID_PITCH_BATCH"] = "1"
         if policy is not None:
             if not (offline.worker_dir(plugin) / "policy.py").is_file():
                 raise ValueError("Hybrid execution policy requires a newer engine package")
@@ -514,7 +521,8 @@ def _start(data, port, *, local_only=False):
         cmd.append("--local-only")
     # This first hop is another vcctl. Validate only after it has locked and identified the plugin.
     env = _env(data)
-    for name in ("POLICY", "RUNTIMES", "OV_GPU", "NPU", "ROCM", "ACCEL", "PARALLEL", "WARM_PROFILES", "WARM_SLOTS", "METRICS"):
+    for name in ("POLICY", "RUNTIMES", "OV_GPU", "NPU", "ROCM", "HIP_GRAPH", "ACCEL", "PARALLEL",
+                 "PITCH_BATCH", "PARALLEL_FRONT", "WARM_PROFILES", "WARM_SLOTS", "METRICS"):
         key = "VC_HYBRID_" + name
         if key in os.environ:
             env[key] = os.environ[key]

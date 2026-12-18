@@ -30,6 +30,17 @@ def supports_precision(plugin):
     return all((plugin / "hybrid" / name).is_file() for name in ("policy.py", "precision.py"))
 
 
+def supports_pitch_batch(plugin):
+    """Older engines do not advertise the optional extra graph."""
+    path = plugin / "hybrid/worker.json"
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(65537)
+        return len(raw) <= 65536 and offline._json(raw).get("pitch_batch") is True
+    except (OSError, ValueError):
+        return False
+
+
 def check_fixed_policy(profile, native):
     """A fixed profile must still satisfy the server's stage limits."""
     mask = native["policy"]

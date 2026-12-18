@@ -13,6 +13,10 @@ def display_language(choice, system_tag):
 
 # Chinese source -> Japanese, English. The order matches the native client.
 MESSAGES = {
+    "音高微批处理": ("ピッチ一括処理", "Pitch batching"),
+    "合并多路音高估计，额外占用显存。需全程 PyTorch CUDA 和 CUDA Graph。": (
+        "複数の音声をまとめて処理し、VRAM を多く使います。全段 PyTorch CUDA と CUDA Graph が必要です。",
+        "Groups pitch requests across clients and uses extra VRAM. Requires PyTorch CUDA for all stages and CUDA Graph."),
     "版本发布页": ("リリース一覧", "Releases"),
     "本机连接": ("ローカル接続", "Local"),
     "未连接": ("未接続", "Offline"),

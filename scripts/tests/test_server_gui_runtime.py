@@ -68,6 +68,28 @@ class SettingsTests(unittest.TestCase):
                     runtime.runtime_permissions(root, installed, invalid)
             self.assertEqual(json.loads(path.read_bytes()), original)
 
+    def test_pitch_batch_is_opt_in_and_respects_device_limits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / ".runtime/server-gui/settings.json"
+            self.assertEqual(runtime.pitch_batch_preference(root), (True, False))
+            self.assertFalse(path.exists())
+            self.assertEqual(runtime.pitch_batch_preference(root, True), (True, True))
+            saved = json.loads(path.read_bytes())
+            self.assertTrue(saved["hybridPolicy"]["pitchBatch"])
+            saved["accent"] = 3
+            for override in (dict(graph=False), dict(runtimes="ov"), dict(policy="313")):
+                copy = dict(saved, hybridPolicy={**saved["hybridPolicy"], **override})
+                path.write_text(json.dumps(copy))
+                self.assertEqual(runtime.pitch_batch_preference(root), (False, False))
+                with self.assertRaises(ValueError):
+                    runtime.pitch_batch_preference(root, True)
+                self.assertEqual(json.loads(path.read_bytes()), copy)
+            path.write_text(json.dumps(saved))
+            self.assertEqual(runtime.pitch_batch_preference(root, False), (True, False))
+            del saved["hybridPolicy"]["pitchBatch"]
+            self.assertEqual(json.loads(path.read_bytes()), saved)
+
     def test_lan_snapshot_has_only_public_fields(self):
         data = dict(ip="10.11.12.13", port=19888, server_device=True, paired=False,
                     pairing_code="do-not-retain", certificate_path="server.cer", certificate_sha256="ab" * 32)

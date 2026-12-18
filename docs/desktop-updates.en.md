@@ -26,9 +26,9 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 
 [Prepare models](windows-setup.en.md) · [Compare quality and speed](development/voice-score.en.md) · [Backups](faq.en.md)
 
-Beta 2 builds need matching Client and Server apps for [Hybrid 1.16 runtime selection](hybrid.en.md#runtime). Alpha 1 doesn’t have this control.
+Beta 3 builds need matching Client and Server apps for [Hybrid 1.17 runtime selection](hybrid.en.md#runtime). Alpha 1 doesn’t have this control.
 
-On Beta 1, update each app separately. From Alpha, extract to a fresh folder and import your settings and models before first launch.
+On Beta 1 or 2, update each app separately, then update Hybrid in Server. From Alpha, extract to a fresh folder and import your settings and models before first launch.
 
 ## Update or roll back an engine
 

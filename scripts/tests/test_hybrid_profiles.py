@@ -19,10 +19,44 @@ class ProfileTests(unittest.TestCase):
     def receipt(self, engine="rvc-hybrid", profile="cpu", version="1.15.0"):
         (self.plugin.parent / "receipt.json").write_text(json.dumps(dict(engine_id=engine, profile=profile, version=version)))
 
+    def test_pitch_batch_requires_explicit_opt_in_and_a_capable_package(self):
+        worker = self.plugin / "hybrid"
+        worker.mkdir()
+        for filename in ("policy.py", "precision.py"):
+            (worker / filename).touch()
+        self.receipt(profile="torch-all", version="1.16.0")
+        self.enterContext(patch.object(offline, "worker_python", return_value=self.data / "venv/Scripts/python.exe"))
+        self.enterContext(patch.dict(os.environ))
+        for key in list(os.environ):
+            if key.startswith("VC_HYBRID_"):
+                del os.environ[key]
+        path = self.data / ".runtime/server-gui/settings.json"
+        path.parent.mkdir(parents=True)
+        flag = "VC_HYBRID_PITCH_BATCH"
+
+        def enabled(**changes):
+            policy = dict(policy="333", graph=True, pitchBatch=True)
+            policy.update(changes)
+            path.write_text(json.dumps(dict(hybridPolicy=policy)))
+            return flag in vcctl._env(self.data, self.plugin)
+
+        self.assertFalse(enabled())
+        (worker / "worker.json").write_text(json.dumps({"pitch_batch": True}))
+        self.assertFalse(enabled(pitchBatch=False))
+        self.assertFalse(enabled(pitchBatch="true"))
+        self.assertFalse(enabled(graph=False))
+        self.assertFalse(enabled(policy="313"))
+        self.assertFalse(enabled(runtimes="ort,ov"))
+        self.assertTrue(enabled())
+        self.assertNotIn(flag, vcctl._env(self.data, self.plugin, checking=True))
+        with patch.dict(os.environ, {flag: "0"}):
+            self.assertFalse(enabled())
+
     def test_torch_packages_use_their_own_python_and_runtime_permissions(self):
         (self.plugin / "hybrid").mkdir()
         for name in ("policy.py", "precision.py", "prepare.py", "ov_gpu.py", "rocm.py"):
             (self.plugin / "hybrid" / name).touch()
+        (self.plugin / "hybrid/worker.json").write_text(json.dumps({"pitch_batch": True}))
         python = self.data / "venv/Scripts/python.exe"
         libs = self.data / "venv/Lib/site-packages/torch/lib"
         libs.mkdir(parents=True)
@@ -41,6 +75,9 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual("VC_HYBRID_OV_GPU" in env, "ov" in names)
             self.assertEqual(env.get("HYBRID_CUDA_DLL_DIR"), str(libs) if "ort" in names else None)
             self.assertEqual(env["VC_HYBRID_EXPORT_PYTHON"], str(python))
+            with patch.dict(os.environ, VC_HYBRID_PITCH_BATCH="1"):
+                self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_PITCH_BATCH"], "1")
+                self.assertNotIn("VC_HYBRID_PITCH_BATCH", vcctl._env(self.data, self.plugin, checking=True))
         path = self.data / ".runtime/server-gui/settings.json"
         path.parent.mkdir(parents=True)
         path.write_text('{"hybridPolicy":{"policy":"111","graph":false,"runtimes":"ov,ort"}}')
