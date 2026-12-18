@@ -52,6 +52,22 @@ class ProfileTests(unittest.TestCase):
         with patch.dict(os.environ, {flag: "0"}):
             self.assertFalse(enabled())
 
+    def test_residual_options_require_explicit_torch_cuda_graph(self):
+        worker = self.plugin / "hybrid"
+        worker.mkdir()
+        (worker / "policy.py").touch()
+        self.receipt(profile="torch-all", version="1.17.0")
+        self.enterContext(patch.object(offline, "worker_python", return_value=self.data / "python.exe"))
+        flags = {"VC_HYBRID_GROUPED": "1", "VC_HYBRID_A_UNFOLD": "0"}
+        with patch.dict(os.environ, flags, clear=True):
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual({key: env[key] for key in flags}, flags)
+            self.assertTrue(flags.keys().isdisjoint(vcctl._env(self.data, self.plugin, checking=True)))
+            for overrides in ({"VC_HYBRID_ACCEL": "off"}, {"VC_HYBRID_RUNTIMES": "ov,ort"},
+                              {"VC_HYBRID_GROUPED": "invalid", "VC_HYBRID_A_UNFOLD": "true"}):
+                with patch.dict(os.environ, overrides):
+                    self.assertTrue(flags.keys().isdisjoint(vcctl._env(self.data, self.plugin)))
+
     def test_torch_packages_use_their_own_python_and_runtime_permissions(self):
         (self.plugin / "hybrid").mkdir()
         for name in ("policy.py", "precision.py", "prepare.py", "ov_gpu.py", "rocm.py"):

@@ -531,7 +531,7 @@ class GeneratorNSF(torch.nn.Module):
         har_source = har_source.transpose(1, 2)
         return self.synthesize(x, har_source, g)
 
-    def synthesize(self, x, har_source, g=None):
+    def synthesize(self, x, har_source, g=None, *, residual_stage=None):
         x = self.conv_pre(x)
         if g is not None:
             x = x + self.cond(g)
@@ -542,6 +542,9 @@ class GeneratorNSF(torch.nn.Module):
             x_source = self.noise_convs[i](har_source)
             x = x[:, :, : x_source.shape[2]]
             x = x + x_source
+            if residual_stage is not None:
+                x = residual_stage(i, x)
+                continue
             xs = None
             for j in range(self.num_kernels):
                 if xs is None:

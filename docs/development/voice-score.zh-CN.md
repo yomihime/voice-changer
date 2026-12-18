@@ -8,15 +8,17 @@
 
 | 档位 | 综合声音分 | 音色分 | 单块耗时中位数 |
 | --- | ---: | ---: | ---: |
-| Hybrid · CUDA 质量 E | 89.34 | 92.26 | 12.92 ms |
-| Hybrid · CUDA 均衡 D | 88.03 | 90.50 | 11.00 ms |
-| Hybrid · CUDA 性能 F | 87.24 | 88.86 | 10.11 ms |
-| Hybrid · CUDA 超级质量 A | 89.34 | 92.26 | 18.66 ms |
-| Hybrid · CUDA 超级性能 G | 85.88 | 86.99 | 9.49 ms |
-| VCC Legacy · CUDA | 86.36 | 91.89 | 80.87 ms |
-| RVC Official · CUDA | 84.67 | 91.25 | 13.53 ms |
+| Hybrid · CUDA 质量 E | 89.42 | 92.23 | 10.40 ms |
+| Hybrid · CUDA 均衡 D | 88.57 | 90.50 | 10.14 ms |
+| Hybrid · CUDA 性能 F | 87.45 | 88.83 | 9.58 ms |
+| Hybrid · CUDA 超级质量 A | 89.42 | 92.24 | 12.18 ms |
+| Hybrid · CUDA 超级性能 G | 85.87 | 87.03 | 8.32 ms |
+| VCC Legacy · CUDA | 85.32 | 91.75 | 88.84 ms |
+| RVC Official · CUDA | 84.77 | 91.50 | 14.77 ms |
 
-用相同的 30 秒音频与 RVC v2 模型测量，耗时不含网络和播放缓冲。 RTX 5090 D v2 · 48 kHz · 分块 200 ms · 额外推理 3 秒 · 交叉淡化 85 ms · 索引混合率 0
+Hybrid 使用基于 1.17.0 的开发版，超级质量 A 仅允许波形合成卷积使用 TF32。 [Hybrid 的速度与音质优化](hybrid-optimizations.zh-CN.md)
+
+同一 RVC v2 模型，每条路径计时 330 块，取每轮对齐后的前 30 秒评分。耗时不含网络和播放缓冲。 RTX 5090 D v2 · 48 kHz · 分块 200 ms · 额外推理 3 秒 · 交叉淡化 85 ms · 索引混合率 0
 
 ## 旧版往返耗时与计算效率 · Hybrid 1.13.0
 

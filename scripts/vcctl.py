@@ -214,9 +214,12 @@ def _env(data, plugin=None, *, checking=False):
         if accel != "off" and cuda:
             env["VC_HYBRID_ACCEL"] = accel
             if (not checking and torch_worker and "torch" in allowed and accel == "graph"
-                    and pitch_batch and (policy is None or set(policy) <= {"2", "3"})
-                    and hybrid_profiles.supports_pitch_batch(plugin)):
-                env["VC_HYBRID_PITCH_BATCH"] = "1"
+                    and (policy is None or set(policy) <= {"2", "3"})):
+                if pitch_batch and hybrid_profiles.supports_pitch_batch(plugin):
+                    env["VC_HYBRID_PITCH_BATCH"] = "1"
+                for flag in ("VC_HYBRID_GROUPED", "VC_HYBRID_A_UNFOLD"):
+                    if os.environ.get(flag) in ("0", "1"):
+                        env[flag] = os.environ[flag]
         if policy is not None:
             if not (offline.worker_dir(plugin) / "policy.py").is_file():
                 raise ValueError("Hybrid execution policy requires a newer engine package")

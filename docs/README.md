@@ -10,6 +10,7 @@
 - [アプリの追加と更新](desktop-updates.md)
 - [困ったとき・データの移行](faq.md)
 - [音質と速度の比較](development/voice-score.md) · [简体中文](development/voice-score.zh-CN.md) · [English](development/voice-score.en.md)
+- [Hybrid の処理速度と音質の改善](development/hybrid-optimizations.md)
 
 <a id="development"></a>
 ## 開発・保守
