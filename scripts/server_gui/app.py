@@ -17,7 +17,7 @@ from .diagnostics import repair_available, run_diagnostic, sample_system, scan_e
 from .i18n import Message, display_language
 from .runtime import (
     AudioSnapshot, EndpointState, Settings, ServerController, is_launcher, launcher_module,
-    probe_endpoint, read_settings, runtime_permissions, save_settings,
+    pitch_batch_preference, probe_endpoint, read_settings, runtime_permissions, save_settings,
 )
 from .view import ServerWindowView
 
@@ -195,6 +195,8 @@ class ServerWindow(ServerWindowView):
         self.port_spin.valueChanged.connect(self._settings_changed)
         self.auto_client.currentIndexChanged.connect(self._settings_changed)
         self.lan_switch.checkedChanged.connect(self._settings_changed)
+        self._installed_runtimes = set()
+        self._batch_available = False
         self.scan_button.clicked.connect(self._scan)
         if self.download_settings:
             self._load_network()
@@ -218,7 +220,7 @@ class ServerWindow(ServerWindowView):
             self.select_engine_button.clicked.connect(self._select_engine)
             self.profile_combo.currentIndexChanged.connect(self._update_controls)
             self.profile_button.clicked.connect(self._apply_profile)
-            self._installed_runtimes = set()
+            self.pitch_batch_check.clicked.connect(self._save_pitch_batch)
             for check in self.runtime_checks.values():
                 check.clicked.connect(self._save_permissions)
             self.recipe_button.clicked.connect(self._plan_recipe)
@@ -397,18 +399,32 @@ class ServerWindow(ServerWindowView):
         self.profile_note.setVisible(hybrid)
         self._installed_runtimes = {key for key in self.runtime_checks if hybrid and current.get("hybrid_" + key)}
         self.permission_row.setVisible(bool(self._installed_runtimes))
+        self.pitch_batch_row.setVisible(bool("torch" in self._installed_runtimes and current.get("hybrid_pitch_batch")))
         if self._installed_runtimes:
             self._load_permissions()
 
     def _load_permissions(self):
+        self._batch_available, checked = False, False
         try:
             allowed = runtime_permissions(self._policy_root(), self._installed_runtimes)
+            if not self.pitch_batch_row.isHidden():
+                self._batch_available, checked = pitch_batch_preference(self._policy_root())
         except (OSError, ValueError) as exc:
             allowed = set()
             self._notify("操作未完成", str(exc))
         for key, check in self.runtime_checks.items():
             check.setChecked(key in allowed)
             self.bind_text(check.setToolTip, "已安装" if key in self._installed_runtimes else "未安装")
+
+        self.pitch_batch_check.setChecked(checked)
+
+    def _save_pitch_batch(self):
+        try:
+            pitch_batch_preference(self._policy_root(), self.pitch_batch_check.isChecked())
+        except (OSError, ValueError) as exc:
+            self._notify("无法保存设置", str(exc))
+            self._load_permissions()
+            self._update_controls()
 
     def _policy_root(self):
         return self.root if self.data_root == self.root / ".runtime/offline" else self.data_root
@@ -422,7 +438,8 @@ class ServerWindow(ServerWindowView):
             runtime_permissions(self._policy_root(), self._installed_runtimes, selected)
         except (OSError, ValueError) as exc:
             self._notify("无法保存设置", str(exc))
-            self._load_permissions()
+        self._load_permissions()
+        self._update_controls()
 
     def _list_packages(self, select=None):
         combo = self.package_combo
@@ -1339,6 +1356,8 @@ class ServerWindow(ServerWindowView):
         for key, check in self.runtime_checks.items():
             check.setEnabled(bool(available and can_check and key in self._installed_runtimes
                                   and self.engine_combo.currentData() == "rvc-hybrid"))
+        self.pitch_batch_check.setEnabled(self._batch_available and not self.pitch_batch_row.isHidden()
+                                          and self.runtime_checks["torch"].isEnabled())
         self.import_button.setEnabled(available and can_check)
         self.export_button.setEnabled(bool(available and can_check and status["version"]))
         recipe = bool(package and not package["error"] and package.get("kind") == "engine"

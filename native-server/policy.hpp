@@ -94,6 +94,7 @@ inline void App::policyAction(int id) {
     else if (id==WarmCuda && available.canWarmCuda()) inference.warmCuda=!inference.warmCuda;
     else if (id==WarmAll && available.canWarmAll()) inference.warmAll=!inference.warmAll;
     else if (id==CudaGraph && available.canGraph()) inference.graph=!inference.graph;
+    else if (id==PitchBatch && hasPitchBatch() && available.canBatch()) inference.pitchBatch=!inference.pitchBatch;
     else if (id==ShareLoad) inference.metrics=!inference.metrics;
     else return;
     note(tr(L"下次手动启动服务时保存并应用。",L"次の手動起動時に保存して適用します。",
@@ -230,20 +231,27 @@ inline void App::drawPolicy(Surface s,int x,int w) {
                    L"複数の端末からすぐに使えます。起動時間とメモリ使用量が増えます。",
                    L"Prepare routes for multiple users. Prewarming takes more time and memory."),
             p.muted,14);
-    int half=w/2;
+    const bool batching=hasPitchBatch();
+    const int column=w/(batching?3:2);
     s.box(x,439,w,96,p.paper,16,p.line);
-    s.box(x+half,451,1,72,p.line);
-    toggle(CudaGraph,x+14,445,half-28,available.graph,available.canGraph(),name(CudaGraph));
-    toggle(ShareLoad,x+half+14,445,half-28,available.metrics,true,name(ShareLoad));
-    s.label(x+22,484,half-44,46,
-            tr(L"需固定块长，预热较久。部分模型仍使用普通 CUDA。",
-               L"ブロック長は固定です。準備に時間がかかり、一部のモデルは通常の CUDA を使います。",
-               L"Fixed block size. Longer warmup. Some models use standard CUDA."),
-            p.muted,14,400,DT_WORDBREAK);
-    s.label(x+half+22,484,half-44,46,
-            tr(L"所有客户端（包括已配对的局域网客户端）均可查看 CPU、GPU 和内存信息。",
-               L"ペアリング済みの LAN 端末を含む全端末に CPU・GPU とメモリの情報を表示します。",
-               L"All clients, including paired LAN clients, can see CPU, GPU and memory statistics."),
-            p.muted,14,400,DT_WORDBREAK);
+    auto option=[&](int id,int i,bool on,bool enabled,const Text& caption,const Text& detail) {
+        int left=x+column*i;
+        if (i) s.box(left,451,1,72,p.line);
+        toggle(id,left+9,445,column-18,on,enabled,caption);
+        s.label(left+14,484,column-28,46,detail,p.muted,14,400,DT_WORDBREAK);
+    };
+    option(CudaGraph,0,available.graph,available.canGraph(),batching?L"CUDA Graph":name(CudaGraph),
+           tr(L"固定分块，预热时间较长。",L"ブロック長は固定で、準備に時間がかかります。",
+              L"Fixed blocks. Longer warmup."));
+    if (batching) option(PitchBatch,1,available.pitchBatch,available.canBatch(),name(PitchBatch),
+           available.canBatch() ?
+           tr(L"合并多路音高估计，额外占用显存。",L"複数の音声をまとめて処理し、VRAM を多く使います。",
+              L"Groups pitch requests. Uses more VRAM.") :
+           tr(L"需全程 PyTorch CUDA 和 CUDA Graph。",L"全段 PyTorch CUDA と CUDA Graph が必要です。",
+              L"Requires PyTorch CUDA and CUDA Graph."));
+    option(ShareLoad,batching?2:1,available.metrics,true,name(ShareLoad),
+           tr(L"所有客户端（含局域网）可查看 CPU、GPU 和内存负载。",
+              L"LAN を含む全端末に CPU・GPU・メモリ負荷を表示します。",
+              L"All clients (incl. LAN) see CPU, GPU and RAM use."));
 }
 } // namespace vc

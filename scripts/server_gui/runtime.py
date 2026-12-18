@@ -86,8 +86,7 @@ def read_settings(root: Path) -> Settings:
 RUNTIMES = ("torch", "ort", "ov")
 
 
-def runtime_permissions(root: Path, installed, selected=None):
-    """Share the native panel's per-runtime preferences, preserving unrelated fields."""
+def _runtime_policy(root):
     path = Path(root) / ".runtime/server-gui/settings.json"
     saved = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     if not isinstance(saved, dict):
@@ -99,15 +98,40 @@ def runtime_permissions(root: Path, installed, selected=None):
     allowed = raw.split(",") if isinstance(raw, str) else []
     if not allowed or not set(allowed) <= set(RUNTIMES) or len(allowed) != len(set(allowed)):
         raise ValueError("Invalid hybridPolicy.runtimes")
+    return path, saved, policy, set(allowed)
+
+
+def pitch_batch_preference(root, enabled=None):
+    """Return availability and the effective saved choice for a supported package."""
+    path, saved, policy, allowed = _runtime_policy(root)
+    mask = policy["policy"]
+    available = ("torch" in allowed and policy.get("graph", True) is True
+                 and len(mask) == 3 and set(mask) <= {"2", "3"})
+    if enabled is not None:
+        if not available or type(enabled) is not bool:
+            raise ValueError("Invalid Hybrid pitch batch setting")
+        if enabled:
+            policy["pitchBatch"] = True
+        else:
+            policy.pop("pitchBatch", None)
+        saved["hybridPolicy"] = policy
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_settings(path, saved)
+    return available, available and policy.get("pitchBatch") is True
+
+
+def runtime_permissions(root: Path, installed, selected=None):
+    """Share the native panel's per-runtime preferences, preserving unrelated fields."""
+    path, saved, policy, allowed = _runtime_policy(root)
     if selected is not None:
         if not selected or not selected <= installed <= set(RUNTIMES):
             raise ValueError("Invalid Hybrid runtime selection")
-        allowed = (set(allowed) - installed) | selected
+        allowed = (allowed - installed) | selected
         policy["runtimes"] = ",".join(name for name in RUNTIMES if name in allowed)
         saved["hybridPolicy"] = policy
         path.parent.mkdir(parents=True, exist_ok=True)
         _write_settings(path, saved)
-    return set(allowed) & installed
+    return allowed & installed
 
 
 def save_settings(root: Path, settings: Settings) -> None:
