@@ -11,6 +11,7 @@
 | 连接另一台电脑 | [Server 与局域网](server-gui.zh-CN.md) |
 | 单独升级引擎或回滚 | [安装包与更新](desktop-updates.zh-CN.md) |
 | 比较音质与性能 | [引擎对比](development/voice-score.zh-CN.md) |
+| 查看优化前后的实测数据 | [Hybrid 的速度与音质优化](development/hybrid-optimizations.zh-CN.md) |
 | 排查问题或换电脑 | [常见问题与数据迁移](faq.zh-CN.md) |
 
 ## 项目结构

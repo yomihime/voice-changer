@@ -11,6 +11,7 @@
 | Connect to another PC | [Server and LAN](server-gui.en.md) |
 | Update or roll back an engine | [Packages and updates](desktop-updates.en.md) |
 | Compare sound and performance | [Engine comparison](development/voice-score.en.md) |
+| Compare results before and after optimization | [Hybrid performance and sound quality](development/hybrid-optimizations.en.md) |
 | Fix a problem or move to another PC | [Troubleshooting and backups](faq.en.md) |
 
 ## Project structure
