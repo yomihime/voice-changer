@@ -7,8 +7,10 @@ import numpy as np
 
 if __package__:
     from .score_hybrid import aligned, features, samples
+    from .score_continuity import detail
 else:
     from score_hybrid import aligned, features, samples
+    from score_continuity import detail
 
 
 def spectrum(mel):
@@ -56,7 +58,9 @@ def acoustic(dry, target, output):
     return dict(voice=100 * score, **dict(zip(("colour", "shape", "contour", "rhythm"), 100 * factors)))
 
 
-def timing(events):
+def timing(events, block_ms=200):
+    if block_ms not in range(40, 1001, 40):
+        raise ValueError("Invalid streaming block")
     if not events:
         raise ValueError("Missing stream telemetry")
     final = events[-1]
@@ -65,7 +69,7 @@ def timing(events):
     for e in events[:-1]:
         if e.get("blocks", 0) <= 2:
             continue
-        if e["chunk"] != 75 or e["passthrough"] or e["pitch"] or e["speaker"]:
+        if e["chunk"] * 128 != block_ms * 48 or e["passthrough"] or e["pitch"] or e["speaker"]:
             raise ValueError("Wrong stream settings")
         routes.add((e["backend"], e["profile"], e["slot"]))
         if e["rtt"] > 0:
@@ -74,19 +78,23 @@ def timing(events):
     if (n < 4 or len(routes) != 1 or set(times) != set(range(3, n + 1)) or not final["recordMatch"]
             or not np.isfinite(list(times.values())).all()):
         raise ValueError("Incomplete timing evidence")
-    p50, p95 = np.percentile(list(times.values()), [50, 95])
+    ordered = np.array([times[i] for i in range(3, n + 1)])
+    p50, p95, p99 = np.percentile(ordered, [50, 95, 99])
+    late = ordered > block_ms
+    breaks = np.flatnonzero(np.r_[True, ~late, True])
     faults = {k: final[k] for k in ("dropped", "inputDropped", "mainDropped", "mainUnderruns",
                                       "autoResets", "resetCount")}
     backend, profile, slot = routes.pop()
     return dict(backend=backend, profile=profile, slot=slot,
-                blocks=n, p50_ms=p50, p95_ms=p95, p95_rtf=p95 / 200,
-                continuous=n >= 159 and float(p95) <= 200 and not any(faults.values()), **faults)
+                blocks=n, block_ms=block_ms, p50_ms=p50, p95_ms=p95, p99_ms=p99, p95_rtf=p95 / block_ms,
+                late_blocks=int(late.sum()), longest_late_run=int(np.diff(breaks).max() - 1),
+                continuous=n * block_ms >= 31800 and float(p95) <= block_ms and not any(faults.values()), **faults)
 
 
-def cost(mac):
-    if not np.isfinite(mac) or mac <= 0:
-        raise ValueError("Expected positive MACs per 200 ms block")
-    tf = 2 * mac / .2 / 1e12
+def cost(mac, block_ms=200):
+    if not np.isfinite(mac) or mac <= 0 or block_ms not in range(40, 1001, 40):
+        raise ValueError("Expected positive MACs per selected block")
+    tf = 2 * mac / (block_ms / 1000) / 1e12
     return dict(tflop_per_audio_second=tf, performance=100 / tf)
 
 
@@ -95,18 +103,20 @@ def main():
     for name in ("source", "target", "candidate", "telemetry"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--mac", type=int, required=True)
+    parser.add_argument("--block-ms", type=int, choices=range(40, 1001, 40), default=200)
     parser.add_argument("--replay", action="store_true", help="Candidate is a complete block replay")
     args = parser.parse_args()
     events = [json.loads(line) for line in args.telemetry.read_text(encoding="utf8").splitlines()]
-    metrics = timing(events)
-    if not args.replay and (metrics["blocks"] < 159 or any(metrics[k] for k in
+    metrics = timing(events, args.block_ms)
+    if not args.replay and (metrics["blocks"] * args.block_ms < 31800 or any(metrics[k] for k in
             ("dropped", "inputDropped", "mainDropped", "resetCount", "autoResets"))):
         parser.error("Need a complete block replay for interrupted streams")
     source = samples(args.source)
     dry, target, candidate = (features(aligned(source, x)) for x in
                               (source, samples(args.target), samples(args.candidate)))
     print(json.dumps(dict(protocol=2, replay=args.replay, **acoustic(dry, target, candidate),
-                          **metrics, **cost(args.mac)), allow_nan=False, indent=2))
+                          **metrics, **cost(args.mac, args.block_ms), diagnostics=detail(dry, candidate)),
+                     allow_nan=False, indent=2))
 
 
 if __name__ == "__main__":

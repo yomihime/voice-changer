@@ -9,7 +9,7 @@ RVC v2 and Beatrice V2 rc.0 use shared model slots. Incompatible models remain v
 <a id="runtime"></a>
 ## Which runtime suits your voice?
 
-You can choose a runtime in the **Beta 3 package with Hybrid 1.17 and matching Client and Server apps**. Using Alpha 1? Start with [your model file](windows-setup.en.md#pth).
+You can choose a runtime in the **RC 1 package with Hybrid 1.18.0-rc.1 and matching Client and Server apps**. Using Alpha 1? Start with [your model file](windows-setup.en.md#pth).
 
 1. **Set up Server.** For a standard RVC v2 PTH voice on a compatible NVIDIA GPU, PyTorch CUDA is enough. Add ONNX Runtime or OpenVINO for ONNX voices or a custom embedder.
 2. **Choose Compute → Runtime → Auto in Client.** With the standard embedder, CUDA Graph enabled and all stages on one compatible GPU, Auto prefers PyTorch for PTH. Hybrid makes an ONNX copy only when needed and keeps your original.

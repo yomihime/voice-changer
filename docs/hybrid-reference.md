@@ -34,7 +34,7 @@ vcctl.bat host run
 
 Hybrid 1.9、VCC 1.2、Official RVC 1.2 以降では、同じサーバーのモデル管理で RVC v2 を一度登録すると、エンジンを切り替えても同じスロットを使えます。名前、説明、カバー、索引も共通です。
 
-- **PTH**　Hybrid 1.17 では、標準の RVC v2 PTH を PyTorch CUDA で直接使用できます。ONNX Runtime や OpenVINO で使うときは、必要に応じて同じスロットに `.hybrid.onnx` を作成します。元の PTH と index は残ります。変換環境がない場合は「構成」から [PTH 変換](windows-setup.md#pth)を追加し、サービスを再起動してください。
+- **PTH**　Hybrid 1.18.0-rc.1 では、標準の RVC v2 PTH を PyTorch CUDA で直接使用できます。ONNX Runtime や OpenVINO で使うときは、必要に応じて同じスロットに `.hybrid.onnx` を作成します。元の PTH と index は残ります。変換環境がない場合は「構成」から [PTH 変換](windows-setup.md#pth)を追加し、サービスを再起動してください。
 - **ONNX**　VC_CLIENT のメタデータ 2.1 / 2.2 を含む、対応する単一ファイルを使います。Official は特徴抽出と音高処理に上流の実装を使い、デコーダーを ONNX Runtime で実行します。PTH への逆変換は行いません。Hybrid は対応する 48 kHz の F0 付き FP32 モデルから、ノイズと位相を制御できるグラフを同じスロットに作成します。その他の対応グラフは直接読み込みます。
 
 変換や検証に失敗した場合、新しいスロットは作成されません。「下载权重」は登録した元ファイルを保存します。削除すると生成ファイルも含めてスロット全体がごみ箱に移動するため、読み込み元は保管してください。共有推論や一部の CUDA 精度設定には、音源入力を分離した 48 kHz の F0 付きグラフが必要です。
@@ -88,7 +88,7 @@ Windows ネイティブ版では、導入後も「構成」→「依存関係を
 | PyTorch CUDA + OpenVINO | `torch-ov` | OpenVINO のデバイスを追加 |
 | PyTorch CUDA + ORT GPU + OpenVINO | `torch-all` | 上記のすべて |
 
-表の最後の 4 構成はHybrid 1.17 と対応する Server で利用できます。CUDA Graph を有効にし、同じ GPU で全段を実行する場合、標準の PTH は PyTorch を優先します。PyTorch 単体では ONNX 形式の音声モデル、埋め込みモデルの変更、Beatrice は使用できません。PyTorch でも前処理の重みを読むために `onnx` が必要です。
+表の最後の 4 構成はHybrid 1.18.0-rc.1 と対応する Server で利用できます。CUDA Graph を有効にし、同じ GPU で全段を実行する場合、標準の PTH は PyTorch を優先します。PyTorch 単体では ONNX 形式の音声モデル、埋め込みモデルの変更、Beatrice は使用できません。PyTorch でも前処理の重みを読むために `onnx` が必要です。
 
 ダウンロード量を最小にするには ORT CPU のみを選びます。対応する NVIDIA GPU では標準 PTH に PyTorch CUDA、ONNX モデルに ORT GPU を推奨します。ORT の GPU 版でも CPU での実行が可能です。特徴抽出とデコードに CUDA、音高抽出に OpenVINO を使用する場合は CUDA + OpenVINO を選んでください。
 
@@ -164,7 +164,7 @@ Windows 版サーバーでサービスを停止し、「推論ポリシー」を
 | 高品質 E（標準） | `cuda-all-e` | 特徴抽出に FP16 を使い、復号には最大 2.96 秒の履歴を使用 |
 | バランス D | `cuda-all-d` | 復号も混合精度で処理。履歴は最大 1.6 秒 |
 | 高速 F | `cuda-all-f` | 音高推定の一部を軽量化。履歴は最大 0.8 秒 |
-| 最高品質 A | `cuda-all` | 復号の TF32 を無効化。履歴は最大 9.96 秒 |
+| 最高品質 A | `cuda-all` | PyTorch CUDA では波形合成の畳み込みだけに TF32 を許可。履歴は最大 9.96 秒 |
 | 最速 G | `cuda-all-g` | 音高推定の FP16 適用範囲を拡大。履歴は最大 0.4 秒 |
 
 復号に使う履歴は追加推論時間から 40 ms を引いた長さと各上限のうち短い方です。追加推論の初期値は 3 秒です。

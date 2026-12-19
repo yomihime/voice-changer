@@ -8,15 +8,17 @@ Reserve Ultra Quality A and Ultra Performance G for special cases. Choose A when
 
 | Preset | Voice | Timbre | Median time per block |
 | --- | ---: | ---: | ---: |
-| Hybrid · CUDA Quality E | 89.34 | 92.26 | 12.92 ms |
-| Hybrid · CUDA Balanced D | 88.03 | 90.50 | 11.00 ms |
-| Hybrid · CUDA Performance F | 87.24 | 88.86 | 10.11 ms |
-| Hybrid · CUDA Ultra Quality A | 89.34 | 92.26 | 18.66 ms |
-| Hybrid · CUDA Ultra Performance G | 85.88 | 86.99 | 9.49 ms |
-| VCC Legacy · CUDA | 86.36 | 91.89 | 80.87 ms |
-| RVC Official · CUDA | 84.67 | 91.25 | 13.53 ms |
+| Hybrid · CUDA Quality E | 89.42 | 92.23 | 10.40 ms |
+| Hybrid · CUDA Balanced D | 88.57 | 90.50 | 10.14 ms |
+| Hybrid · CUDA Performance F | 87.45 | 88.83 | 9.58 ms |
+| Hybrid · CUDA Ultra Quality A | 89.42 | 92.24 | 12.18 ms |
+| Hybrid · CUDA Ultra Performance G | 85.87 | 87.03 | 8.32 ms |
+| VCC Legacy · CUDA | 85.32 | 91.75 | 88.84 ms |
+| RVC Official · CUDA | 84.77 | 91.50 | 14.77 ms |
 
-The same 30 seconds of audio and RVC v2 model were used for each row. Timings exclude network and playback buffering. RTX 5090 D v2 · 48 kHz · 200 ms blocks · 3 s context · 85 ms crossfade · index mix 0
+Hybrid used a development build based on 1.17.0. Ultra Quality A permits TF32 only for waveform convolutions. [Hybrid performance and sound quality](hybrid-optimizations.en.md)
+
+Each path used the same RVC v2 model. We timed 330 blocks and scored the first 30 aligned seconds of each run. Times exclude network and playback buffering. RTX 5090 D v2 · 48 kHz · 200 ms blocks · 3 s context · 85 ms crossfade · index mix 0
 
 ## Earlier round-trip and compute measurements · Hybrid 1.13.0
 

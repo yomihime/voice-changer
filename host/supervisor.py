@@ -279,15 +279,22 @@ class Supervisor:
 
     async def _poll(self, endpoint):
         async with httpx.AsyncClient(trust_env=False, timeout=2) as probe:
-            while True:
+            # Shutdown revokes the endpoint before cancel(). A transport
+            # completing concurrently can consume cancellation, so never
+            # schedule another poll on a revoked worker.
+            while self.endpoint is endpoint:
                 await asyncio.sleep(1)
+                if self.endpoint is not endpoint:
+                    return
                 try:
                     await self._sample(probe, endpoint)
-                    self.error = None
+                    if self.endpoint is endpoint:
+                        self.error = None
                 except (httpx.HTTPError, ValueError, KeyError, TypeError):
                     # Slow model operations can delay a sample. Expire telemetry,
                     # never replay a failed frame or restart the worker implicitly.
-                    self.error = "telemetry_unavailable"
+                    if self.endpoint is endpoint:
+                        self.error = "telemetry_unavailable"
 
     async def _sample(self, probe, endpoint):
         response = await probe.get(

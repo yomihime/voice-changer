@@ -47,6 +47,13 @@ class VoiceScore(unittest.TestCase):
         slow = timing([*[dict(e, rtt=220) for e in events], final])
         self.assertIs(slow["continuous"], False)
         self.assertAlmostEqual(stats["p95_rtf"], .2)
+        quick = [dict(e, chunk=15, rtt=42 if 9 <= i <= 11 else 10) for i, e in enumerate(events)]
+        short = timing([*quick, final], 40)
+        self.assertEqual(short["late_blocks"], 3)
+        self.assertEqual(short["longest_late_run"], 3)
+        self.assertFalse(short["continuous"])
+        self.assertAlmostEqual(short["p95_rtf"], .25)
+        self.assertAlmostEqual(cost(20_000_000_000, 40)["tflop_per_audio_second"], 1.)
         self.assertFalse(timing([*events, dict(final, mainUnderruns=1)])["continuous"])
         self.assertFalse(timing([*events[:26], dict(final, blocks=25)])["continuous"])
         with self.assertRaises(ValueError):
