@@ -52,6 +52,26 @@ class ProfileTests(unittest.TestCase):
         with patch.dict(os.environ, {flag: "0"}):
             self.assertFalse(enabled())
 
+    def test_stream_research_flags_only_reach_hybrid_inference(self):
+        (self.plugin / "hybrid").mkdir()
+        (self.plugin / "hybrid/policy.py").touch()
+        self.receipt(profile="torch-all", version="1.17.0")
+        self.enterContext(patch.object(offline, "worker_python", return_value=self.data / "python.exe"))
+        flags = dict(VC_HYBRID_IDLE_SKIP="0", VC_HYBRID_ADAPTIVE_FADE="1",
+                     VC_HYBRID_ADAPTIVE_INDEX="1", VC_HYBRID_OCTAVE_GUARD="1",
+                     VC_HYBRID_TRIM_RESIDUALS="0", VC_HYBRID_OV_CACHE_DIR=str(self.data.resolve()),
+                     VC_HYBRID_OV_CACHE_MB="768")
+        with patch.dict(os.environ, flags, clear=True):
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual({k: env[k] for k in flags}, flags)
+            self.assertTrue(flags.keys().isdisjoint(vcctl._env(self.data, self.plugin, checking=True)))
+            self.assertTrue(flags.keys().isdisjoint(vcctl._env(self.data)))
+            with patch.dict(os.environ, VC_HYBRID_OV_CACHE_DIR="relative", VC_HYBRID_IDLE_SKIP="no"):
+                env = vcctl._env(self.data, self.plugin)
+                self.assertNotIn("VC_HYBRID_OV_CACHE_DIR", env)
+                self.assertNotIn("VC_HYBRID_OV_CACHE_MB", env)
+                self.assertNotIn("VC_HYBRID_IDLE_SKIP", env)
+
     def test_residual_options_require_explicit_torch_cuda_graph(self):
         worker = self.plugin / "hybrid"
         worker.mkdir()

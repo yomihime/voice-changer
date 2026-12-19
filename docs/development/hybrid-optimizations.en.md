@@ -34,9 +34,9 @@ Each row compares a change against its own baseline. The savings do not add up a
 
 The oscillator uses FP64 only for two phase accumulations. In a separate ONNX CUDA comparison with TF32 disabled, waveform SNR against the PyTorch decoder rose from 58.81 to 86.81 dB. This measures numerical agreement and does not quantify an audible improvement.
 
-## Decoder options in the S3 development build
+## Residual convolutions in the decoder
 
-The following measurements predate the A update. The unfold option uses the previous strict precision. Both options default to off.
+The unfold comparison uses strict FP32 for A. Both unfold and grouped convolutions default to off.
 
 | Preset | P50 (ms) | Time saved | P95 (ms) | Voice |
 | --- | ---: | ---: | ---: | ---: |
@@ -51,26 +51,46 @@ The following measurements predate the A update. The unfold option uses the prev
 
 With five streams submitted together and the next set sent as soon as all five returned, G's median time per set fell from 29.85 to 27.82 ms. Sampled process VRAM stayed at 1,390 MiB for 1–5 G streams using one voice and reached 1,762 MiB for 5 streams using 3 voices. Peaks may be higher. In the same stress test F was about 1% slower with 3 streams.
 
-To test the development build, set `VC_HYBRID_A_UNFOLD=1` for A or `VC_HYBRID_GROUPED=1` for D, F and G before starting the Worker.
+To reproduce this comparison, set `VC_HYBRID_A_UNFOLD=1` for A or `VC_HYBRID_GROUPED=1` for D, F and G before starting the Worker.
 
 ## CPU and integrated graphics
 
-**On a Core i7-12700K with UHD 770, try OpenVINO CPU, Quality E and 400 ms blocks first.** All 36 blocks finished on time, with a P95 of 299 ms. Moving only content extraction to the integrated GPU also met all 36 deadlines, with a P95 of 335 ms. Larger blocks add time waiting for input audio.
+**On a Core i7-12700K, start with OpenVINO CPU, Quality E and 280 ms blocks.** All 64 blocks also finished on time at 240 ms, but 280 ms leaves more room for other applications.
 
-At 200 ms, every path below still missed all 64 deadlines after optimization. GPU + CPU in this table runs only pitch estimation on the CPU.
+| Block | P50 | P95 | Late blocks |
+| --- | ---: | ---: | ---: |
+| 200 ms | 197.56 ms | 216.07 ms | 25 / 64 |
+| 240 ms | 205.66 ms | 226.85 ms | 0 / 64 |
+| 280 ms | 223.00 ms | 246.45 ms | 0 / 64 |
+| 400 ms | 252.57 ms | 288.40 ms | 0 / 64 |
 
-| Quality E | P50 (ms) | Time saved | New P95 (ms) | Voice |
+At 200 ms, trimming old samples at successive waveform synthesis stages reduced median time from 230.56 to 197.56 ms on OpenVINO CPU and from 397.37 to 335.61 ms on ONNX Runtime CPU. Both retained a voice score of 89.33. On UHD 770 alone, median time fell from 374.33 to 317.67 ms with the same 88.46 score. With disk caching enabled, GPU setup and warm-up took 30.1 seconds on the first run and 4.2–5.2 seconds in fresh processes with cache hits.
+
+**Quiet speech keeps inference active.** Only a completely zero input history allows the engine to skip work. It maintains the pitch history, oscillator phase, noise sequence and pending output. Even faint breaths and consonants in the input keep the normal path active.
+
+Windows x64, OpenVINO 2026.5.1, ONNX Runtime 1.29.0, RVC v2 ONNX, 48 kHz, 3 s of extra context, 85 ms crossfade, no index. We requested FP32 on CPU and FP16 on the integrated GPU. Each path ran separately with one stream and six warm-up blocks followed by a history reset. Scores use 12 seconds of aligned audio. Long-term stability and audio device latency require separate checks. NPU and ROCm are experimental and unverified on hardware.
+
+## Retrieval and response time
+
+**If you use an index, try a 25% mix first.** These scores cover three clips on Quality E with unvoiced protection set to 0.33. Adaptive retrieval blends up to four neighbors and reduces the mix when the match is weak.
+
+| Clip | No index | Fixed 25% | Fixed 50% | Adaptive up to 50% |
 | --- | ---: | ---: | ---: | ---: |
-| OpenVINO CPU | 335.47 → 230.56 | 31.3% | 251.30 | 89.33 → 89.33 |
-| OpenVINO GPU + CPU | 705.40 → 322.14 | 54.3% | 324.98 | 86.93 → 88.70 |
-| OpenVINO GPU | 738.89 → 374.33 | 49.3% | 377.05 | 86.97 → 88.46 |
-| ONNX Runtime CPU | 513.83 → 397.37 | 22.7% | 407.87 | 89.33 → 89.33 |
+| Speech | 89.42 | 89.50 | 88.55 | 89.58 |
+| High pitch | 89.86 | 89.77 | 89.11 | 89.72 |
+| Soft speech | 88.55 | 88.36 | 87.89 | 88.38 |
 
-Windows x64, OpenVINO 2026.5.1, ONNX Runtime 1.29.0, RVC v2 ONNX, 48 kHz, 3 s of extra context, 85 ms crossfade, no index. We requested FP16 on the integrated GPU and FP32 on CPU. Each path ran separately with one stream and six warm-up blocks, followed by a reset of the audio history. The automated score uses 12 seconds of aligned audio, a different window from the CUDA table above. NPU and ROCm are experimental and unverified on hardware.
+Adaptive retrieval scored within 0.08 points of a fixed 25% mix on every clip. It added 0.60–1.16 ms to median processing time per block compared with a fixed 50% mix. Period-based octave correction did not trigger on these clips. Both options default to off.
+
+With an 85 ms crossfade on one PC, shortening blocks from 200 to 40 ms reduced round-trip P95 from 17.33 to 14.14 ms. Estimated output latency fell from 353 to 182 ms and monitor latency from 349 to 179 ms. Simulated audio callbacks exclude microphone and headphone latency.
+
+Five streams sharing one model submitted synchronized 200 ms blocks. Time from scheduled submission to completion was 41.88 ms at P95 and 44.75 ms at P99. The engine met all 9,000 deadlines across six minutes per stream. This measurement excludes transport.
+
+A separate 30-minute run sent 45,000 blocks through the local Host across five streams. One changed pitch every minute and another used adaptive retrieval. Including loopback transport, P95 was 65.81 ms and P99 was 75.32 ms. No requests exceeded 200 ms and no inference failures were reported.
 
 ## Measurement and scoring (CUDA)
 
-- Windows x64, RTX 5090 D v2, PyTorch 2.11.0+cu130. Hybrid development build based on 1.17.0, RVC Official 1.2.0 and VCC Legacy 1.2.0. Hybrid used PyTorch CUDA Graph with pitch batching off.
+- Windows x64, RTX 5090 D v2, PyTorch 2.11.0+cu130. Hybrid with the optimizations described here applied to 1.17.0, RVC Official 1.2.0 and VCC Legacy 1.2.0. Hybrid used PyTorch CUDA Graph with pitch batching off.
 - One stream, the same RVC v2 PTH, 48 kHz mono, 200 ms blocks, 3 s of context, 85 ms crossfade, RMVPE, pitch shift 0 and index mix 0. Hybrid used a voicing threshold of 0.03 and RMS mix of 0.5. Each engine kept its own volume and precision settings.
 - After 9 warm-up blocks, each path ran twice for 165 blocks with audio state reset before each run. Engines ran separately. Hybrid rotated preset order each block. P50 and P95 pool all 330 blocks. Timing includes each engine's wrapper from a complete input block to returned PCM. It excludes input accumulation, network and playback buffering. Percentages use unrounded times.
 - We aligned each output, normalized the first 30 seconds to a common RMS and averaged the two scores. Divide each factor by 100 before applying `100 × C^0.35 × S^0.30 × P^0.20 × R^0.15`. Timbre and local spectrum use a [fixed full-utterance render](../../scripts/voice_reference.py) from the same model. Pitch and rhythm use the original input. [Scoring method](voice-score.en.md) · [Scoring code](../../scripts/score_voice.py)

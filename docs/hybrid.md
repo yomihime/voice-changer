@@ -9,7 +9,7 @@ Hybrid の RVC では、40 ms や 80 ms のブロックでもクロスフェー�
 <a id="runtime"></a>
 ## どのランタイムにしよう？
 
-**Beta 3 の Hybrid 1.17 と対応する Client・Server** で選べます。Alpha 1 をお使いなら、[モデル別の準備](windows-setup.md#pth)からどうぞ。
+**RC 1 の Hybrid 1.18.0-rc.1 と対応する Client・Server** で選べます。Alpha 1 をお使いなら、[モデル別の準備](windows-setup.md#pth)からどうぞ。
 
 1. **Server で準備。** 標準の RVC v2 PTH と対応する NVIDIA GPU なら、まずは PyTorch CUDA だけで大丈夫。ONNX の声や別の埋め込みモデルも使うなら、ONNX Runtime か OpenVINO を追加します。
 2. **Client で「推論設定」→「ランタイム」→「自動」。** 標準の埋め込みモデルを使い、同じ GPU で全段を処理できる場合は、CUDA Graph を有効にすると PyTorch を優先します。ONNX のコピーが必要になったら、元の PTH を残したまま作成します。

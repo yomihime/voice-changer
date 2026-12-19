@@ -208,6 +208,9 @@ class SharedSessions:
                         or session.writer_generation != row["writer"]):
                     continue
                 metrics = {k: row.get(k) for k in ("lane", "slot", "rtf", "queue_ms", "blocks", "failures")}
+                for key in ("late_blocks", "longest_late_run"):
+                    if type(row.get(key)) is int and row[key] >= 0:
+                        metrics[key] = row[key]
                 lanes.append(dict(metrics, id=session.stop_id, remote=session.remote))
             state["shared_pool"] = dict(details, lanes=lanes, limit=self.limit, lan_enabled=self.lan_enabled,
                                         reason=reason)

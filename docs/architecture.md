@@ -202,7 +202,7 @@ Hybrid 1.14 から、Intel NPU は OpenVINO を導入した専用モードで試
 
 モデルの保存先は共通です。実行可能なスロットと表示専用の情報を分離し、Hybrid では非対応のスロット番号、種類、名前を `unavailableModelSlots` で返します。クライアントはエンジンの対応情報を確認し、非対応のモデルを選択や書き込みの対象から外します。
 
-[次の最適化候補と対応範囲](development/hybrid-next.md)
+[音声合成と性能の分析](development/hybrid-next.md)
 
 ## 詳細
 

@@ -15,7 +15,7 @@
 <a id="development"></a>
 ## 開発・保守
 
-[ビルドと CLI](windows-reference.md) · [Hybrid リファレンス](hybrid-reference.md) · [今後の改善候補](development/hybrid-next.md) · [Server 詳細（中文）](server-reference.zh-CN.md)
+[ビルドと CLI](windows-reference.md) · [Hybrid リファレンス](hybrid-reference.md) · [音声合成と性能の分析](development/hybrid-next.md) · [Server 詳細（中文）](server-reference.zh-CN.md)
 
 - [現在の構成と開発方針](architecture.md)
 - [Windows 版の配布単位と更新方針](development/release-plan.md) · [初回 Alpha のビルドと検証](development/alpha.md)

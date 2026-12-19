@@ -6,7 +6,7 @@ How would you like your “Welcome home” to sound today?
 
 VCClient changes your voice in real time on Windows. Chat through your microphone, or try a few voices on the same little WAV clip and see which one feels like you.
 
-Windows x64 · [v0.4.0-beta · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v0.4.0-beta)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
+Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.1)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
 
 ![Live view showing audio devices, inference time and buffer history](docs/images/live-en.png)
 
@@ -41,7 +41,7 @@ Voice names and load readings are examples.
 
 On one Windows x64 PC, the **Desktop ZIP** gives you both Client and Server. Have a voice model you’re allowed to use handy.
 
-1. Choose [`voice-changer-desktop-0.4.0-beta-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v0.4.0-beta/voice-changer-desktop-0.4.0-beta-windows-x64.zip) on the [Releases page](https://github.com/yomihime/voice-changer/releases), extract it and open `Start.bat`.
+1. Choose [`voice-changer-desktop-1.0.0-rc.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip) on the [Releases page](https://github.com/yomihime/voice-changer/releases), extract it and open `Start.bat`.
 2. In **Server → Components**, prepare Python, uv, **RVC Hybrid** and the required weights. You start each download yourself.
 3. Start the service. In **Client**, add your voice in Model Manager and choose your microphone and main output. Set your headphones as the monitor, turn the volume down a little and start conversion. Try saying “Welcome home.”
 
@@ -49,11 +49,12 @@ For a standard RVC v2 PTH voice on a compatible NVIDIA GPU, start with **PyTorch
 
 [First setup](docs/windows-setup.en.md) · [Compare quality and speed](docs/development/voice-score.en.md) · [Updates](docs/desktop-updates.en.md)
 
-## Smoother short blocks in Beta 3
+## RC 1 gives quiet speech a little more room
 
-[Beta 3 release notes](docs/development/beta3-notes.md#en) · Update Client and Server, then update Hybrid to 1.17.0 in Server.
+[RC 1 release notes](docs/development/rc1-notes.md#en) · Update Client and Server, then update Hybrid to 1.18.0-rc.1 in Server.
 
-- Hybrid RVC can keep an 85 ms crossfade with 40 or 80 ms blocks. PyTorch CUDA speeds up long contexts and Ultra Performance G. Choose Quality E if high notes sound different.
+- To keep more whispers and breaths, stop conversion and choose Soft voice with input only in NVIDIA AFX. It also softens keyboard and mouse clicks while you speak.
+- Hybrid RVC uses GPU memory more efficiently and reduces work on the CPU and Intel integrated graphics.
 
 - **Open PTH directly.** With a compatible NVIDIA GPU, PyTorch CUDA alone can run a standard RVC v2 PTH voice. If you pick up an ONNX voice later, add ONNX Runtime or OpenVINO then.
 - **Unsure what to pick?** Leave [Compute](docs/hybrid.en.md#runtime) on Auto. Server decides which runtimes are available, and you choose in Client. Start with Quality, try Balanced if you hear gaps, then Performance if you need a little more headroom.

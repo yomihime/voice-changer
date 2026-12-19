@@ -189,8 +189,19 @@ def _env(data, plugin=None, *, checking=False):
             data, plugin, prefs, variant, runtime_policy, checking=checking)
         if runtime_policy:
             env["VC_HYBRID_RUNTIMES"] = ",".join(allowed)
-        if not checking and os.environ.get("VC_HYBRID_PARALLEL_FRONT") in ("0", "1"):
-            env["VC_HYBRID_PARALLEL_FRONT"] = os.environ["VC_HYBRID_PARALLEL_FRONT"]
+        if not checking:
+            for flag in ("VC_HYBRID_PARALLEL_FRONT", "VC_HYBRID_IDLE_SKIP",
+                         "VC_HYBRID_OCTAVE_GUARD", "VC_HYBRID_ADAPTIVE_INDEX",
+                         "VC_HYBRID_ADAPTIVE_FADE", "VC_HYBRID_TRIM_RESIDUALS"):
+                if os.environ.get(flag) in ("0", "1"):
+                    env[flag] = os.environ[flag]
+            if "ov" in allowed:
+                cache = os.environ.get("VC_HYBRID_OV_CACHE_DIR", "")
+                if Path(cache).is_absolute() and not cache.startswith(("//", "\\\\")):
+                    env["VC_HYBRID_OV_CACHE_DIR"] = cache
+                    limit = os.environ.get("VC_HYBRID_OV_CACHE_MB", "")
+                    if limit.isascii() and limit.isdigit() and len(limit) <= 6:
+                        env["VC_HYBRID_OV_CACHE_MB"] = limit
         cuda = variant in offline.HYBRID_CUDA_VARIANTS and ("torch" in allowed or "ort" in allowed)
         torch_worker = variant in offline.HYBRID_TORCH_VARIANTS
         if torch_worker and "ort" in allowed and not env.get("HYBRID_CUDA_DLL_DIR"):

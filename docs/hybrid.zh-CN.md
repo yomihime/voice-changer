@@ -9,7 +9,7 @@ RVC v2 和 Beatrice V2 rc.0 使用同一套模型槽位。更换引擎后，不�
 <a id="runtime"></a>
 ## 我的音色适合哪一种？
 
-使用 **Beta 3 的 Hybrid 1.17 和配套的 Client、Server** 时，可以选择运行时。用的是 Alpha 1？先看[按模型准备](windows-setup.zh-CN.md#pth)就好。
+使用 **RC 1 的 Hybrid 1.18.0-rc.1 和配套的 Client、Server** 时，可以选择运行时。用的是 Alpha 1？先看[按模型准备](windows-setup.zh-CN.md#pth)就好。
 
 1. **在 Server 准备组件。** 标准 RVC v2 PTH 搭配兼容的 NVIDIA 显卡，先装 PyTorch CUDA 就够了。想用 ONNX 音色或更换嵌入器，再补装 ONNX Runtime 或 OpenVINO。
 2. **在 Client 选「推理设置 → 运行时 → 自动」。** 如果用的是默认嵌入器，已开启 CUDA Graph，且所有阶段都能在同一张显卡上运行，Client 就会优先用 PyTorch 读取 PTH。需要 ONNX 时才生成副本，原文件会留着。

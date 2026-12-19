@@ -16,13 +16,13 @@
 | 手里的音色 | 启动服务前准备 |
 | --- | --- |
 | RVC v2 PTH（Alpha 1） | 在「组件」里检查「PTH 转换器」，显示已就绪就不用再装了。 |
-| 标准 RVC v2 PTH（Beta 3 的 Hybrid 1.17） | 兼容的 NVIDIA 显卡选 PyTorch CUDA。直接读取原文件，无需另装转换器。 |
+| 标准 RVC v2 PTH（RC 1 的 Hybrid 1.18.0-rc.1） | 兼容的 NVIDIA 显卡选 PyTorch CUDA。直接读取原文件，无需另装转换器。 |
 | 兼容的 RVC v2 ONNX | 选 ONNX Runtime 或 OpenVINO，无需转换器。 |
 | [Beatrice V2 rc.0 ZIP](hybrid.zh-CN.md#beatrice) | 安装 OpenVINO，先试试 CPU。 |
 
 想用 ONNX Runtime 或 OpenVINO 跑 PTH，需要能生成 ONNX 副本的环境。缺少时再补装「PTH 转换器」就好，独立转换器最多下载约 149 MiB。原始 PTH 和随附的 index 都会保留。
 
-Beta 3 的[运行时选择](hybrid.zh-CN.md#runtime)还需要配套的 Client 和 Server。
+RC 1 的[运行时选择](hybrid.zh-CN.md#runtime)还需要配套的 Client 和 Server。
 
 ## 设置 Client
 

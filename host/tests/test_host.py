@@ -25,7 +25,34 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
 from host.gateway import AudioSession, Gateway
-from host.supervisor import engine_version, server_version
+from host.supervisor import Supervisor, engine_version, server_version
+
+
+class WorkerShutdown(unittest.IsolatedAsyncioTestCase):
+    async def test_sample_finishes_during_shutdown(self):
+        endpoint = object()
+        worker = Supervisor.__new__(Supervisor)
+        worker.endpoint = endpoint
+        worker.error = "stopping"
+        started = asyncio.Event()
+
+        async def sample(probe, active):
+            self.assertIs(active, endpoint)
+            self.assertFalse(started.is_set())
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                # An in-flight transport can finish while cancellation races it.
+                return
+
+        worker._sample = sample
+        task = asyncio.create_task(worker._poll(endpoint))
+        await asyncio.wait_for(started.wait(), 3)
+        worker.endpoint = None
+        task.cancel()
+        await asyncio.wait_for(task, .5)
+        self.assertEqual(worker.error, "stopping")
 
 
 class ProductVersions(unittest.TestCase):
