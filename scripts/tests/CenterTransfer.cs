@@ -66,7 +66,22 @@ class CenterTransfer {
                         route.SelectedIndex=1;
                         if(!proxy.ReadOnly || proxy.TabStop)return 7;
                     }
-                    return form.Visible?1:0;
+                    // Exercise cancellation and the delayed close without showing a window.
+                    var meter=field("progress");
+                    var value=meter.GetType().GetProperty("Value");
+                    var pending=new TaskCompletionSource<bool>();
+                    center.GetMethod("Run",flags).Invoke(form,new object[]{
+                        new Func<Task>(()=>pending.Task),false});
+                    if((int)value.GetValue(meter)!=-1 || meter.AccessibleDescription.Contains("%"))return 11;
+                    value.SetValue(meter,42);
+                    if(meter.AccessibleDescription!="42%")return 12;
+                    var cts=(CancellationTokenSource)center.GetField("cancel",flags).GetValue(form);
+                    form.Close();
+                    if(!cts.IsCancellationRequested || form.IsDisposed || field("stop").Enabled)return 13;
+                    pending.SetCanceled();
+                    for(int i=0;i<100 && !form.IsDisposed;i++){Application.DoEvents();Thread.Sleep(2);}
+                    if(!form.IsDisposed)return 14;
+                    return 0;
                 }
                 var channel=(ComboBox)field("channel");
                 for(int i=3;i<args.Length;i++) {

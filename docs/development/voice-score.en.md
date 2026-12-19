@@ -16,9 +16,12 @@ Reserve Ultra Quality A and Ultra Performance G for special cases. Choose A when
 | VCC Legacy · CUDA | 85.32 | 91.75 | 88.84 ms |
 | RVC Official · CUDA | 84.77 | 91.50 | 14.77 ms |
 
-Hybrid used a development build based on 1.17.0. Ultra Quality A permits TF32 only for waveform convolutions. [Hybrid performance and sound quality](hybrid-optimizations.en.md)
+Measurements used a configuration based on Hybrid 1.17.0. Ultra Quality A permits TF32 only for waveform convolutions. [Hybrid performance and sound quality](hybrid-optimizations.en.md)
 
 Each path used the same RVC v2 model. We timed 330 blocks and scored the first 30 aligned seconds of each run. Times exclude network and playback buffering. RTX 5090 D v2 · 48 kHz · 200 ms blocks · 3 s context · 85 ms crossfade · index mix 0
+
+<details>
+<summary>Earlier measurements and methodology · Hybrid 1.13.0</summary>
 
 ## Earlier round-trip and compute measurements · Hybrid 1.13.0
 
@@ -181,3 +184,6 @@ Count one multiply-accumulate as two FLOP. `T = 2 × MACs per block / 0.2 / 10¹
 For Legacy, Official and Hybrid respectively, 16 kHz feature windows are 52,800 / 52,960 / 52,960 samples and pitch windows are 4,800 / 4,960 / 10,080 samples. Use the same ONNX graphs to estimate front-end cost. Legacy processes 328 feature frames with an output crop of 14,400 samples. Official skips 300 of 331 frames and returns 31. Hybrid decodes 60 frames.
 
 SHA-256 prefixes are `1e212ed26c8b5848` for the source WAV, `758e1b4d7b19765f` for the PTH, `afd14c4406f46ee9` for the ONNX export and `5bcfc6d5a6b43360` for little-endian float32 target PCM. Recordings, models and logs are excluded.
+
+
+</details>

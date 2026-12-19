@@ -61,3 +61,5 @@ Windows で AMD 版 PyTorch を導入後、ROCm を許可して再起動しま�
 [Python 版と Linux の手順（中文）](server-reference.zh-CN.md#linux-源码入口)
 
 [詳細な手順・技術資料](server-reference.zh-CN.md)
+
+[声が届くまで](architecture.md) · [困ったとき](faq.md)

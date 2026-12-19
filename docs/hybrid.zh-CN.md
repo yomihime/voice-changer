@@ -2,14 +2,14 @@
 
 [主页](../README.zh-CN.md) · [日本語](hybrid.md) · 简体中文 · [English](hybrid.en.md)
 
-Hybrid 的 RVC 用 40 或 80 ms 分块时，也可以保留 85 ms 交叉淡化。 多人共用时，Server 可以合并处理音高估计。这个选项会额外占用显存，默认关闭。
+用 RVC 边玩游戏边变声，或是开直播时，建议先选 **200 ms** 分块。让平时用的程序一起运行，听听有没有断音，再看看缓冲曲线。如果声音连贯、缓冲没有持续增长，就可以依次试试 160 ms 和 120 ms。偶尔断音也建议退回长一档。
+
+40 ms 和 80 ms 分块也能保留 85 ms 交叉淡化，但更容易受瞬时负载影响。多人共用时，Server 可以合并处理音高估计。这个选项会额外占用显存，默认关闭。
 
 RVC v2 和 Beatrice V2 rc.0 使用同一套模型槽位。更换引擎后，不兼容的模型仍可见。移动或删除会影响所有引擎。
 
 <a id="runtime"></a>
 ## 我的音色适合哪一种？
-
-使用 **RC 1 的 Hybrid 1.18.0-rc.1 和配套的 Client、Server** 时，可以选择运行时。用的是 Alpha 1？先看[按模型准备](windows-setup.zh-CN.md#pth)就好。
 
 1. **在 Server 准备组件。** 标准 RVC v2 PTH 搭配兼容的 NVIDIA 显卡，先装 PyTorch CUDA 就够了。想用 ONNX 音色或更换嵌入器，再补装 ONNX Runtime 或 OpenVINO。
 2. **在 Client 选「推理设置 → 运行时 → 自动」。** 如果用的是默认嵌入器，已开启 CUDA Graph，且所有阶段都能在同一张显卡上运行，Client 就会优先用 PyTorch 读取 PTH。需要 ONNX 时才生成副本，原文件会留着。

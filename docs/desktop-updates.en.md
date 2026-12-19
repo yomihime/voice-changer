@@ -26,8 +26,6 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 
 [Prepare models](windows-setup.en.md) · [Compare quality and speed](development/voice-score.en.md) · [Backups](faq.en.md)
 
-RC 1 builds need matching Client and Server apps for [Hybrid 1.18.0-rc.1 runtime selection](hybrid.en.md#runtime). Alpha 1 doesn’t have this control.
-
 On Beta 1, 2 or 3, update each app separately, then update Hybrid in Server. From Alpha, extract to a fresh folder and import your settings and models before first launch.
 
 ## Update or roll back an engine
@@ -35,6 +33,8 @@ On Beta 1, 2 or 3, update each app separately, then update Hybrid in Server. Fro
 In Server, open Components and choose the engine download action. Check the source and version, download the ZIP, stop the service and install it. Updating another installed engine keeps your current selection. Choose Roll back and select an engine to restore its previous installation and settings. Models are retained.
 
 ## Update an app
+
+The updater reads local installation details first. Check updates queries the release feed. The moving bar indicates a check or verification. Downloads show a percentage.
 
 About shows the installed version of each app and its release date in your local time zone. Older packages may omit the date. The engine version comes from the connected server.
 

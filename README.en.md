@@ -8,6 +8,10 @@ VCClient changes your voice in real time on Windows. Chat through your microphon
 
 Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.1)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
 
+**[Download Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip)** · [User guide](docs/README.en.md) · [How it fits together](docs/architecture.en.md)
+
+[RC 1 notes](docs/development/rc1-notes.md#en)　After updating Client and Server, update Hybrid separately to **1.18.0-rc.1** in Server → Components.
+
 ![Live view showing audio devices, inference time and buffer history](docs/images/live-en.png)
 
 <details>
@@ -49,15 +53,13 @@ For a standard RVC v2 PTH voice on a compatible NVIDIA GPU, start with **PyTorch
 
 [First setup](docs/windows-setup.en.md) · [Compare quality and speed](docs/development/voice-score.en.md) · [Updates](docs/desktop-updates.en.md)
 
-## RC 1 gives quiet speech a little more room
+## Fine-tune your voice
 
-[RC 1 release notes](docs/development/rc1-notes.md#en) · Update Client and Server, then update Hybrid to 1.18.0-rc.1 in Server.
+Losing the ends of quiet words? Try turning off the noise gate. With NVIDIA AFX you can also stop conversion and try Soft voice with Input only.
 
-- To keep more whispers and breaths, stop conversion and choose Soft voice with input only in NVIDIA AFX. It also softens keyboard and mouse clicks while you speak.
-- Hybrid RVC uses GPU memory more efficiently and reduces work on the CPU and Intel integrated graphics.
+Start at 200 ms with your usual games running. If the sound stays clear, try 160 ms, then 120 ms.
 
-- **Open PTH directly.** With a compatible NVIDIA GPU, PyTorch CUDA alone can run a standard RVC v2 PTH voice. If you pick up an ONNX voice later, add ONNX Runtime or OpenVINO then.
-- **Unsure what to pick?** Leave [Compute](docs/hybrid.en.md#runtime) on Auto. Server decides which runtimes are available, and you choose in Client. Start with Quality, try Balanced if you hear gaps, then Performance if you need a little more headroom.
+[Tune latency while gaming](docs/hybrid.en.md) · [Troubleshooting](docs/faq.en.md)
 
 ## Run voice conversion on a second PC
 
@@ -67,6 +69,8 @@ Want a little more room for your game? Leave your mic and headphones where they 
 
 With [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.en.md) and RVC, [up to five sessions can share a server](docs/server-gui.en.md#shared-lan). Each [Client](https://github.com/yomihime/voice-changer-client) can pick a voice, change pitch and clear its own buffer.
 
+[Where your voice goes](docs/architecture.en.md) · [Compare engines](docs/development/voice-score.en.md) · [What made Hybrid faster?](docs/development/hybrid-optimizations.en.md)
+
 ## Common settings
 
 - **Models**　Engines share slots. Switch engines to use an unsupported voice. Hybrid 1.15.0 and later accept Beatrice V2 rc.0 ZIP files and prefers OpenVINO CPU. To use integrated graphics, select your OpenVINO GPU in Compute. For the older independent engine, we recommend the faster [original VCClient](https://github.com/w-okada/voice-changer).
@@ -74,3 +78,6 @@ With [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.
 - **Appearance**　Both apps follow the system language and support Japanese, Simplified Chinese and English. Other languages default to Japanese. Each app saves your language, theme and accent color automatically.
 
 Maintained independently by yomihime, based on w-okada’s VCClient. [User guides](docs/README.en.md) · [Terms of use](README.md#利用規約) · [License](LICENSE)
+
+
+Project code uses the [MIT license](LICENSE). Before streaming or sharing a recording, check the terms for your chosen voice. [Component notices](LICENSE-NOTICE)

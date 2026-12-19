@@ -41,7 +41,7 @@ Hybrid に対応していない旧版で更新一覧を読み込めない場合�
 
 ローカルビルドでは Windows の現在のユーザーで保護した開発用の鍵を `.runtime/desktop-local/` に保持します。オンライン配布先は空です。同じ鍵で作成した単体 ZIP と一覧を使ってください。この鍵を配布に使用しないでください。
 
-Beta 1 以降は [Release.bat](development/release-plan.md) を使います。既定の鍵は `%LOCALAPPDATA%\Yomihime\VoiceChanger\Signing\release.dpapi` です。鍵は自動作成されません。ビルド時に `scripts/release-public.pem` と一致することを確認します。
+Beta 1 以降は [Release.bat](../Release.bat) を使います。既定の鍵は `%LOCALAPPDATA%\Yomihime\VoiceChanger\Signing\release.dpapi` です。鍵は自動作成されません。ビルド時に `scripts/release-public.pem` と一致することを確認します。
 
 手動の公開用ビルドでは次の環境変数を指定します。ビルドによるアップロードはありません。
 
@@ -60,7 +60,6 @@ Beta 1 以降は [Release.bat](development/release-plan.md) を使います。�
 
 ### Alpha と差分ビルド
 
-[初回 Alpha のビルド](development/alpha.md)には `Build.bat -Alpha` を使います。配布先、バージョン、初回の Legacy、未署名設定をまとめて指定します。別の配布先を使う場合は上表に従い、`VC_DESKTOP_UNSIGNED_ALPHA=1` と `VC_VCC_RELEASE=first` を含む環境変数を設定して `Build.bat -Desktop` を実行します。署名版は未署名の一覧を拒否します。チャンネルの移行時は新しいフォルダーに展開してください。
 
 次回からは `VC_VCC_RELEASE` を解除し、`VC_DESKTOP_PREVIOUS` に直前の配布一覧を指定します。配布番号を増やし、新しい ZIP の置き場所と説明を設定します。`Build.bat -HybridOnly` または `Build.bat -OfficialOnly` で変更したエンジンだけを生成します。同一バージョンの差し替えはできません。アプリ版は据え置きます。`Build.bat -Desktop` では逆に既存のエンジンを引き継ぎます。
 

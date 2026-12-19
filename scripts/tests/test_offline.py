@@ -64,6 +64,25 @@ class OfflineTest(unittest.TestCase):
         planned = offline.plan(self.data, path)
         return offline.apply(self.data, json.loads(json.dumps(planned)), probe)
 
+    def test_parallel_inventory_hashes_all_sizes_and_same_size_edits(self):
+        root = self.root / "環境"
+        root.mkdir()
+        expected = {}
+        for i, size in enumerate([0, 262143, 262144, 1048576, 1048577] + [17] * 512):
+            data = bytes([i % 256]) * size
+            name = f"{i}.bin"
+            (root / name).write_bytes(data)
+            expected[name] = dict(size=size, sha256=sha256(data).hexdigest())
+        progress = Mock()
+        self.assertEqual(offline._inventory(root, progress), expected)
+        progress.assert_called()
+        for i in (1, 3):
+            with (root / f"{i}.bin").open("r+b") as stream:
+                stream.write(b"x")
+        changed = offline._inventory(root)
+        self.assertEqual({name for name in expected if changed[name] != expected[name]},
+                         {"1.bin", "3.bin"})
+
     def test_scan_is_manifest_only_and_skips_partial_candidates(self):
         folder = self.root / "packages"
         unpack(folder / "example", {"manifest.json": package("2.0.0")["manifest.json"]})

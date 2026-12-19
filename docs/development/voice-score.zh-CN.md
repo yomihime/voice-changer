@@ -16,9 +16,12 @@
 | VCC Legacy · CUDA | 85.32 | 91.75 | 88.84 ms |
 | RVC Official · CUDA | 84.77 | 91.50 | 14.77 ms |
 
-Hybrid 使用基于 1.17.0 的开发版，超级质量 A 仅允许波形合成卷积使用 TF32。 [Hybrid 的速度与音质优化](hybrid-optimizations.zh-CN.md)
+Hybrid 以 1.17.0 为基准，超级质量 A 仅允许波形合成卷积使用 TF32。 [Hybrid 的速度与音质优化](hybrid-optimizations.zh-CN.md)
 
 同一 RVC v2 模型，每条路径计时 330 块，取每轮对齐后的前 30 秒评分。耗时不含网络和播放缓冲。 RTX 5090 D v2 · 48 kHz · 分块 200 ms · 额外推理 3 秒 · 交叉淡化 85 ms · 索引混合率 0
+
+<details>
+<summary>旧版数据与计算方法 · Hybrid 1.13.0</summary>
 
 ## 旧版往返耗时与计算效率 · Hybrid 1.13.0
 
@@ -30,7 +33,7 @@ Hybrid 使用基于 1.17.0 的开发版，超级质量 A 仅允许波形合成�
 | Hybrid · CUDA 超级质量 A | 85.7 | 167.9 | 21.5 ms | 全程单精度，适合用作比较其他档位音色的基准。 |
 | Hybrid · CUDA 质量 E | 85.7 | 167.9 | 20.4 ms | 只调整内容特征精度，往返比 A 短约 1 ms。 |
 | Hybrid · CUDA 性能 F | 85.7 | 167.9 | 18.5 ms | 进一步降低音高分析的开销，相比 D 快约 1 ms。 |
-| Hybrid · CUDA 超级性能 G | 85.8 | 167.9 | 16.9 ms | **本轮最快。** 比 A 快约 4.6 ms，声音分接近。 |
+| Hybrid · CUDA 超级性能 G | 85.8 | 167.9 | 16.9 ms | **同组最快。** 比 A 快约 4.6 ms，声音分接近。 |
 | RVC Official · CUDA | 83.9 | 222.9 | 20.5 ms | 理论计算量最低，往返与 Hybrid E 档接近。 |
 | VCC Legacy · CUDA | 84.0 | 182.4 | 80.2 ms | 适合沿用已有设置。主输出出现一次欠载。 |
 | Hybrid · CUDA / CPU / CUDA | 85.7 | 167.9 | 34.2 ms | 仅用 CPU 分析音高，在混合路径中响应快，余量大。 |
@@ -93,7 +96,7 @@ Hybrid 使用基于 1.17.0 的开发版，超级质量 A 仅允许波形合成�
 - 每条路径取一个固定轮次，两段语音只覆盖一个模型。Legacy 与 Official 的 0.1 分差距不足以排出优劣。各 CUDA 档位之间的微小分差不足以判断听感优劣。
 - 没有目标说话人的原始干声，整句合成目标可能偏向相近的实现。声音分不能直接衡量真实身份相似度、自然度或可懂度。另见 [Voice Conversion Challenge 2020](https://arxiv.org/abs/2008.12527)。
 - 若要了解与 VCClient 2.1.4-alpha 的接近程度，请看[原版相似度对照](hybrid-score.zh-CN.md)。两种评分的参考不同，不宜直接比较。
-- 本轮覆盖 14 个命名配置和 6 种 OpenVINO GPU 组合，未穷举自定义组合。OpenVINO 的 GPU.0 为核显、GPU.1 为独显，编号因机器而异。CUDA 各档的精度选择见 [Hybrid 策略](https://github.com/yomihime/voice-changer-hybrid/blob/55e1e300f71112bca524f74ffe871d8e1dca02ed/policy.py)。
+- 数据覆盖 14 个命名配置和 6 种 OpenVINO GPU 组合，未穷举自定义组合。OpenVINO 的 GPU.0 为核显、GPU.1 为独显，编号因机器而异。CUDA 各档的精度选择见 [Hybrid 策略](https://github.com/yomihime/voice-changer-hybrid/blob/55e1e300f71112bca524f74ffe871d8e1dca02ed/policy.py)。
 
 ### 复算条件
 
@@ -189,3 +192,6 @@ python scripts/score_voice.py source.wav target.wav cpu-replay.wav cpu-progress.
 - Legacy 在 328 帧特征上执行 Torch 实时解码，输出裁剪参数 14,400 样本。Official 输入 331 帧，跳过 300 帧，保留 31 帧，流模型另保留 24 帧历史。按各自 Torch 推理路径跟踪。Hybrid 按 60 帧解码图静态计数。
 - 只统计卷积、转置卷积、矩阵乘、注意力矩阵积和 GRU 的主要乘加。忽略逐元素处理、数据传输、调度、重采样、SOLA 以及各后端额外图改写等开销。不按精度折算，未统计静音跳过。这是可比的算法工作量估算，无法据此直接选显卡。
 - 同一 Hybrid 计算图换设备或精度后，性能分相同，实际耗时会受内存访问、并行度和算子实现影响。有关计算量和实测速度的区别可参考 [ShuffleNet V2](https://arxiv.org/abs/1807.11164)。跨设备请同时看上表 P95、RTF 和连续性。
+
+
+</details>

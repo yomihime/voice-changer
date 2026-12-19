@@ -19,6 +19,7 @@ BEGIN
             VALUE "FileVersion", "@server_version@"
             VALUE "InternalName", "VoiceChangerServer"
             VALUE "OriginalFilename", "VoiceChangerServer.exe"
+            VALUE "LegalCopyright", "Copyright (c) 2026 yomihime and Voice Changer contributors"
             VALUE "ProductName", "Voice Changer"
             VALUE "ProductVersion", "@server_version@"
         END

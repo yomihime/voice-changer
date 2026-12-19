@@ -15,14 +15,11 @@ Extract the Windows x64 desktop ZIP to a writable folder and open `Start.bat`. C
 
 | Model | What to prepare before starting the service |
 | --- | --- |
-| RVC v2 PTH on Alpha 1 | Check **Components → PTH converter**. If it’s ready, you’re all set. |
-| Standard RVC v2 PTH with Hybrid 1.18.0-rc.1 in RC 1 | On a compatible NVIDIA GPU, choose PyTorch CUDA to open the file directly. No separate converter needed. |
+| Standard RVC v2 PTH | On a compatible NVIDIA GPU, choose PyTorch CUDA to open the file directly. No separate converter needed. |
 | Compatible RVC v2 ONNX | Choose ONNX Runtime or OpenVINO. Skip the converter. |
 | [Beatrice V2 rc.0 ZIP](hybrid.en.md#beatrice) | Install OpenVINO and try the CPU first. |
 
 To use PTH with ONNX Runtime or OpenVINO, you’ll need an environment that can make an ONNX copy. If you don’t have one, add **PTH converter**. The standalone download is up to 149 MiB. Your original PTH and optional index stay in place.
-
-[Runtime selection](hybrid.en.md#runtime) in RC 1 also needs matching Client and Server versions.
 
 ## Set up Client
 
@@ -38,3 +35,25 @@ To use PTH with ONNX Runtime or OpenVINO, you’ll need an environment that can 
 ## Multiple windows and connections
 
 Stop conversion and switch from exclusive to shared mode. With a local connection, Hybrid RVC lets you open separate windows with different voices. Up to five connections are possible, depending on load. If connection fails, check the ports and press F5 in Client. For another PC, [configure LAN access](server-gui.en.md).
+
+## Can your friends hear it too?
+
+With a virtual cable, select its playback end for Client’s main output and its recording end as your call app’s microphone. Monitor through headphones. If only you can hear the voice, check the input meter in the call app.
+
+[Where your voice goes](architecture.en.md) · [Troubleshooting](faq.en.md)
+
+
+<a id="everyday"></a>
+## Before you call
+
+Try saying “Good morning” into your headphones. Change the pitch and say it again. Two takes of the same line make the little differences easier to hear.
+
+| Try this | How |
+| --- | --- |
+| Listen back | Record the main output on the live page. Stop recording and open the recordings folder. With bypass on, the recording also includes your original voice. |
+| Compare voices without a microphone | Drop one WAV into file conversion, check the destination and press F9. |
+| Find the delay | Open the latency breakdown to compare the main output and monitor. Audio devices and external noise removal add their own delay. |
+
+Conversion and recording keep running in the tray. When the call ends, check whether recording or bypass is still on.
+
+[Choose a voice](hybrid.en.md) · [Troubleshooting](faq.en.md)

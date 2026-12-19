@@ -54,3 +54,5 @@ If several voices arrive together and requests queue up, stop the service, turn 
 The limit is five sessions. Actual capacity depends on the models, hardware and current load. Beatrice requires exclusive mode.
 
 [Python and Linux instructions in Chinese](server-reference.zh-CN.md#linux-源码入口) · [Engine updates](desktop-updates.en.md)
+
+[Where your voice goes](architecture.en.md) · [Troubleshooting](faq.en.md)

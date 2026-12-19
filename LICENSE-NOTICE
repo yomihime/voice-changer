@@ -1,20 +1,37 @@
-1. Diffusion SVC, DDSP SVC は vocodeer は DiffSinger Community Vocoders を使用しています。次のリンクからライセンスをご確認ください。
-   別のモデルを使用する場合は pretrain\\nsf_hifigan に設置してください。
+Voice Changer · ライセンスと配布物 / Distribution notices
+
+1. コード / Project code
+
+   VCClient by Wataru Okada and the independently maintained yomihime fork.
+   The MIT terms and copyright notices are in LICENSE. LICENSE-CLA is the
+   upstream contributor agreement. It does not grant rights to voice models.
+   Third-party components retain their own notices and licenses.
+
+2. Windows アプリ / Windows applications
+
+   Client: licenses/VoiceChangerNative/LICENSE and THIRD-PARTY-NOTICES.txt
+   in the Client package. Server: Native-Notices.txt in the Server package.
+   Some files apply only to the corresponding package or source checkout.
+   NVIDIA Audio Effects is optional and installed separately from NVIDIA.
+   The NVIDIA installer and its model assets are not included.
+
+3. 推論エンジン / Engines
+
+   Hybrid: https://github.com/yomihime/voice-changer-hybrid
+   The RVC Official integration uses a subset of the MIT-licensed
+   RVC-Project/Retrieval-based-Voice-Conversion-WebUI. See third_party/rvc/LICENSE
+   and third_party/rvc/UPSTREAM.md in the source repository.
+   Legacy and Official are separate packages. The availability of a runtime
+   in the application does not place that runtime under the project license.
+
+4. モデルと音声 / Models and voices
+
+   音声モデル、学習済みの重み、素材にはそれぞれの利用条件があります。
+   Check the terms supplied with each model, pretrained weight or recording.
+   Hybrid uses Beatrice ONNX. The official Beatrice DLL is not bundled.
+   For the Beatrice JVS Corpus Edition, see the original distribution:
+   https://github.com/w-okada/voice-changer/tree/master/server/voice_changer/Beatrice
+
+   Diffusion SVC and DDSP SVC use DiffSinger Community Vocoders.
    https://openvpi.github.io/vocoders/
-
-   Diffusion SVC and DDSP SVC uses DiffSinger Community Vocoders. Please check the license from the following link.
-   Please place it on pretrain\\nsf_hifigan if you are using a different model.
-   https://openvpi.github.io/vocoders/
-
-2. Beatrice JVS Corpus Edition のライセンスについてはこちらを確認してください。
-  [readme](https://github.com/w-okada/voice-changer/blob/master/server/voice_changer/Beatrice/)
-
-3. Official RVC inference runtime
-
-   This distribution includes a runtime subset of
-   RVC-Project/Retrieval-based-Voice-Conversion-WebUI, licensed under the MIT
-   License. The preserved license and upstream metadata are in
-   `third_party/rvc/LICENSE` and `third_party/rvc/UPSTREAM.md`.
-
-  Please check here for the license of the Beatrice JVS Corpus Edition.
-  [readme](https://github.com/w-okada/voice-changer/blob/master/server/voice_changer/Beatrice/)
+   Alternative vocoders can be placed in pretrain/nsf_hifigan.

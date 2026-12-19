@@ -81,9 +81,12 @@ namespace VoiceChanger {
                     }
                     return 0;
                 }
-                var form=new Center(root,app,opts);
-                if(action=="open" && form.OpenPeer()) return 0;
-                Application.Run(form);
+                using(var intro=action=="open"?null:new Startup(root,app,opts))
+                using(var form=new Center(root,app,opts)) {
+                    if(action=="open" && form.OpenPeer()) return 0;
+                    if(intro!=null)form.Shown+=delegate{intro.Dispose();};
+                    Application.Run(form);
+                }
                 return 0;
             } catch(Exception ex) {
                 if(opts.ContainsKey("--action") && opts["--action"]=="apply")
@@ -108,7 +111,7 @@ namespace VoiceChanger {
         Index catalog;
         byte[] raw;
         string ready,readyIndex,readyId,readyDir,readyHash;
-        bool busy,onlineCatalog,newerInstalled;
+        bool closePending,busy,onlineCatalog,newerInstalled;
         string T(string zh,string ja,string en) {return lang=="zh"?zh:lang=="ja"?ja:en;}
         static string Option(Dictionary<string,string> opts,string k,string def="") {return opts.ContainsKey(k)?opts[k]:def;}
         string[] componentIds;
@@ -339,7 +342,7 @@ namespace VoiceChanger {
             notes.TextChanged+=delegate{notes.Visible=notes.TextLength>0;blank.Visible=notes.TextLength==0;};
             notes.Visible=false;
             Place(notes,40,392,634,70,14);
-            progress.Skin=colors;
+            progress.Skin=colors;progress.BackColor=colors.Canvas;progress.AccessibleName=T("进度","進捗","Progress");
             Place(progress,20,494,676,6);
             status=LabelAt("",22,505,670,44,14);
             status.BackColor=colors.Canvas;
@@ -347,13 +350,18 @@ namespace VoiceChanger {
             check=ButtonAt(T("检查更新","更新の確認","Check updates"),20,556,162,Check,Kind.Primary);
             download=ButtonAt(T("下载","ダウンロード","Download"),192,556,162,Download);
             apply=ButtonAt(T("应用更新","更新を適用","Apply update"),364,556,162,Apply);
-            stop=ButtonAt(T("取消下载","取得を中止","Cancel transfer"),536,556,160,()=>{if(cancel!=null)cancel.Cancel();},Kind.Normal,false);
+            stop=ButtonAt(T("取消操作","中止","Cancel"),536,556,160,()=>{if(cancel!=null)cancel.Cancel();},Kind.Normal,false);
             ScaleWindow(CurrentDpi(),Screen.FromControl(this).WorkingArea);
             ResumeLayout(false);
             targets.SelectedIndex=action=="engines"?EngineIndex():action=="check" || action=="manage"?1:0;
             targets.SelectedIndexChanged+=delegate{RefreshState();ShowAvailability();};
             FormClosing+=delegate(object sender,FormClosingEventArgs e) {
-                if(busy){if(cancel!=null)cancel.Cancel();e.Cancel=true;}
+                if(!busy || e.CloseReason!=CloseReason.UserClosing)return;
+                e.Cancel=true;
+                closePending=true;
+                if(cancel!=null)cancel.Cancel();
+                stop.Enabled=false;
+                Status(T("操作结束后将关闭窗口…","処理が終わり次第閉じます…","Closing when the operation finishes…"));
             };
             try {
                 string settings=Install.Child(Data,"state/downloads.json");
@@ -389,7 +397,7 @@ namespace VoiceChanger {
         }
         void RefreshState() {
             foreach(var control in busyControls)control.Enabled=!busy;
-            stop.Enabled=busy && cancel!=null;
+            stop.Enabled=busy && cancel!=null && !closePending;
             channel.Enabled=!busy && Catalog.HasChannels;
             channelHint.Text=ChannelDescription();
             check.Enabled=!busy && Feed!="";
@@ -491,7 +499,12 @@ namespace VoiceChanger {
             RefreshState();
             if(Feed=="")throw new IOException(ChannelDescription());
             using(var data=new MemoryStream()) {
-                await Catalog.Fetch(Feed,data,2097152,Settings(),cancel.Token,n=>{});
+                Status(T("正在检查更新…","更新を確認しています…","Checking for updates…"));
+                progress.Value=-1;
+                string feed=Feed;
+                var network=Settings();
+                var token=cancel.Token;
+                await Task.Run(()=>Catalog.Fetch(feed,data,2097152,network,token,n=>{}),token);
                 cancel.Token.ThrowIfCancellationRequested();
                 SaveCatalog(data.ToArray(),true);
             }
@@ -523,6 +536,7 @@ namespace VoiceChanger {
             if(newerInstalled)throw new IOException(DowngradeMessage());
             var item=Available(Target);
             if(item==null || item.url=="")throw new IOException(T("没有可下载的版本","取得できるバージョンがありません","No downloadable version"));
+            progress.Value=0;
             var warning=Catalog.Key.unsignedAlpha ? T("Alpha 未签名，请确认来源。","Alpha は未署名です。配布元を確認してください。","Unsigned Alpha. Verify the source.")+"\n" : "";
             if(!Confirm(warning+item.name+"   "+item.version+"\n"+item.url+"\n"+item.size+" bytes\nSHA-256  "+item.sha256+
                "\n"+catalog.notes+"\n"+T("下载后需手动应用。更新程序前请先退出目标应用。","取得後、対象のアプリを終了して手動で適用してください。","Apply separately after closing the target app."))) {
@@ -531,21 +545,38 @@ namespace VoiceChanger {
             var path=Install.Child(root,".desktop/cache/"+item.sha256+".zip");
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var token=cancel.Token;
-            var progressUI=new Progress<int>(p=>{if(busy)progress.Value=p;}) as IProgress<int>;
-            if(!File.Exists(path) || Catalog.Hash(path)!=item.sha256) {
+            Status(T("正在检查本地安装包…","パッケージを確認中…","Checking cached package…"));
+            progress.Value=-1;
+            bool cached=await Task.Run(()=>File.Exists(path) && Catalog.Hash(path)==item.sha256,token);
+            token.ThrowIfCancellationRequested();
+            if(!cached) {
                 var tmp=path+".part";
                 Install.Plain(tmp);Install.Plain(tmp+".tag");
                 using(File.Open(path+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)) {
                     using(var file=File.Open(tmp,FileMode.OpenOrCreate,FileAccess.Write,FileShare.None)) {
-                        await Catalog.Fetch(item.url,file,item.size,Settings(),token,n=>progressUI.Report((int)(100*n/item.size)),tmp+".tag");
+                        string message=T("正在下载","ダウンロード中","Downloading");
+                        var network=Settings();
+                        progress.Value=0;Status(message+"…");
+                        bool reporting=true;
+                        IProgress<int> report=new Progress<int>(p=>{
+                            if(reporting && !token.IsCancellationRequested) {
+                                progress.Value=p;Status(message+"  "+p+"%");
+                            }
+                        });
+                        try {
+                            await Task.Run(()=>Catalog.Fetch(item.url,file,item.size,network,token,
+                                n=>report.Report((int)(100*n/item.size)),tmp+".tag"),token);
+                        } finally {reporting=false;}
                     }
                     token.ThrowIfCancellationRequested();
-                    Catalog.Verify(tmp,item);
+                    Verifying();
+                    await Task.Run(()=>Catalog.Verify(tmp,item),token);
+                    token.ThrowIfCancellationRequested();
                     if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
                     File.Delete(tmp+".tag");
                 }
             }
-            Prepare(path);
+            await Prepare(path);
         });}
         void Import() {
             using(var dialog=new OpenFileDialog{Filter="ZIP + desktop.json|*.zip"}) {
@@ -555,9 +586,14 @@ namespace VoiceChanger {
                 var index=Catalog.Parse(bytes);
                 Item it;
                 if(!index.components.TryGetValue(Target,out it))throw new InvalidDataException("Component unavailable");
-                Catalog.Verify(file,it);
-                SaveCatalog(bytes,false);
-                Prepare(file);
+                Run(async delegate {
+                    var token=cancel.Token;
+                    Verifying();
+                    await Task.Run(()=>Catalog.Verify(file,it),token);
+                    token.ThrowIfCancellationRequested();
+                    SaveCatalog(bytes,false);
+                    await Prepare(file);
+                },true);
             }
         }
         void SaveZip() {
@@ -568,27 +604,47 @@ namespace VoiceChanger {
                 var item=Available(Target);
                 var zip=Install.Child(dir,item.name);
                 var index=Install.Child(dir,"desktop.json");
-                Catalog.Verify(ready,item);
-                if(File.Exists(index) && !Catalog.Manifest(index).SequenceEqual(raw))
-                    throw new IOException("Select a new folder for this release.");
-                if(!File.Exists(index))using(var f=File.Open(index,FileMode.CreateNew,FileAccess.Write))f.Write(raw,0,raw.Length);
-                if(!File.Exists(zip))File.Copy(ready,zip);
-                Catalog.Verify(zip,item);
-                Status(zip);
+                var bytes=raw;
+                var archive=ready;
+                Run(async delegate {
+                    var token=cancel.Token;
+                    Status(T("正在保存离线包…","オフライン用に保存中…","Saving offline package…"));
+                    await Task.Run(()=>{
+                        Catalog.Verify(archive,item);
+                        if(File.Exists(index) && !Catalog.Manifest(index).SequenceEqual(bytes))
+                            throw new IOException("Select a new folder for this release.");
+                        token.ThrowIfCancellationRequested();
+                        if(!File.Exists(index))using(var f=File.Open(index,FileMode.CreateNew,FileAccess.Write))f.Write(bytes,0,bytes.Length);
+                        if(!File.Exists(zip))File.Copy(archive,zip);
+                        Catalog.Verify(zip,item);
+                    },token);
+                    Status(zip);
+                },true);
             }
         }
-        void Prepare(string file) {
+        void Verifying() {
+            progress.Value=-1;
+            Status(T("正在验证安装包…","パッケージを検証中…","Verifying package…"));
+        }
+        async Task Prepare(string file) {
             if(newerInstalled)throw new IOException(DowngradeMessage());
             var item=Available(Target);
-            Catalog.Verify(file,item);
+            Verifying();
+            var token=cancel.Token;
+            await Task.Run(()=>Catalog.Verify(file,item),token);
+            token.ThrowIfCancellationRequested();
             if(Target=="vcc" || Target=="rvc-official" || Target=="rvc-hybrid") {
                 var folder=Destination(Target);
-                Directory.CreateDirectory(folder);
-                var dest=Install.Child(folder,item.name);
-                if(File.Exists(dest) && Catalog.Hash(dest)!=item.sha256)
-                    dest=Install.Child(folder,Path.GetFileNameWithoutExtension(item.name)+"-"+item.sha256.Substring(0,12)+".zip");
-                if(!File.Exists(dest))Install.Write(dest,File.ReadAllBytes(file));
-                Catalog.Verify(dest,item);
+                var dest=await Task.Run(()=>{
+                    Directory.CreateDirectory(folder);
+                    var output=Install.Child(folder,item.name);
+                    if(File.Exists(output) && Catalog.Hash(output)!=item.sha256)
+                        output=Install.Child(folder,Path.GetFileNameWithoutExtension(item.name)+"-"+item.sha256.Substring(0,12)+".zip");
+                    token.ThrowIfCancellationRequested();
+                    if(!File.Exists(output))Install.Write(output,File.ReadAllBytes(file));
+                    Catalog.Verify(output,item);
+                    return output;
+                },token);
                 Status(T("引擎包已就绪，请在服务端组件页选择此文件并安装。","サーバーのコンポーネント画面でこのファイルを選択してください。","Choose this file on the Server components page to install.")+"\n"+dest);
                 return;
             }
@@ -632,6 +688,7 @@ namespace VoiceChanger {
             if(SourcePath(dir,id))return;
             if(!Confirm(T("应用到以下目录？","次の場所に適用しますか？","Apply to this folder?")+"\n"+dir))return;
             Run(async delegate{
+                Status(T("正在应用更新，请稍候…","更新を適用しています…","Applying update…"));
                 cancel.Dispose();cancel=null;stop.Enabled=false;
                 await Task.Run(()=>RunHelper(dir,id,readyIndex,ready));
                 ready=null;
@@ -646,11 +703,16 @@ namespace VoiceChanger {
             if(busy)return;
             cancel=new CancellationTokenSource();
             if(!localCopy)cancel.CancelAfter(TimeSpan.FromMinutes(5));
-            busy=true;RefreshState();progress.Value=0;
+            busy=true;RefreshState();progress.Value=-1;
             Status(T("正在处理…","処理中…","Working…"));
-            try {await work();progress.Value=100;}
-            catch(Exception ex) {Status(cancel!=null && cancel.IsCancellationRequested?T("已取消或超时","中止またはタイムアウト","Cancelled or timed out"):ErrorMessage(ex),true);}
-            finally {if(cancel!=null) cancel.Dispose();cancel=null;busy=false;RefreshState();}
+            try {await work();if(progress.Value<0)progress.Value=100;}
+            catch(Exception ex) {progress.Value=0;Status(cancel!=null && cancel.IsCancellationRequested?T("已取消或超时","中止またはタイムアウト","Cancelled or timed out"):ErrorMessage(ex),true);}
+            finally {
+                if(cancel!=null)cancel.Dispose();
+                cancel=null;busy=false;
+                if(closePending)BeginInvoke((Action)Close);
+                else RefreshState();
+            }
         }
     }
 }
