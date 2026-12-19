@@ -142,6 +142,21 @@ struct App {
     Text runtime, message, log, progress, stateKey, lastView;
     bool checking=false;
     ULONGLONG progressStart=0;
+    // Only animate the two small decorative strips. Host polling stays on timer 1.
+    static constexpr UINT_PTR motionTimer=32;
+    bool animate=false, ticking=false;
+    int markerFrom=-1, markerTo=-1;
+    ULONGLONG markerTime=0;
+    RECT waitingStrip{};
+    int markerAt(ULONGLONG now) const {
+        if(!animate || now-markerTime>=230)return markerTo;
+        double t=1.-double(now-markerTime)/230.;
+        return int(std::lround(markerTo+(markerFrom-markerTo)*t*t*t));
+    }
+    void indicator(Surface s) const;
+    void track(Surface s) const;
+    void scheduleMotion();
+    void motionFrame();
     Text startupStage() const {
         if (checking && busy()) return tr(L"检查运行环境",L"環境を確認中",L"Checking components");
         if (host.alive() && host.input.h && !online())
@@ -529,6 +544,11 @@ struct App {
         std::thread([m=monitor, p=port] {m->run(p);}).detach();
     }
     void refreshTheme() {
+        BOOL animations=FALSE;
+        HIGHCONTRASTW contrast{sizeof(contrast)};
+        animate=!test && SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0) && animations &&
+            !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0) &&
+              (contrast.dwFlags & HCF_HIGHCONTRASTON));
         dark = theme == 2 || (!theme && systemDark());
         BOOL on = dark;
         DwmSetWindowAttribute(win, 20, &on, sizeof(on));

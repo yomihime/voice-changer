@@ -149,18 +149,119 @@ namespace VoiceChanger {
             }
         }
     }
+    // Never put a fake percentage on work without a known length.
     sealed class Meter : Control {
         public Colors Skin;
+        readonly Timer clock=new Timer { Interval=16 };
+        readonly System.Diagnostics.Stopwatch age=new System.Diagnostics.Stopwatch();
         int value;
+        [DllImport("user32.dll")]
+        static extern bool SystemParametersInfo(uint action,uint unused,out int enabled,uint flags);
+        internal static bool Motion {
+            get {
+                int enabled;
+                return !SystemInformation.HighContrast &&
+                    SystemParametersInfo(0x1042,0,out enabled,0) && enabled!=0; // SPI_GETCLIENTAREAANIMATION
+            }
+        }
         public int Value {
             get {return value;}
-            set {this.value=Math.Max(0,Math.Min(100,value));AccessibleDescription=this.value+"%";Invalidate();}
+            set {
+                this.value=Math.Max(-1,Math.Min(100,value));
+                AccessibleDescription=this.value<0?"":this.value+"%";
+                if(this.value<0 && Motion) {
+                    if(!clock.Enabled) {age.Restart();clock.Start();}
+                } else {clock.Stop();age.Reset();}
+                Invalidate();
+            }
         }
-        public Meter() {DoubleBuffered=true;AccessibleRole=AccessibleRole.ProgressBar;TabStop=false;}
+        public Meter() {
+            DoubleBuffered=true;AccessibleRole=AccessibleRole.ProgressBar;TabStop=false;
+            clock.Tick+=delegate{if(Visible)Invalidate();};
+        }
+        protected override void Dispose(bool disposing) {
+            if(disposing)clock.Dispose();
+            base.Dispose(disposing);
+        }
         protected override void OnPaint(PaintEventArgs e) {
-            e.Graphics.Clear(Skin.Canvas);
+            e.Graphics.Clear(BackColor);
             Colors.Box(e.Graphics,ClientRectangle,Height/2f,Skin.Line,Color.Transparent);
-            if(value>0)Colors.Box(e.Graphics,new Rectangle(0,0,Math.Max(2,value*Width/100),Height),Height/2f,Skin.Accent,Color.Transparent);
+            if(value<0) {
+                int span=Width/4;
+                double t=age.IsRunning ? .5-.5*Math.Cos(age.Elapsed.TotalSeconds*5) : .5;
+                Colors.Box(e.Graphics,new Rectangle((int)((Width-span)*t),0,span,Height),Height/2f,Skin.Accent,Color.Transparent);
+            } else if(value>0)Colors.Box(e.Graphics,new Rectangle(0,0,Math.Max(2,value*Width/100),Height),Height/2f,Skin.Accent,Color.Transparent);
+        }
+    }
+
+    // Separate STA so that the first paint and its message pump do not wait for
+    // control creation, local receipts or the first load of the catalog parser.
+    sealed class Startup : IDisposable {
+        volatile bool done;
+        public Startup(string root,string app,Dictionary<string,string> opts) {
+            string lang,source,data;
+            if(!opts.TryGetValue("--lang",out lang))lang=System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+            opts.TryGetValue("--source",out source);
+            opts.TryGetValue("--data-dir",out data);
+            string folder=app=="client"?root:!String.IsNullOrEmpty(data)?data:!String.IsNullOrEmpty(source)?source:root;
+            var thread=new System.Threading.Thread(new System.Threading.ThreadStart(delegate{
+                try {
+                    var skin=Colors.Read(folder,app=="client");
+                    if(done)return;
+                    using(var window=new Intro(skin,lang))
+                    using(var poll=new Timer{Interval=16}) {
+                        poll.Tick+=delegate{if(done)window.Close();};
+                        if(done)return;
+                        poll.Start();
+                        Application.Run(window);
+                    }
+                } catch(Exception ex) {
+                    // A failure in the optional preview cannot block repair.
+                    System.Diagnostics.Trace.WriteLine(ex.Message);
+                }
+            }));
+            thread.IsBackground=true;
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+        }
+        public void Dispose() {done=true;}
+
+        sealed class Intro : Form {
+            static readonly int[] waveform={10,21,14,24,11};
+            readonly Colors colors;
+            readonly Font title,caption;
+            readonly string label;
+            readonly float scale;
+            public Intro(Colors skin,string lang) {
+                colors=skin;
+                label=lang=="zh"?"正在读取本机组件…":lang=="en"?"Reading installed components…":"インストール済みの構成を確認中…";
+                Text="Voice Changer";AccessibleName=label;
+                DoubleBuffered=true;BackColor=skin.Paper;ForeColor=skin.Ink;
+                FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;StartPosition=FormStartPosition.CenterScreen;
+                AutoScaleMode=AutoScaleMode.None;
+                using(var g=CreateGraphics())scale=g.DpiX/96f;
+                ClientSize=new Size(Px(350),Px(138));
+                title=new Font("Segoe UI",Px(21),FontStyle.Bold,GraphicsUnit.Pixel);
+                caption=new Font("Segoe UI",Px(14),GraphicsUnit.Pixel);
+                Controls.Add(new Meter{Skin=skin,BackColor=skin.Paper,AccessibleName=label,
+                    Bounds=new Rectangle(Px(26),Px(104),Px(298),Px(6)),Value=-1});
+            }
+            int Px(int n) {return (int)Math.Round(n*scale);}
+            protected override bool ShowWithoutActivation {get{return true;}}
+            protected override void OnPaint(PaintEventArgs e) {
+                var g=e.Graphics;
+                using(var pen=new Pen(colors.Line))g.DrawRectangle(pen,0,0,Width-1,Height-1);
+                for(int i=0;i<5;i++) {
+                    int h=waveform[i];
+                    Colors.Box(g,new Rectangle(Px(26+i*6),Px(39-h/2),Px(4),Px(h)),Px(2),colors.Accent,Color.Transparent);
+                }
+                TextRenderer.DrawText(g,Text,title,new Point(Px(62),Px(24)),colors.Ink);
+                TextRenderer.DrawText(g,label,caption,new Point(Px(24),Px(66)),colors.Muted);
+            }
+            protected override void Dispose(bool disposing) {
+                if(disposing){title.Dispose();caption.Dispose();}
+                base.Dispose(disposing);
+            }
         }
     }
 

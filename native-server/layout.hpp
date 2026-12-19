@@ -4,7 +4,42 @@
 #include "recipes.hpp"
 
 namespace vc {
+inline void App::indicator(Surface s) const {
+    if(markerTo>=0)s.box(4,markerAt(GetTickCount64()),4,22,s.p.tone.light,2);
+}
+inline void App::track(Surface s) const {
+    if(IsRectEmpty(&waitingStrip))return;
+    const auto& r=waitingStrip; // logical coordinates
+    int width=r.right-r.left, h=r.bottom-r.top;
+    double phase=animate ? .5-.5*std::cos(double(GetTickCount64()%1400)*(6.283185307/1400.)) : .5;
+    s.box(r.left,r.top,width,h,s.p.tint,h/2);
+    s.box(r.left+int((width-width/4)*phase),r.top,width/4,h,s.p.accent,h/2);
+}
+inline void App::scheduleMotion() {
+    bool active=animate && IsWindowVisible(win) && !IsIconic(win) &&
+        (markerAt(GetTickCount64())!=markerTo || !IsRectEmpty(&waitingStrip));
+    if(active==ticking)return;
+    if(active)ticking=SetTimer(win,motionTimer,16,nullptr)!=0;
+    else { KillTimer(win,motionTimer);ticking=false; }
+}
+inline void App::motionFrame() {
+    if(!ticking)return;
+    if(!IsIconic(win) && IsWindowVisible(win)) {
+        if(markerTime) {
+            RECT r{0,MulDiv(110,dpi,96),MulDiv(10,dpi,96),MulDiv(545,dpi,96)};
+            InvalidateRect(win,&r,FALSE);
+            if(markerAt(GetTickCount64())==markerTo)markerTime=0;
+        }
+        if(!IsRectEmpty(&waitingStrip)) {
+            const auto& t=waitingStrip;
+            RECT r{MulDiv(t.left,dpi,96),MulDiv(t.top,dpi,96),MulDiv(t.right,dpi,96),MulDiv(t.bottom,dpi,96)};
+            InvalidateRect(win,&r,FALSE);
+        }
+    }
+    scheduleMotion();
+}
 inline void App::draw(Surface s, int width, int height) {
+    waitingStrip={};
     auto p = s.p;
     buttons.clear();
     int x = 211, w = width - x - 27;
@@ -24,6 +59,18 @@ inline void App::draw(Surface s, int width, int height) {
         if (i==Sharing && !hybrid && !poolOf(state).is_object() && page!=Sharing) continue;
         int step=hybrid || page==Policy ? 47 : 53;
         button(i,11,118+index++*step,162,page == i ? Active : Nav,true,{},std::min(46,step-3));
+    }
+    auto selected=buttons.find(page==Storage?Components:page);
+    if(selected!=buttons.end()) {
+        const auto& item=selected->second;
+        int y=item.y+(item.h-22)/2;
+        if(y!=markerTo) {
+            auto now=GetTickCount64();
+            markerFrom=markerTo<0?y:markerAt(now);
+            markerTo=y;
+            markerTime=animate && markerFrom!=markerTo?now:0;
+        }
+        indicator(s);
     }
     bool live = online();
     bool own = host.owns(state);
@@ -76,10 +123,8 @@ inline void App::draw(Surface s, int width, int height) {
         const auto stage=startupStage();
         if (!stage.empty()) {
             const auto time=progressStart?GetTickCount64()-progressStart:0;
-            int track=w-44,span=track/4;
-            int offset=int((track-span)*(1.-std::cos(double(time)/740.))*.5);
-            s.box(x+22,177,track,7,p.tint,3);
-            s.box(x+22+offset,177,span,7,p.accent,3);
+            waitingStrip={x+22,177,x+w-22,184};
+            track(s);
             s.label(x+22,189,w-180,28,stage+L" …",p.accent,15,600);
             s.label(x+w-146,189,124,28,std::to_wstring(time/1000)+L" s",p.muted,14,500,DT_RIGHT);
         } else {
@@ -376,10 +421,13 @@ inline void App::draw(Surface s, int width, int height) {
             button(CheckUpdates,x+w-192,bottom-60,174,Primary);
         }
     }
-    if (page!=Panel && !startupStage().empty() && (!busy() || checking)) {
-        s.box(x,height-61,w,4,p.tint,2);
-        const int offset=int((w-w/4)*(1.-std::cos(double(GetTickCount64())/740.))*.5);
-        s.box(x+offset,height-61,w/4,4,p.accent,2);
+    if((opening && !cancelable && !busy()) || (page!=Panel && !startupStage().empty() && (!busy() || checking))) {
+        waitingStrip={x,height-61,x+w,height-56};
+        track(s);
+        if(opening) {
+            s.label(x,height-54,w,42,tr(L"正在打开应用…",L"アプリを起動中…",L"Opening application…"),p.accent,14,600);
+            return;
+        }
         s.label(x,height-54,w,42,startupStage()+L" …",p.accent,14,600);
         return;
     }
@@ -404,6 +452,7 @@ inline void App::layout(Surface s,int width,int height,bool capture) {
         if (buttons.count(WarmCpu)) s.label(width-258,353,197,40,content(warmBox),s.p.ink);
         return;
     }
+    scheduleMotion();
     auto place = [&](HWND child,int x,int y,int w,int h,bool show) {
         if (!show) { ShowWindow(child,SW_HIDE); return; }
         auto r = s.bounds(x,y,w,h);

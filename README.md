@@ -10,6 +10,10 @@ VCClient は Windows 用のリアルタイムボイスチェンジャーです�
 
 Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.1)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
 
+**[Desktop ZIP をダウンロード](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip)** · [使い方](docs/README.md) · [しくみ](docs/architecture.md)
+
+[RC 1 の変更点](docs/development/rc1-notes.md#ja)　Client と Server を更新したら、Server の「構成」で Hybrid も **1.18.0-rc.1** に更新してください。
+
 ![Client で音声機器、推論時間、バッファーの推移を確認](docs/images/live-ja.png)
 
 <details>
@@ -51,15 +55,13 @@ Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server が�
 
 [初回セットアップ](docs/windows-setup.md) · [音質と速度の比較](docs/development/voice-score.md) · [更新方法](docs/desktop-updates.md)
 
-## RC 1 で、小さな声も大切に
+## おすすめの設定
 
-[RC 1 の変更点](docs/development/rc1-notes.md#ja) · Client と Server を更新したら、Server で Hybrid 1.18.0-rc.1 も選んでね。
+小さな声が消えてしまうときは、まずノイズゲートをオフに。NVIDIA AFX を使うなら、変声を止めて「入力のみ」の「ささやき」も試してみてね。
 
-- 小さな声や息づかいを残したいときは、変声を止めて「NVIDIA AFX」の「入力のみ」で「ささやき」を試してみてください。キーボードやマウスの音も少し抑えます。
-- Hybrid の RVC で、GPU メモリの使い方を見直し、CPU や Intel 内蔵 GPU での処理も軽くしました。
+最初は 200 ms。ゲームを動かしたまま音が途切れなければ、160 ms、120 ms と短くしてみましょう。
 
-- **PTH をそのまま。** 対応する NVIDIA GPU なら、標準の RVC v2 PTH は PyTorch CUDA だけで変声できます。ONNX の声も使いたくなったら、ONNX Runtime か OpenVINO を追加すれば大丈夫です。
-- **迷ったら「自動」で。** Server で使えるものを決めて、Client の[推論設定](docs/hybrid.md#runtime)で選びます。まずは「高品質」で聴いてみてね。音が途切れたら「バランス」、もう少し軽くしたいときは「高速」も試せます。
+[ゲーム中の音切れや遅れを減らす](docs/hybrid.md) · [困ったとき](docs/faq.md)
 
 ## ゲーム用 PC と変声用 PC を分ける
 
@@ -70,6 +72,9 @@ Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server が�
 [Client](https://github.com/yomihime/voice-changer-client) ごとに声や音の高さを選べます。[Hybrid](https://github.com/yomihime/voice-changer-hybrid) の RVC なら、[ひとつの Server に最大 5 セッションまで接続](docs/server-gui.md#shared-lan)できます。バッファーも、自分の分だけリセットできます。
 
 <a id="shared-mode"></a>
+
+[声が届くまで](docs/architecture.md) · [声と速さの比較](docs/development/voice-score.md) · [どこを軽くしたの？](docs/development/hybrid-optimizations.md)
+
 ## 使い方を選ぶ
 
 | やりたいこと | ガイド |
@@ -78,13 +83,17 @@ Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server が�
 | 声や処理速度を調整する | [Hybrid の設定](docs/hybrid.md) |
 | 別の PC で変換する | [サーバーと LAN 接続](docs/server-gui.md) |
 | 複数の声を同時に使う | [共有モード](docs/windows-setup.md#shared-rvc) |
-| ソースから起動する | [開発者向け資料](docs/README.md#development) |
+| ソースから起動する | [ビルドと CLI](docs/README.md#development) |
 
 [Beatrice V2 rc.0](docs/hybrid.md#beatrice) は Hybrid 1.15.0 以降で ZIP のまま使えます。既定では OpenVINO CPU を優先します。内蔵 GPU は「推論設定」で OpenVINO GPU を選んでください。従来の独自エンジンは処理負荷が高いため、そちらを使う場合は [オリジナル版 VCClient](https://github.com/w-okada/voice-changer) をおすすめします。
 
 本プロジェクトは w-okada 氏の VCClient を基に [yomihime](https://github.com/yomihime) が独自に保守する fork です。[ドキュメント一覧](docs/README.md) · [クライアント](https://github.com/yomihime/voice-changer-client) · [ライセンス](LICENSE)
 
+コードは [MIT](LICENSE) で公開しています。配信や録音の公開前に、使う声の利用条件も確認しておいてくださいね。[同梱物と出典](LICENSE-NOTICE)
+
 ## Acknowledgments
+
+以下は、原版の各素材に関するクレジットです。該当する素材を使う場合は、配布元の条件をご確認ください。
 
 - [立ちずんだもん素材](https://seiga.nicovideo.jp/seiga/im10792934)
 - [いらすとや](https://www.irasutoya.com/)

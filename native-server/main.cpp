@@ -159,6 +159,31 @@ LRESULT App::receive(UINT msg, WPARAM w, LPARAM l) {
         RECT rect;
         GetClientRect(win,&rect);
         if (rect.right && rect.bottom && face) {
+            Surface screen{dc,dpi,language,{dark}};
+            RECT meter=screen.bounds(waitingStrip.left,waitingStrip.top,
+                waitingStrip.right-waitingStrip.left,waitingStrip.bottom-waitingStrip.top);
+            const auto& r=paint.rcPaint;
+            const bool bar=!IsRectEmpty(&meter) && EqualRect(&meter,&r);
+            const bool nav=r.left==0 && r.right==screen.px(10) && r.top==screen.px(110) && r.bottom==screen.px(545);
+            if(bar || nav) {
+                // No layout, child movement, or I/O on animation-only frames.
+                int wpx=r.right-r.left,hpx=r.bottom-r.top;
+                auto buffer=CreateCompatibleDC(dc);
+                auto bits=CreateCompatibleBitmap(dc,wpx,hpx);
+                auto prev=SelectObject(buffer,bits);
+                SetViewportOrgEx(buffer,-r.left,-r.top,nullptr);
+                Surface strip{buffer,dpi,language,{dark}};
+                auto background=CreateSolidBrush(rgb(nav?strip.p.nav:page==Panel && !opening?strip.p.paper:strip.p.bg));
+                FillRect(buffer,&r,background);
+                DeleteObject(background);
+                if(nav)indicator(strip);else track(strip);
+                BitBlt(dc,r.left,r.top,wpx,hpx,buffer,r.left,r.top,SRCCOPY);
+                SelectObject(buffer,prev);
+                DeleteObject(bits);
+                DeleteDC(buffer);
+                EndPaint(win,&paint);
+                return 0;
+            }
             auto canvas=CreateCompatibleDC(dc);
             auto bitmap=CreateCompatibleBitmap(dc,rect.right,rect.bottom);
             auto old=SelectObject(canvas,bitmap);
@@ -191,7 +216,10 @@ LRESULT App::receive(UINT msg, WPARAM w, LPARAM l) {
             (HIWORD(w)==EN_SETFOCUS || HIWORD(w)==EN_KILLFOCUS || HIWORD(w)==EN_CHANGE))
             InvalidateRect(win,nullptr,FALSE);
         return 0;
-    case WM_TIMER: tick(); return 0;
+    case WM_TIMER:
+        if(w==motionTimer)motionFrame();
+        else if(w==1)tick();
+        return 0;
     case trayMessage:
         if (w!=icon.uID || closing || menuOpen || !IsWindowEnabled(win)) return 0;
         if (l==WM_LBUTTONUP || l==WM_LBUTTONDBLCLK || l==NIN_KEYSELECT) action(Restore);
@@ -209,6 +237,7 @@ LRESULT App::receive(UINT msg, WPARAM w, LPARAM l) {
         requestClose();
         return 0;
     case WM_DESTROY:
+        KillTimer(win,motionTimer);
         KillTimer(win,1);
         trayIcon(false);
         host.stop();
@@ -675,6 +704,12 @@ int exercise(App& app, const fs::path& output) {
         rect.right-rect.left!=client.right || rect.bottom-rect.top!=client.bottom ||
         hit(1,1)!=HTTOPLEFT || hit(client.right-1,client.bottom-1)!=HTBOTTOMRIGHT ||
         hit(260,32)!=HTCAPTION || hit(250,250)!=HTCLIENT) return 28;
+    app.animate=true;
+    app.markerFrom=20;app.markerTo=220;app.markerTime=100;
+    if(app.markerAt(100)!=20 || app.markerAt(215)!=195 || app.markerAt(330)!=220)return 89;
+    app.animate=false;
+    if(app.markerAt(100)!=220)return 90;
+    app.markerFrom=app.markerTo=-1;app.markerTime=0;
     auto screen=GetDC(app.win);
     auto dc=CreateCompatibleDC(screen);
     for (int lang=0;lang<3;++lang) for (bool dark : {false,true}) for (int page=Panel;page<=Lan;++page) {

@@ -16,9 +16,12 @@
 | VCC Legacy · CUDA | 85.32 | 91.75 | 88.84 ms |
 | RVC Official · CUDA | 84.77 | 91.50 | 14.77 ms |
 
-Hybrid は 1.17.0 ベースの開発版です。最高品質 A では波形合成の畳み込みに限り TF32 を許可しています。 [Hybrid の処理速度と音質の改善](hybrid-optimizations.md)
+測定対象は Hybrid 1.17.0 ベースです。最高品質 A では波形合成の畳み込みに限り TF32 を許可しています。 [Hybrid の処理速度と音質の改善](hybrid-optimizations.md)
 
 同じ RVC v2 モデルで 330 ブロックを計測し、各回の先頭 30 秒を採点しました。通信と再生待ちは含みません。 RTX 5090 D v2 · 48 kHz · ブロック 200 ms · 追加推論 3 秒 · クロスフェード 85 ms · インデックス混合率 0
+
+<details>
+<summary>過去の測定と算出方法 · Hybrid 1.13.0</summary>
 
 ## 以前の往復時間と計算効率 · Hybrid 1.13.0
 
@@ -181,3 +184,6 @@ python scripts/score_voice.py source.wav target.wav cpu-replay.wav cpu-progress.
 Legacy、Official、Hybrid の順に、16 kHz で特徴抽出は 52,800 / 52,960 / 52,960 サンプル、音高推定は 4,800 / 4,960 / 10,080 サンプルです。前段の等価計算量には同一の ONNX グラフを使います。Legacy は 328 フレームから 14,400 サンプルを切り出し、Official は 331 フレームの先頭 300 を飛ばして 31 フレームを返します。Hybrid は 60 フレームです。
 
 SHA-256 の先頭 16 桁は入力 WAV `1e212ed26c8b5848`、PTH `758e1b4d7b19765f`、ONNX `afd14c4406f46ee9`、固定目標のリトルエンディアン float32 PCM `5bcfc6d5a6b43360` です。音声、モデル、ログは同梱していません。
+
+
+</details>

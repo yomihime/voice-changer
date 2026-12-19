@@ -6,7 +6,7 @@ same process lock as the installer for its entire lifetime.
 """
 
 from contextlib import contextmanager, ExitStack, nullcontext
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from hashlib import file_digest, sha256
 from itertools import batched
 import json
@@ -679,19 +679,35 @@ def _environment(data, binding, *, verify=False, report=None):
 
 
 def _inventory(payload, report=None):
-    def digest(item):
-        name, size = item
-        with (payload / name).open("rb") as stream:
-            return name, dict(size=size, sha256=file_digest(stream, "sha256").hexdigest())
+    # Start the largest DLLs first. Keep small files in batches so each tiny
+    # module doesn't need a Future or a separate 256 KiB digest buffer.
+    def digest(batch):
+        result = {}
+        for name, size in batch:
+            with open(os.path.join(payload, name), "rb", buffering=0) as stream:
+                if size < 256 * 1024:
+                    block = stream.read(size + 1)
+                    if len(block) != size:
+                        raise ValueError("file changed during verification")
+                    checksum = sha256(block)
+                else:
+                    checksum = file_digest(stream, "sha256")
+            result[name] = dict(size=size, sha256=checksum.hexdigest())
+        return result
 
-    # Bound outstanding work and memory while hashing the installed CUDA libraries.
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        files = {}
-        for batch in batched(_walk(payload), 128):
-            files.update(pool.map(digest, batch))
-            if report and len(files) % 512 == 0:
+    items = sorted(_walk(payload), key=lambda entry: -entry[1])
+    large = sum(size >= 1024**2 for _, size in items)
+    batches = [(item,) for item in items[:large]]
+    batches.extend(batched(items[large:], 48))
+    files = {}
+    progress = 512
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for job in as_completed([pool.submit(digest, batch) for batch in batches]):
+            files.update(job.result())
+            if report and len(files) >= progress:
                 report("verify", f"SHA-256 · {len(files):,} files")
-        return files
+                progress += 512
+    return files
 
 
 def worker_python(plugin):

@@ -11,14 +11,14 @@
 
 ## Dropouts, clipping or growing delay
 
-**If your voice sounds delayed from the start**, try a 120 ms block in Model Settings and press F6 to apply it. With a dedicated Hybrid RVC session, try 80 ms if playback stays smooth. Extra inference uses past audio, so a five-second history does not add five seconds of delay.
+**If your voice feels late from the start**, try Hybrid RVC in a dedicated session with your usual games open. Start at 200 ms in Model settings and try 160 ms, then 120 ms. Press F6 to apply. A five-second history uses audio you already sent, so it adds no five-second wait.
 
 For dropouts, increase the block size one step. If RTF stays above 1, inference cannot keep up. Try a faster preset or fewer simultaneous streams. Press F7 between phrases to clear the backlog. For clipping, lower the input and output gains.
 
 <a id="runtime"></a>
 ## Models, devices and connections
 
-- **PTH import fails.** Import on the server PC. With Alpha 1 or a setup that needs an ONNX copy, [check the converter](windows-setup.en.md#pth). PyTorch CUDA can read compatible PTH files directly.
+- **PTH import fails.** Import on the server PC. With a setup that needs an ONNX copy, [check the converter](windows-setup.en.md#pth). PyTorch CUDA can read compatible PTH files directly.
 - **Runtime is missing or greyed out.** The selector needs Hybrid 1.16+ and matching apps. Check [installation and permissions](server-gui.en.md#runtime), then press F5 in Client. PyTorch CUDA alone can’t run an ONNX voice.
 - **Can’t switch voices while sharing?** Server may need an idle moment to prepare a new voice or setting. Try again once the other sessions have ended.
 - **CUDA is missing.** Stop the service and check the Hybrid CUDA dependencies in Server under Components. Allow CUDA for the required stages in Inference, restart the service and press F5 in Client.

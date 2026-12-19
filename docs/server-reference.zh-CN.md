@@ -111,26 +111,6 @@ Python 版点击“启动设置”右上角的 ⓘ，可查看运行环境、已
 - 托盘图标可用时，点「×」会隐藏窗口并保持服务运行。右键点击托盘图标，选择「退出控制台」。如果本控制台启动的服务仍在运行，退出前会询问是否停止该服务。
 - 托管服务的端口、局域网地址和设备授权保存在数据目录的 `state/listener.json`，不会保存配对码。主题、语言和启动偏好在 `.runtime/server-gui/settings.json`，Host 日志在数据目录的 `.runtime/launcher/host-端口.log`。
 
-## 开发边界与测试
-
-| 文件 | 职责 |
-| --- | --- |
-| `scripts/server_gui.py` | 可执行入口与启动错误报告 |
-| `scripts/server_gui/view.py` | Fluent 组件、布局和展示 |
-| `scripts/server_gui/i18n.py` | 中日英界面文案、状态与提示的翻译 |
-| `scripts/server_gui/diagnostics.py` | 系统采样、环境扫描和推理验证 |
-| `scripts/server_gui/app.py` | Qt 事件、异步操作、托盘与退出 |
-| `scripts/server_gui/runtime.py` | 无 Qt 的设置、端点探测、进程身份与日志读取 |
-
-```powershell
-.venv\Scripts\python.exe scripts/server_gui.py --self-test
-.venv\Scripts\python.exe scripts/server_gui.py --preview .runtime/server-gui-fluent-preview.png
-.venv\Scripts\python.exe -m unittest discover -s scripts/tests
-```
-
-`--preview` 和 `--self-test` 不创建控制器、托盘或定时器，不探测网络、不加载真实模型、不读写个人设置。
-预览中的在线状态是展示样例。真实服务和音频设备需另行测试。
-
 ## 依赖来源与许可证
 
 - [PyQt6-Fluent-Widgets 1.11.3](https://pypi.org/project/PyQt6-Fluent-Widgets/1.11.3/)：仅使用社区版。

@@ -8,6 +8,10 @@ VCClient 是一款 Windows 实时变声工具。可以开着麦克风聊天，�
 
 Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.1)　｜　[安装包选择](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md)
 
+**[下载 Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip)** · [使用指南](docs/README.zh-CN.md) · [简单架构](docs/architecture.zh-CN.md)
+
+[RC 1 更新说明](docs/development/rc1-notes.md#zh)　更新 Client 和 Server 后，记得在 Server 的「组件」里单独把 Hybrid 更新到 **1.18.0-rc.1**。
+
 ![Client 实时变声界面，显示输入输出设备、推理耗时和缓冲曲线](docs/images/live-zh-CN.png)
 
 <details>
@@ -49,15 +53,13 @@ Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-ch
 
 [首次配置](docs/windows-setup.zh-CN.md) · [音质与速度对比](docs/development/voice-score.zh-CN.md) · [更新方法](docs/desktop-updates.zh-CN.md)
 
-## RC 1，轻声说话也更自然
+## 想把声音调得更合心意
 
-[RC 1 更新说明](docs/development/rc1-notes.md#zh) · 更新 Client 和 Server 后，请在 Server 里单独更新 Hybrid 1.18.0-rc.1。
+轻声说话时总有几个字不见了？先关掉噪声门。使用 NVIDIA AFX 的话，停止变声后也可以试试「仅输入」里的「轻声保护」。
 
-- 想保留耳语和呼吸声时，先停止变声，在 NVIDIA AFX 中选择「仅输入」和「轻声保护」。它也会稍微减轻说话时的键鼠点击声。
-- Hybrid 的 RVC 优化了显存使用，也减轻了 CPU 和 Intel 核显的计算负担。
+先选 200 ms。让平常玩的游戏一起运行，声音连贯再试试 160 ms、120 ms。
 
-- **用的是 NVIDIA 显卡？**　只要显卡兼容，装好 PyTorch CUDA 就能直接用标准 RVC v2 PTH。以后有了 ONNX 音色，再补装 ONNX Runtime 或 OpenVINO 就好。
-- **不知道选哪个，就留在「自动」**　Server 决定开放哪些运行时，你在 Client 的[推理设置](docs/hybrid.zh-CN.md#runtime)里挑。先听听「质量」档，断音时试试「均衡」，还想再轻一点就选「性能」。
+[边玩游戏边调延迟](docs/hybrid.zh-CN.md) · [遇到问题](docs/faq.zh-CN.md)
 
 ## 把变声交给另一台电脑
 
@@ -67,6 +69,8 @@ Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-ch
 
 用 [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.zh-CN.md) 跑 RVC 时，[最多可以同时连接 5 路](docs/server-gui.zh-CN.md#shared-lan)。每个 [Client](https://github.com/yomihime/voice-changer-client) 都能自己选音色、调音高，清缓冲也只会清掉自己这一份。
 
+[声音从哪里来，又去了哪里](docs/architecture.zh-CN.md) · [声音和速度对比](docs/development/voice-score.zh-CN.md) · [哪些地方变快了](docs/development/hybrid-optimizations.zh-CN.md)
+
 ## 常用设置
 
 - **模型**　各引擎共享槽位。标为“不支持”的模型需换用兼容引擎。Hybrid 1.15.0 起支持直接导入 Beatrice V2 rc.0 ZIP，默认优先 OpenVINO CPU，核显可在「推理设置」中选择 OpenVINO GPU。旧版自研引擎较慢，使用旧版时建议改用[原版](https://github.com/w-okada/voice-changer)。
@@ -74,3 +78,6 @@ Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-ch
 - **外观**　两端默认跟随系统语言，支持简体中文、日文和英文，其他语言回退到日文。手动选择的语言、明暗和配色会分别自动保存。
 
 本项目由 yomihime 基于 w-okada 的 VCClient 独立维护。[使用指南](docs/README.zh-CN.md) · [使用条款](README.md#利用規約) · [许可证](LICENSE)
+
+
+项目代码使用 [MIT 许可证](LICENSE)。想把喜欢的声音用在直播或作品里，也请先看一眼音色自己的使用条款。[组件与来源](LICENSE-NOTICE)

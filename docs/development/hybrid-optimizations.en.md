@@ -18,6 +18,22 @@ A lower time ratio is faster. A and E scored almost identically on this clip. D,
 
 **Ultra Quality A** now permits TF32 only for cuDNN waveform convolutions and uses FP16 for the middle RMVPE convolutions on PyTorch CUDA. Against strict FP32, P50 changed from 16.66 to 12.18 ms, process VRAM from 1,824 to 1,630 MiB and the voice score from 89.41 to 89.42.
 
+## Long histories and GPU transfers
+
+Keep the full 16 kHz analysis window and just enough 48 kHz audio for the envelope and filter. Batch the uploads and reuse each buffer once the GPU has finished reading it. At 160 ms with 10 s of history, the two audio arrays together fell from **2.51 to 0.89 MiB** per stream.
+
+RTX 5090 D v2 · PyTorch CUDA Graph · 48 kHz · +16 st · 85 ms · `Engine.process`
+
+| Setting | Block / history | Blocks | P50 (ms) | P99 (ms) |
+| --- | --- | ---: | ---: | ---: |
+| E | 40 ms / 3 s | 819 | 9.89 → 9.40 | 14.12 → 13.78 |
+| E | 80 ms / 5 s | 409 | 10.91 → 10.55 | 16.51 → 16.40 |
+| E | 160 ms / 10 s | 204 | 12.49 → 11.65 | 17.29 → 15.53 |
+| A | 160 ms / 10 s | 204 | 16.74 → 16.71 | 21.03 → 21.58 |
+| E + index 50% | 160 ms / 5 s | 204 | 14.68 → 14.63 | 18.10 → 18.38 |
+
+One paired comparison on the same audio, alternating every 10 blocks after a 12-block warm-up. At 160 ms, E cut median time by 6.7% and P99 by 10.2%. P99 rose slightly on A and with an index. All 7,843,200 samples matched under deterministic execution. In ordinary execution the join varied by up to one sample.
+
 ## Where the time went
 
 | Change | Measured benefit | Conditions and costs |
@@ -107,4 +123,4 @@ A separate 30-minute run sent 45,000 blocks through the local Host across five s
 
 **The original VCClient and VCC Legacy have separate results.** One archived VCClient 2.1.4-alpha recording of the same input scored 74.88 overall, 86.49 for timbre and 45.58 for pitch. Its software playback queue and different volume processing put it outside the table above. [Similarity to the original output](hybrid-score.en.md) is a separate metric. One model and clip cannot establish speaker identity, naturalness or listener preference.
 
-[Implementation notes in Japanese](hybrid-next.md) · [Build and tests](../../hybrid/BUILD.md)
+[Implementation notes in Japanese](hybrid-next.md) · [Build and tests](https://github.com/yomihime/voice-changer-hybrid/blob/main/BUILD.md)

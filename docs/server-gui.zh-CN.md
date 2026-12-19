@@ -54,3 +54,5 @@ Windows 环境下安装 AMD 版 PyTorch 后允许 ROCm 并重启服务。仅限 
 最多允许 5 路会话，实际可用路数取决于模型、设备和当前负载。Beatrice 仅支持独占。
 
 [Python 与 Linux 启动方式](server-reference.zh-CN.md#linux-源码入口) · [更新引擎](desktop-updates.zh-CN.md)
+
+[声音从哪里来，又去了哪里](architecture.zh-CN.md) · [遇到问题](faq.zh-CN.md)
