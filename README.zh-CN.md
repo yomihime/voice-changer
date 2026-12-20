@@ -77,7 +77,7 @@ Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-ch
 - **实验性设备**　Intel NPU 和 ROCm 仅供试用，需要兼容环境。[查看条件](docs/hybrid-reference.md#experimental-devices)
 - **外观**　两端默认跟随系统语言，支持简体中文、日文和英文，其他语言回退到日文。手动选择的语言、明暗和配色会分别自动保存。
 
-想知道同一句话怎么换了一副嗓音？我们正在为 [RVC 声音实验室](https://github.com/yomihime/rvc-sound-lab) 编写入门教材，带你从变声开始了解声学和神经网络。
+同样一声「啊」，怎么就换了一副嗓音？来 [RVC 声音实验室](https://yomihime.github.io/rvc-sound-lab/zh-CN.html) 看看声音怎样穿过神经网络，或是动手[做一台小变声器](https://yomihime.github.io/rvc-sound-lab/zh-CN.html#maker)。打开浏览器就能试。
 
 本项目由 yomihime 基于 w-okada 的 VCClient 独立维护。[使用指南](docs/README.zh-CN.md) · [使用条款](README.md#利用規約) · [许可证](LICENSE)
 
