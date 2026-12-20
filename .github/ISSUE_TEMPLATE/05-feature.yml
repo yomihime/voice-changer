@@ -1,0 +1,28 @@
+name: 提案 · 功能建议 · Feature request
+description: こんなときに使いたい / 描述你的使用场景 / Tell us what you want to do
+title: '[Request] '
+body:
+  - type: markdown
+    attributes:
+      value: |-
+        [よくある質問 · 常见问题 · FAQ](https://github.com/yomihime/voice-changer/blob/master/.github/FAQ.md) · [Issues](https://github.com/yomihime/voice-changer/issues?q=is%3Aissue)
+
+        日本語・简体中文・English でどうぞ。投稿は公開されます。個人情報、認証情報、音声やモデルは載せないでください。
+
+        公开反馈请隐去个人信息、路径、配对码和密钥，不要上传录音或模型。
+
+        Public post. Omit personal details, paths, pairing codes, secrets, recordings and models.
+  - type: textarea
+    id: goal
+    attributes:
+      label: 何をしたいですか？ / 想解决什么问题？ / What would you like to do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: どんな動きが理想ですか？ / 希望如何操作？ / How should it work?
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 今の方法 / 目前的做法 / Current workaround

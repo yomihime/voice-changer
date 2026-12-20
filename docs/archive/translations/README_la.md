@@ -112,7 +112,7 @@ Etiam per HTTP clientem in OS incorporatum ut curl operari potes.
 
 ## Solutio problematum
 
-[De communicatione](../../../tutorials/trouble_shoot_communication_ja.md)
+[De communicatione](../tutorials/trouble_shoot_communication_ja.md)
 
 ## De signature auctoris
 

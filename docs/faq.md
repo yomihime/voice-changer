@@ -24,6 +24,7 @@
 - **CUDA が表示されない**　サービスを止め、Server の「構成」で Hybrid の CUDA 依存関係を確認します。「推論ポリシー」で使う段階に CUDA を許可し、再起動して Client で F5 を押します。
 - **別の PC に接続できない**　[LAN の接続先とペアリング](server-gui.md)を確認します。サービスを再起動したら新しい情報でペアリングし、共有する場合は「LAN 共有」を再びオンにします。
 
+<a id="backup"></a>
 ## 更新前に残すもの
 
 変声と録音を止め、両アプリとサービスを終了してからバックアップします。下記は通常のデスクトップ版の保存先です。データの保存先を変えた場合は Server の「データフォルダー」を確認してください。
@@ -38,6 +39,13 @@
 
 エンジンのオフライン移行には個人のモデルや設定は含まれません。新しい PC で動作を確認するまで元のフォルダーを残します。
 
-## 問題を報告する
+<a id="feedback"></a>
+## 不具合の報告と提案
 
-Client 上部の ⓘ または Server の「製品情報」で「診断情報をコピー」を選びます。内容を確認し、再現手順と一緒に [Issues](https://github.com/yomihime/voice-changer/issues) に貼り付けます。自動送信はありません。ペアリングコードや音声モデルは添付しないでください。
+まずは[同じ症状がないか検索](https://github.com/yomihime/voice-changer/issues?q=is%3Aissue)してみてください。見つからなければ、いちばん近いものをひとつ選んでね。
+
+[不具合](https://github.com/yomihime/voice-changer/issues/new?template=01-bug.yml) · [導入と更新](https://github.com/yomihime/voice-changer/issues/new?template=02-install.yml) · [音のトラブル](https://github.com/yomihime/voice-changer/issues/new?template=03-audio.yml) · [速度と負荷](https://github.com/yomihime/voice-changer/issues/new?template=04-performance.yml) · [提案](https://github.com/yomihime/voice-changer/issues/new?template=05-feature.yml)
+
+音が途切れるときは、相手に届く声と自分のモニターのどちらで起きたかが手がかりになります。遅れが増えるときは、何分くらいで変わったか、RTF やバッファーの値もわかる範囲でどうぞ。
+
+Client 上部の ⓘ または Server の「製品情報」から「診断情報をコピー」を選べます。コピーだけで送信はされません。**投稿は公開されます。** ユーザー名、パス、アドレス、ペアリングコードや鍵は伏せてください。録音やモデルの添付は不要です。

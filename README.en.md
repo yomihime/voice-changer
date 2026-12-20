@@ -6,7 +6,7 @@ How would you like your “Welcome home” to sound today?
 
 VCClient changes your voice in real time on Windows. Chat through your microphone, or try a few voices on the same little WAV clip and see which one feels like you.
 
-Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.2)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
+Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.2)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md) · [Feedback](https://github.com/yomihime/voice-changer/issues/new/choose)
 
 **[Download Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip)** · [User guide](docs/README.en.md) · [How it fits together](docs/architecture.en.md)
 
@@ -14,10 +14,10 @@ Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-ch
 
 ![Live view showing audio devices, inference time and buffer history](docs/images/live-en.png)
 
+Voice names and performance readings are examples.
+
 <details>
 <summary>View model management, inference settings, Server and both About screens</summary>
-
-Voice names and load readings are examples.
 
 **Model management**
 
@@ -45,7 +45,7 @@ Voice names and load readings are examples.
 
 On one Windows x64 PC, the **Desktop ZIP** gives you both Client and Server. Have a voice model you’re allowed to use handy.
 
-1. Choose [`voice-changer-desktop-1.0.0-rc.2-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip) on the [Releases page](https://github.com/yomihime/voice-changer/releases), extract it and open `Start.bat`.
+1. Extract the ZIP to a writable folder and open `Start.bat`.
 2. In **Server → Components**, prepare Python, uv, **RVC Hybrid** and the required weights. You start each download yourself.
 3. Start the service. In **Client**, add your voice in Model Manager and choose your microphone and main output. Set your headphones as the monitor, turn the volume down a little and start conversion. Try saying “Welcome home.”
 
@@ -74,12 +74,11 @@ With [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.
 ## Common settings
 
 - **Models**　Engines share slots. Switch engines to use an unsupported voice. Hybrid 1.15.0 and later accept Beatrice V2 rc.0 ZIP files and prefers OpenVINO CPU. To use integrated graphics, select your OpenVINO GPU in Compute. For the older independent engine, we recommend the faster [original VCClient](https://github.com/w-okada/voice-changer).
-- **Experimental devices**　Intel NPU and ROCm require a compatible setup. [See requirements](docs/hybrid-reference.md#experimental-devices)
+- **Experimental devices**　Intel NPU and AMD ROCm support is experimental and untested on hardware. [See requirements](docs/hybrid-reference.md#experimental-devices)
 - **Appearance**　Both apps follow the system language and support Japanese, Simplified Chinese and English. Other languages default to Japanese. Each app saves your language, theme and accent color automatically.
 
 How can the same “ah” sound like two different people? Visit [RVC Sound Lab](https://yomihime.github.io/rvc-sound-lab/en.html) to follow a sound through a neural network or [build a little voice changer](https://yomihime.github.io/rvc-sound-lab/en.html#maker) in your browser.
 
 Maintained independently by yomihime, based on w-okada’s VCClient. [User guides](docs/README.en.md) · [Terms of use](README.md#利用規約) · [License](LICENSE)
-
 
 Project code uses the [MIT license](LICENSE). Before streaming or sharing a recording, check the terms for your chosen voice. [Component notices](LICENSE-NOTICE)

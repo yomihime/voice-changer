@@ -26,7 +26,12 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 
 [Prepare models](windows-setup.en.md) · [Compare quality and speed](development/voice-score.en.md) · [Backups](faq.en.md)
 
-On Beta 1, 2 or 3, update each app separately, then update Hybrid in Server. From Alpha, extract to a fresh folder and import your settings and models before first launch.
+### Upgrading from an earlier version
+
+Stop conversion and recording, then [back up your settings, models and recordings](faq.en.md#backup).
+
+- **Beta or RC**　Update Client and Server separately. Stop the service before applying the Server update. Update Hybrid separately in Components.
+- **Alpha**　Extract to a fresh folder and migrate settings and models before the first launch.
 
 ## Update or roll back an engine
 
@@ -42,11 +47,13 @@ Updates are manual. The update catalog does not expire, and you can keep using y
 
 Open ⓘ in Client or About in Server and select **Check for updates**. Use **Manage apps** to add the other app.
 
+Starting with Beta, the updater verifies the signed catalog and file hashes. Windows checks the EXE publisher separately through code signing.
+
 Alpha is unsigned. Verify the source. SHA-256 detects file corruption but cannot authenticate the publisher. After downloading, close the target app and stop the service if updating Server. Apply the update when convenient. For offline updates, put the individual app ZIP and its matching `desktop.json` in the same folder.
 
 ## Update channels and migration
 
-- **Update channel**　Choose Stable for official releases or Preview to include betas. Each app remembers its own choice. Switching channels never installs a download or downgrades your app. You can keep using your current version while waiting for the first stable release. If the Stable catalog predates a Preview catalog you already checked, the updater rejects it. Wait for a newer stable release.
+- **Update channel**　Choose Stable for official releases or Preview to include betas and release candidates. Each app remembers its own choice. Switching channels never installs a download or downgrades your app. You can keep using your current version while waiting for the first stable release. If the Stable catalog predates a Preview catalog you already checked, the updater rejects it. Wait for a newer stable release.
 - **Import old data**　Extract the new ZIP to a separate folder. Stop the service and close both apps. Before the first launch, open `update.exe` in the new `Client` and `Server` folders in turn. Choose **Import old data** and select the matching folder from your own previous installation.
 - **Getting help**　Open the guide in the Client’s About window. In either app, **Copy diagnostics** puts a report on your clipboard for you to review before sharing.
 

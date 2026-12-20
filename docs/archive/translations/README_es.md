@@ -112,7 +112,7 @@ Además, puede operar usando clientes HTTP integrados en el sistema operativo co
 
 ## Solución de problemas
 
-[Sección de comunicación](../../../tutorials/trouble_shoot_communication_ja.md)
+[Sección de comunicación](../tutorials/trouble_shoot_communication_ja.md)
 
 ## Sobre la firma del desarrollador
 

@@ -8,7 +8,7 @@
 
 VCClient は Windows 用のリアルタイムボイスチェンジャーです。マイクでそのままおしゃべりしたり、短い WAV でいくつかの声を聴き比べたり。お気に入りの声を、ゆっくり探してみてね。
 
-Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.2)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
+Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.2)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md) · [報告と提案](https://github.com/yomihime/voice-changer/issues/new/choose)
 
 **[Desktop ZIP をダウンロード](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip)** · [使い方](docs/README.md) · [しくみ](docs/architecture.md)
 
@@ -16,10 +16,10 @@ Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-ch
 
 ![Client で音声機器、推論時間、バッファーの推移を確認](docs/images/live-ja.png)
 
+画面のモデル名や数値は一例です。
+
 <details>
 <summary>モデル管理、推論設定、Server、製品情報の画面を見る</summary>
-
-モデル名や負荷は表示例です。
 
 **モデル管理**
 
@@ -47,7 +47,7 @@ Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-ch
 
 Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server がそろっています。使いたい声のモデルは、利用が許可されているものをひとつ用意してくださいね。
 
-1. [配布ページ](https://github.com/yomihime/voice-changer/releases) の [`voice-changer-desktop-1.0.0-rc.2-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip) を展開し、`Start.bat` を開きます。
+1. ZIP を書き込みできるフォルダーに展開して、`Start.bat` を開きます。
 2. **Server** の「構成」で Python、uv、**RVC Hybrid** と必要な重みを準備します。必要なものを選んでから、手動でダウンロードしてください。
 3. サービスを起動し、**Client** の「モデル管理」で声を追加します。マイクと出力先を選んだら、モニターをヘッドホンにして、音量は小さめに。変声を始めて「おかえり」と言ってみてね。
 
@@ -86,6 +86,8 @@ Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server が�
 | ソースから起動する | [ビルドと CLI](docs/README.md#development) |
 
 [Beatrice V2 rc.0](docs/hybrid.md#beatrice) は Hybrid 1.15.0 以降で ZIP のまま使えます。既定では OpenVINO CPU を優先します。内蔵 GPU は「推論設定」で OpenVINO GPU を選んでください。従来の独自エンジンは処理負荷が高いため、そちらを使う場合は [オリジナル版 VCClient](https://github.com/w-okada/voice-changer) をおすすめします。
+
+Intel NPU と AMD ROCm への対応は実験段階です。実機では未確認のため、試す前に[必要な環境](docs/hybrid-reference.md#experimental-devices)をご覧ください。
 
 同じ「あ」なのに、どうして違う人の声に聞こえるんだろう。[RVC Sound Lab](https://yomihime.github.io/rvc-sound-lab/) で、音がニューラルネットを通る様子を追いかけたり、[小さなボイスチェンジャー](https://yomihime.github.io/rvc-sound-lab/#maker)を作ったりできます。ブラウザだけで、気になるところからどうぞ。
 

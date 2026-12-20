@@ -112,7 +112,7 @@ Juga boleh dikendalikan menggunakan klien HTTP yang dibina dalam OS seperti curl
 
 ## Penyelesaian Masalah
 
-[Bahagian Komunikasi](../../../tutorials/trouble_shoot_communication_ja.md)
+[Bahagian Komunikasi](../tutorials/trouble_shoot_communication_ja.md)
 
 ## Mengenai Tandatangan Pembangun
 

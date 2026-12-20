@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使い方 · 使用指南 · Help
+    url: https://github.com/yomihime/voice-changer/blob/master/.github/FAQ.md
+    about: はじめての変声とトラブル解決 · 首次变声和故障排查 · Setup and troubleshooting

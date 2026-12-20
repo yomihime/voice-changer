@@ -112,7 +112,7 @@ Außerdem kann die Bedienung mit in das Betriebssystem integrierten HTTP-Clients
 
 ## Fehlerbehebung
 
-[Kommunikationsprobleme](../../../tutorials/trouble_shoot_communication_ja.md)
+[Kommunikationsprobleme](../tutorials/trouble_shoot_communication_ja.md)
 
 ## Über die Signatur des Entwicklers
 

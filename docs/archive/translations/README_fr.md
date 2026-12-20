@@ -112,7 +112,7 @@ Vous pouvez également utiliser des clients HTTP intégrés au système d'exploi
 
 ## Dépannage
 
-[Communication](../../../tutorials/trouble_shoot_communication_ja.md)
+[Communication](../tutorials/trouble_shoot_communication_ja.md)
 
 ## À propos de la signature du développeur
 

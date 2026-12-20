@@ -12,7 +12,7 @@
 - [边玩游戏边调延迟](hybrid.zh-CN.md)
 - [连接另一台电脑，或和朋友共用](server-gui.zh-CN.md)
 - [更新、回退和迁移](desktop-updates.zh-CN.md)
-- [遇到问题](faq.zh-CN.md)
+- [遇到问题](faq.zh-CN.md) · [反馈与建议](faq.zh-CN.md#feedback)
 
 ## 简单架构
 
