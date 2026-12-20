@@ -8,11 +8,11 @@
 
 VCClient は Windows 用のリアルタイムボイスチェンジャーです。マイクでそのままおしゃべりしたり、短い WAV でいくつかの声を聴き比べたり。お気に入りの声を、ゆっくり探してみてね。
 
-Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.1)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
+Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.2)　｜　[配布物の選び方](docs/desktop-updates.md) · [困ったとき](docs/faq.md)
 
-**[Desktop ZIP をダウンロード](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip)** · [使い方](docs/README.md) · [しくみ](docs/architecture.md)
+**[Desktop ZIP をダウンロード](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip)** · [使い方](docs/README.md) · [しくみ](docs/architecture.md)
 
-[RC 1 の変更点](docs/development/rc1-notes.md#ja)　Client と Server を更新したら、Server の「構成」で Hybrid も **1.18.0-rc.1** に更新してください。
+[RC 2 の変更点](docs/development/rc2-notes.md#ja)　Client と Server を更新したら、Server の「構成」で Hybrid も **1.18.0-rc.2** に更新してください。
 
 ![Client で音声機器、推論時間、バッファーの推移を確認](docs/images/live-ja.png)
 
@@ -47,7 +47,7 @@ Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-ch
 
 Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server がそろっています。使いたい声のモデルは、利用が許可されているものをひとつ用意してくださいね。
 
-1. [配布ページ](https://github.com/yomihime/voice-changer/releases) の [`voice-changer-desktop-1.0.0-rc.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip) を展開し、`Start.bat` を開きます。
+1. [配布ページ](https://github.com/yomihime/voice-changer/releases) の [`voice-changer-desktop-1.0.0-rc.2-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip) を展開し、`Start.bat` を開きます。
 2. **Server** の「構成」で Python、uv、**RVC Hybrid** と必要な重みを準備します。必要なものを選んでから、手動でダウンロードしてください。
 3. サービスを起動し、**Client** の「モデル管理」で声を追加します。マイクと出力先を選んだら、モニターをヘッドホンにして、音量は小さめに。変声を始めて「おかえり」と言ってみてね。
 

@@ -6,11 +6,11 @@
 
 VCClient 是一款 Windows 实时变声工具。可以开着麦克风聊天，也可以拿同一小段 WAV 换几种音色听听，慢慢挑出最喜欢的那一个。
 
-Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.1)　｜　[安装包选择](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md)
+Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.2)　｜　[安装包选择](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md)
 
-**[下载 Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip)** · [使用指南](docs/README.zh-CN.md) · [简单架构](docs/architecture.zh-CN.md)
+**[下载 Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip)** · [使用指南](docs/README.zh-CN.md) · [简单架构](docs/architecture.zh-CN.md)
 
-[RC 1 更新说明](docs/development/rc1-notes.md#zh)　更新 Client 和 Server 后，记得在 Server 的「组件」里单独把 Hybrid 更新到 **1.18.0-rc.1**。
+[RC 2 更新说明](docs/development/rc2-notes.md#zh)　更新 Client 和 Server 后，记得在 Server 的「组件」里单独把 Hybrid 更新到 **1.18.0-rc.2**。
 
 ![Client 实时变声界面，显示输入输出设备、推理耗时和缓冲曲线](docs/images/live-zh-CN.png)
 
@@ -45,7 +45,7 @@ Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-ch
 
 一台 Windows x64 电脑，下载 **Desktop ZIP** 就有 Client 和 Server 了。再准备一个你有权使用的音色模型，跟着下面三步试试吧。
 
-1. 从[发布页](https://github.com/yomihime/voice-changer/releases)选择 [`voice-changer-desktop-1.0.0-rc.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip)，解压后打开 `Start.bat`。
+1. 从[发布页](https://github.com/yomihime/voice-changer/releases)选择 [`voice-changer-desktop-1.0.0-rc.2-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip)，解压后打开 `Start.bat`。
 2. 在 **Server** 的「组件」里准备 Python、uv、**RVC Hybrid** 和所需权重。所有下载都由你手动开始。
 3. 启动服务，在 **Client** 的「模型管理」里导入音色。选好麦克风和主输出，监听选耳机，音量调小一点。开始变声，试着说一句「欢迎回来」吧。
 
