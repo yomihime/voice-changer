@@ -87,6 +87,8 @@ Windows x64 の PC が 1 台なら、**Desktop ZIP** に Client と Server が�
 
 [Beatrice V2 rc.0](docs/hybrid.md#beatrice) は Hybrid 1.15.0 以降で ZIP のまま使えます。既定では OpenVINO CPU を優先します。内蔵 GPU は「推論設定」で OpenVINO GPU を選んでください。従来の独自エンジンは処理負荷が高いため、そちらを使う場合は [オリジナル版 VCClient](https://github.com/w-okada/voice-changer) をおすすめします。
 
+同じ「あ」なのに、どうして違う人の声に聞こえるんだろう。[RVC Sound Lab](https://yomihime.github.io/rvc-sound-lab/) で、音がニューラルネットを通る様子を追いかけたり、[小さなボイスチェンジャー](https://yomihime.github.io/rvc-sound-lab/#maker)を作ったりできます。ブラウザだけで、気になるところからどうぞ。
+
 本プロジェクトは w-okada 氏の VCClient を基に [yomihime](https://github.com/yomihime) が独自に保守する fork です。[ドキュメント一覧](docs/README.md) · [クライアント](https://github.com/yomihime/voice-changer-client) · [ライセンス](LICENSE)
 
 コードは [MIT](LICENSE) で公開しています。配信や録音の公開前に、使う声の利用条件も確認しておいてくださいね。[同梱物と出典](LICENSE-NOTICE)
