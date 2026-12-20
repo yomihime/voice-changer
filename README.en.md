@@ -77,6 +77,8 @@ With [Hybrid](https://github.com/yomihime/voice-changer-hybrid/blob/main/README.
 - **Experimental devices**　Intel NPU and ROCm require a compatible setup. [See requirements](docs/hybrid-reference.md#experimental-devices)
 - **Appearance**　Both apps follow the system language and support Japanese, Simplified Chinese and English. Other languages default to Japanese. Each app saves your language, theme and accent color automatically.
 
+Curious how the same words can sound like someone else? We are preparing an introduction to acoustics and neural networks through voice conversion at [RVC Sound Lab](https://github.com/yomihime/rvc-sound-lab).
+
 Maintained independently by yomihime, based on w-okada’s VCClient. [User guides](docs/README.en.md) · [Terms of use](README.md#利用規約) · [License](LICENSE)
 
 

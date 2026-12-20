@@ -6,3 +6,7 @@
 	path = hybrid
 	url = https://github.com/yomihime/voice-changer-hybrid.git
 	branch = main
+[submodule "docs/rvc-sound-lab"]
+	path = docs/rvc-sound-lab
+	url = https://github.com/yomihime/rvc-sound-lab.git
+	branch = main
