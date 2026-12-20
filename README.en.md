@@ -6,11 +6,11 @@ How would you like your “Welcome home” to sound today?
 
 VCClient changes your voice in real time on Windows. Chat through your microphone, or try a few voices on the same little WAV clip and see which one feels like you.
 
-Windows x64 · [v1.0.0-rc.1 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.1)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
+Windows x64 · [v1.0.0-rc.2 · Pre-release](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.2)　｜　[Choose a package](docs/desktop-updates.en.md) · [Troubleshooting](docs/faq.en.md)
 
-**[Download Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip)** · [User guide](docs/README.en.md) · [How it fits together](docs/architecture.en.md)
+**[Download Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip)** · [User guide](docs/README.en.md) · [How it fits together](docs/architecture.en.md)
 
-[RC 1 notes](docs/development/rc1-notes.md#en)　After updating Client and Server, update Hybrid separately to **1.18.0-rc.1** in Server → Components.
+[RC 2 notes](docs/development/rc2-notes.md#en)　After updating Client and Server, update Hybrid separately to **1.18.0-rc.2** in Server → Components.
 
 ![Live view showing audio devices, inference time and buffer history](docs/images/live-en.png)
 
@@ -45,7 +45,7 @@ Voice names and load readings are examples.
 
 On one Windows x64 PC, the **Desktop ZIP** gives you both Client and Server. Have a voice model you’re allowed to use handy.
 
-1. Choose [`voice-changer-desktop-1.0.0-rc.1-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.1/voice-changer-desktop-1.0.0-rc.1-windows-x64.zip) on the [Releases page](https://github.com/yomihime/voice-changer/releases), extract it and open `Start.bat`.
+1. Choose [`voice-changer-desktop-1.0.0-rc.2-windows-x64.zip`](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.2/voice-changer-desktop-1.0.0-rc.2-windows-x64.zip) on the [Releases page](https://github.com/yomihime/voice-changer/releases), extract it and open `Start.bat`.
 2. In **Server → Components**, prepare Python, uv, **RVC Hybrid** and the required weights. You start each download yourself.
 3. Start the service. In **Client**, add your voice in Model Manager and choose your microphone and main output. Set your headphones as the monitor, turn the volume down a little and start conversion. Try saying “Welcome home.”
 
