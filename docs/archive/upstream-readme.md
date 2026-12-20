@@ -106,7 +106,7 @@ Windows, Mac(M1), Linux, Google Colab
 
 ## トラブルシュート
 
-[通信編](../../tutorials/trouble_shoot_communication_ja.md)
+[通信編](tutorials/trouble_shoot_communication_ja.md)
 
 ## 開発者の署名について
 

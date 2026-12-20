@@ -112,7 +112,7 @@ Windows, Mac(M1), Linux, Google Colab
 
 ## 故障排除
 
-[通信篇](../../../tutorials/trouble_shoot_communication_ja.md)
+[通信篇](../tutorials/trouble_shoot_communication_ja.md)
 
 ## 关于开发者的签名
 

@@ -8,6 +8,12 @@ Windows x64 では `voice-changer-desktop-<version>-windows-x64.zip` を書き�
 
 Client と Server はシステムの言語に合わせて起動します。日本語・簡体字中国語・英語以外の場合は日本語になります。言語、明るさ、配色は各アプリの「設定」で変更でき、次回も引き継がれます。
 
+## どの PC で使える？
+
+- **手元の PC で変声する**　Windows x64 と、書き込みのできるフォルダーが必要です。RVC v2 の PTH なら対応する NVIDIA GPU と PyTorch CUDA の組み合わせがおすすめです。対応する ONNX なら OpenVINO CPU から試せます。
+- **別の PC で変声する**　手元は Client だけで大丈夫。Python、モデル、推論用の GPU は Server 側で用意します。
+- **通話で使う**　マイクと、通話アプリに音を渡す仮想オーディオケーブルなどを用意します。自分だけで試すなら、まずはヘッドホンでどうぞ。
+
 <a id="offline-launcher"></a>
 <a id="voice-changer-server-gui"></a>
 <a id="hybrid-のオフライン導入"></a>

@@ -12,7 +12,7 @@ Try a line you say every day. I find it much easier to hear the little differenc
 - [Tune latency while gaming](hybrid.en.md)
 - [Connect another PC or share with friends](server-gui.en.md)
 - [Update, roll back or move](desktop-updates.en.md)
-- [Troubleshooting](faq.en.md)
+- [Troubleshooting](faq.en.md) · [Report a problem or suggest a feature](faq.en.md#feedback)
 
 ## How it fits together
 

@@ -112,7 +112,7 @@ VCClient هو برنامج يقوم بتحويل الصوت في الوقت ال
 
 ## استكشاف الأخطاء وإصلاحها
 
-[قسم الاتصال](../../../tutorials/trouble_shoot_communication_ja.md)
+[قسم الاتصال](../tutorials/trouble_shoot_communication_ja.md)
 
 ## حول توقيع المطور
 

@@ -112,7 +112,7 @@ Windows, Mac(M1), Linux, Google Colab
 
 ## 문제 해결
 
-[통신 편](../../../tutorials/trouble_shoot_communication_ja.md)
+[통신 편](../tutorials/trouble_shoot_communication_ja.md)
 
 ## 개발자의 서명에 대해
 

@@ -4,6 +4,12 @@
 
 Extract the Windows x64 desktop ZIP to a writable folder and open `Start.bat`. Conversion starts only when you choose to start it. Both apps follow the system language, falling back to Japanese. Both remember the language you choose in Settings.
 
+## What do I need?
+
+- **Local conversion** requires Windows x64 and a writable folder. For an RVC v2 PTH, we recommend PyTorch CUDA on a compatible NVIDIA GPU. With a compatible ONNX model, you can start with OpenVINO CPU.
+- **Remote conversion** only needs Client on the PC at your desk. Python, models and any GPU used for inference belong on the Server PC.
+- **Voice calls** need a microphone and a way to route the main output into your call, such as a virtual audio cable. To try a voice on your own, start with headphones.
+
 ## Prepare Server
 
 1. Set up Python and uv in Components. You choose when to start each download.

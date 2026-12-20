@@ -112,7 +112,7 @@ Windows, Mac(M1), Linux, Google Colab
 
 ## Risoluzione dei problemi
 
-[Sezione comunicazione](../../../tutorials/trouble_shoot_communication_ja.md)
+[Sezione comunicazione](../tutorials/trouble_shoot_communication_ja.md)
 
 ## Informazioni sulla firma dello sviluppatore
 

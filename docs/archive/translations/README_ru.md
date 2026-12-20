@@ -112,7 +112,7 @@ Windows, Mac(M1), Linux, Google Colab
 
 ## Устранение неполадок
 
-[Связь](../../../tutorials/trouble_shoot_communication_ja.md)
+[Связь](../tutorials/trouble_shoot_communication_ja.md)
 
 ## О подписи разработчика
 

@@ -12,7 +12,7 @@
 - [ゲーム中の音切れや遅れを減らす](hybrid.md)
 - [別の PC や友だちと使う](server-gui.md)
 - [更新・引っ越し](desktop-updates.md)
-- [困ったとき](faq.md)
+- [困ったとき](faq.md) · [報告と提案](faq.md#feedback)
 
 ## しくみ
 

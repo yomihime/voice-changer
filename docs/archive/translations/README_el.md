@@ -112,7 +112,7 @@ Windows, Mac(M1), Linux, Google Colab
 
 ## Αντιμετώπιση προβλημάτων
 
-[Θέματα επικοινωνίας](../../../tutorials/trouble_shoot_communication_ja.md)
+[Θέματα επικοινωνίας](../tutorials/trouble_shoot_communication_ja.md)
 
 ## Σχετικά με την υπογραφή του προγραμματιστή
 

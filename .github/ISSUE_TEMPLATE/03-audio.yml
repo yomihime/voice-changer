@@ -1,0 +1,64 @@
+name: 音のトラブル · 声音问题 · Audio
+description: 音切れ・声の欠け・地声 / 断音、吞字或原声 / Gaps, clipped speech or dry voice
+title: '[Audio] '
+body:
+  - type: markdown
+    attributes:
+      value: |-
+        [よくある質問 · 常见问题 · FAQ](https://github.com/yomihime/voice-changer/blob/master/.github/FAQ.md) · [Issues](https://github.com/yomihime/voice-changer/issues?q=is%3Aissue)
+
+        日本語・简体中文・English でどうぞ。投稿は公開されます。個人情報、認証情報、音声やモデルは載せないでください。
+
+        公开反馈请隐去个人信息、路径、配对码和密钥，不要上传录音或模型。
+
+        Public post. Omit personal details, paths, pairing codes, secrets, recordings and models.
+  - type: textarea
+    id: problem
+    attributes:
+      label: どう聞こえますか？ / 听起来有什么异常？ / What do you hear and when?
+    validations:
+      required: true
+  - type: dropdown
+    id: output
+    attributes:
+      label: 出力先 / 哪一路有问题 / Affected output
+      options:
+        - 主出力・主输出・Main output
+        - モニター・监听・Monitor
+        - 両方・两者・Both
+        - 録音・录音・Recording
+        - ファイル・文件・File
+        - 不明・不确定・Unsure
+  - type: input
+    id: devices
+    attributes:
+      label: 音声機器 / 音频链路 / Audio routing
+      placeholder: USB mic → Broadcast → Client → virtual cable / headphones
+  - type: input
+    id: processing
+    attributes:
+      label: 音声設定 / 声音设置 / Audio settings
+      placeholder: Block 200 ms · Extra 3 s · Fade 85 ms · AFX / Gate
+  - type: input
+    id: inference
+    attributes:
+      label: エンジン・モデル形式 / 引擎和模型格式 / Engine and model format
+      placeholder: Hybrid · RVC v2 PTH / VCC Legacy / RVC Official / Beatrice V2 rc.0
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順 / 复现步骤 / Steps to reproduce
+      placeholder: |-
+        1. …
+        2. …
+  - type: input
+    id: versions
+    attributes:
+      label: バージョン / 版本 / Versions
+      placeholder: Windows, Client, Server, Hybrid …
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 診断情報・エラー / 脱敏诊断或报错 / Redacted diagnostics or error
+      placeholder: Client ⓘ / Server → 製品情報 → 診断情報をコピー · 关于 → 复制诊断信息 · About → Copy diagnostics
+      render: text

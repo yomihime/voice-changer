@@ -112,7 +112,7 @@ You can also operate it using HTTP clients built into the OS, such as curl.
 
 ## Troubleshoot
 
-[Communication Edition](../../../tutorials/trouble_shoot_communication_ja.md)
+[Communication Edition](../tutorials/trouble_shoot_communication_ja.md)
 
 ## About Developer Signature
 

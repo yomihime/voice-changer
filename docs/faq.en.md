@@ -24,6 +24,7 @@ For dropouts, increase the block size one step. If RTF stays above 1, inference 
 - **CUDA is missing.** Stop the service and check the Hybrid CUDA dependencies in Server under Components. Allow CUDA for the required stages in Inference, restart the service and press F5 in Client.
 - **Another PC cannot connect.** Check the [LAN address, port and pairing details](server-gui.en.md). After a restart, pair again with the new details and enable LAN sharing again for multiple users.
 
+<a id="backup"></a>
 ## Before updating or moving to a new PC
 
 Stop conversion, recording and the service, then close both apps before making a backup. These are the usual Desktop locations. For a custom server data directory, use the data folder shown by Server.
@@ -38,6 +39,13 @@ Stop conversion, recording and the service, then close both apps before making a
 
 Offline engine bundles exclude personal models and settings. Keep the old folder until the new copy works.
 
-## Report an issue
+<a id="feedback"></a>
+## Reports and suggestions
 
-Open ⓘ in Client or About in Server and choose **Copy diagnostics**. Review the text, then paste it with steps to reproduce in [Issues](https://github.com/yomihime/voice-changer/issues). Nothing is submitted automatically. Leave out pairing codes and private models.
+[Search existing reports](https://github.com/yomihime/voice-changer/issues?q=is%3Aissue) first. If yours is new, choose the closest match.
+
+[Bug](https://github.com/yomihime/voice-changer/issues/new?template=01-bug.yml) · [Setup and updates](https://github.com/yomihime/voice-changer/issues/new?template=02-install.yml) · [Audio](https://github.com/yomihime/voice-changer/issues/new?template=03-audio.yml) · [Performance](https://github.com/yomihime/voice-changer/issues/new?template=04-performance.yml) · [Feature request](https://github.com/yomihime/voice-changer/issues/new?template=05-feature.yml)
+
+For dropouts, tell us whether the other person hears them too, or only you hear them in your headphones. If delay builds up, it helps to know how long it took and how the RTF and buffer readings changed.
+
+Choose **Copy diagnostics** in Client’s ⓘ panel or Server’s About screen. Copying sends nothing. **Reports are public.** Remove usernames, paths, network addresses, pairing codes and secrets before posting. Please leave out recordings and models.
