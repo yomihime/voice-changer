@@ -51,15 +51,21 @@ def graphs(pretrain, decoder, *, comparison=False):
             result["torch-" + tier.lower()] = dict(vec=result["hybrid"]["vec"], f0=graph_mac(f0))
         if decoder:
             from hybrid import rtx, runtime
-            for tier in "EDF":
+            for tier in "AEDFG":
                 win = comparison_window(tier)
                 frames = win.decoder_graph_frames
                 # Count the actual trimmed decoder. The precision casts
                 # don't change MACs, but history and RMVPE windows do.
-                level = runtime.PRECISION["cuda-all-" + tier.lower()].get("rvc")
+                level = {"A": "a", "E": None, "D": "d", "F": "d", "G": "g"}[tier]
                 source = rtx.stage_source(runtime, "rvc", decoder, frames, win.waveform, level)
                 model, _, _ = runtime.read_model(core, "rvc", source, frames)
-                result["rtx-" + tier.lower()] = dict(result["torch-" + tier.lower()], rvc=graph_mac(model))
+                count = dict(result["torch-" + tier.lower()], rvc=graph_mac(model))
+                path = pretrain / "content_vec_500.onnx"
+                if tier == "G" and rtx.g_queries_enabled(path, win.graph_frames, frames, win.waveform):
+                    source = rtx.stage_source(runtime, "vec", path, win.graph_frames, None, "g-query")
+                    model, _, _ = runtime.read_model(core, "vec", source, win.graph_frames)
+                    count["vec"] = graph_mac(model)
+                result["rtx-" + tier.lower()] = count
         return result
     model = core.read_model(decoder)
     model.reshape(dict(feats=[1, 60, 768], p_len=[1], pitch=[1, 60], pitchf=[1, 60],
@@ -151,7 +157,7 @@ def main():
     parser.add_argument("--onnx", type=Path)
     parser.add_argument("--pth", type=Path)
     parser.add_argument("--comparison", action="store_true",
-                        help="README workload: VCC v3, Official and Hybrid A/E/D/F (200/3000/80 ms). "
+                        help="README workload: VCC v3, Official and Hybrid A/E/D/F/G (200/3000/80 ms). "
                              "Add --onnx with --pretrain for the Hybrid RTX decoder.")
     args = parser.parse_args()
     # Allow separate OpenVINO and Torch environments.

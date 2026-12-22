@@ -71,21 +71,47 @@ def record(refs, catalog, digest):
     return result
 
 
+def record_stable(refs, catalogs, digests):
+    """Bind a desktop snapshot to three independently verified publisher feeds."""
+    require(refs.keys() == catalogs.keys() == digests.keys() == REPOS.keys(), "Expected three publishers")
+    result = {"schema": 2, "repositories": {}, "catalogs": {}, "engines": {}}
+    for name, component in zip(REPOS, ("server", "client", "rvc-hybrid")):
+        payload = catalogs[name]
+        require(payload["publisher"] == name and payload["channel"] == "stable"
+                and payload["schema"] == 3 and payload["platform"] == "windows-x64", "Wrong publisher feed")
+        items = payload["components"]
+        result["repositories"][name] = dict(branch=branch(name), commit=refs[name],
+                                             tag="v" + items[component]["version"])
+        result["catalogs"][name] = dict(sequence=payload["sequence"], sha256=digests[name])
+        for key in ("vcc", "rvc-official", "rvc-hybrid"):
+            if key in items:
+                require(key not in result["engines"], "Duplicate component")
+                result["engines"][key] = {field: items[key][field] for field in ("version", "sha256", "url")}
+    validate(result)
+    return result
+
+
 def validate(data):
     rows = data["repositories"]
-    require(data["schema"] == 1 and rows.keys() == REPOS.keys(), "Unexpected source manifest")
+    require(type(data["schema"]) is int and data["schema"] in (1, 2) and rows.keys() == REPOS.keys(), "Unexpected source manifest")
     for name, row in rows.items():
         require(SHA.fullmatch(row["commit"]) and TAG.fullmatch(row["tag"]),
                 f"Invalid commit or tag for {name}")
-    catalog = data["catalog"]
-    require(re.fullmatch("[a-f0-9]{64}", catalog["sha256"]) and
-            type(catalog["sequence"]) is int and catalog["sequence"] > 0, "Invalid catalog")
-    require(set(catalog["engines"]) == {"vcc", "rvc-official", "rvc-hybrid"}, "Invalid engines")
-    for item in catalog["engines"].values():
+    if data["schema"] == 2:
+        require(data["catalogs"].keys() == REPOS.keys(), "Missing publisher")
+        require(all("-" not in row["tag"] for row in rows.values()), "Prerelease in stable snapshot")
+        catalogs, engines = data["catalogs"].values(), data["engines"]
+    else:
+        catalogs, engines = [data["catalog"]], data["catalog"]["engines"]
+    for catalog in catalogs:
+        require(re.fullmatch("[a-f0-9]{64}", catalog["sha256"]) and
+                type(catalog["sequence"]) is int and catalog["sequence"] > 0, "Invalid catalog")
+    require(set(engines) == {"vcc", "rvc-official", "rvc-hybrid"}, "Invalid engines")
+    for item in engines.values():
         require(re.fullmatch("[a-f0-9]{64}", item["sha256"]) and
                 item["url"].startswith("https://github.com/yomihime/"), "Invalid engine metadata")
     require(rows["voice-changer-hybrid"]["tag"] ==
-            "v" + data["catalog"]["engines"]["rvc-hybrid"]["version"], "Wrong Hybrid tag")
+            "v" + engines["rvc-hybrid"]["version"], "Wrong Hybrid tag")
     return {name: rows[name]["commit"] for name in REPOS}
 
 
@@ -117,44 +143,57 @@ def write(path, data):
             out.write(body)
 
 
-def backfill(verify=False):
-    """Collect original desktop releases from updates history without changing tags."""
+def verify_snapshot(data, folder):
     if __package__:
-        from . import release
+        from . import release, stable_release
     else:
-        import release
-    paths = ["alpha/windows-x64/desktop.json", "preview/windows-x64/desktop.json",
-             "stable/windows-x64/desktop.json"]
-    seen = set()
-    feed = ("refs/remotes/origin/updates" if git("voice-changer", "branch", "-r",
-            "--list", "origin/updates") else "refs/heads/updates")
-    for rev in git("voice-changer", "rev-list", "--reverse", feed).splitlines():
-        for path in git("voice-changer", "diff-tree", "--root", "--no-commit-id",
-                        "--name-only", "-r", rev, "--", *paths).splitlines():
-            raw = git("voice-changer", "show", f"{rev}:{path}", raw=True)
-            digest = hashlib.sha256(raw).hexdigest()
-            if digest == release.desktop.ALPHA1_SHA256:
-                catalog = json.loads(raw)
+        import release, stable_release
+    refs = validate(data)
+    if data["schema"] == 1:
+        raw = (folder / "desktop.json").read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        catalog = (json.loads(raw) if digest == release.desktop.ALPHA1_SHA256 else
+                   release.desktop.verified_payload(json.loads(raw), release.public_key()))
+        expected = record(refs, catalog, digest)
+    else:
+        feeds, digests = {}, {}
+        for name in REPOS:
+            path = folder / (name + ".json")
+            feeds[name] = stable_release.read_signed(path, name, stable_release.pinned_key())
+            digests[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        expected = record_stable(refs, feeds, digests)
+    require(expected == data, "Source receipt differs from signed manifests")
+
+
+def archive(folder):
+    """Import the verified output of a complete stable build. Never replace prior history."""
+    data = json.loads((folder / "voice-changer/source-manifest.json").read_bytes())
+    require(data["schema"] == 2, "Expected a stable release")
+    check(data)
+    tag = data["repositories"]["voice-changer"]["tag"]
+    target = HISTORY / "catalogs" / tag
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in REPOS:
+            (Path(tmp) / (name + ".json")).write_bytes((folder / name / "manifest.json").read_bytes())
+        verify_snapshot(data, Path(tmp))
+        target.mkdir(parents=True, exist_ok=True)
+        for file in Path(tmp).iterdir():
+            path = target / file.name
+            if path.exists():
+                require(path.read_bytes() == file.read_bytes(), f"Refusing to change {path}")
             else:
-                catalog = release.desktop.verified_payload(json.loads(raw), release.public_key())
-            version = "v" + catalog["components"]["server"]["version"]
-            if version in seen or catalog["components"]["server"]["sequence"] != catalog["sequence"]:
-                continue
-            require(TAG.fullmatch(version), "Unexpected desktop version")
-            refs = pinned(commit("voice-changer", "refs/tags/" + version))
-            data = record(refs, catalog, digest)
-            check(data, allow_missing=not verify)
-            dest = HISTORY / (version + ".json")
-            if verify:
-                require(json.loads(dest.read_bytes()) == data, f"Catalog mismatch: {dest}")
-            else:
-                write(dest, data)
-            seen.add(version)
-            print(version, digest)
-    require(seen, "No releases found")
-    if verify:
-        require(seen == {file.stem for file in HISTORY.glob("v*.json")},
-                "Archive and updates history do not cover the same releases")
+                with path.open("xb") as out:
+                    out.write(file.read_bytes())
+    write(HISTORY / (tag + ".json"), data)
+
+
+def verify_history():
+    files = sorted(HISTORY.glob("v*.json"))
+    require(files and {p.stem for p in files} ==
+            {d.name for d in (HISTORY / "catalogs").iterdir() if d.is_dir()}, "Incomplete history")
+    for path in files:
+        verify_snapshot(json.loads(path.read_bytes()), HISTORY / "catalogs" / path.stem)
+    tag_plan(files, verify=True)
 
 
 def tag_plan(files, apply=False, verify=False):
@@ -190,7 +229,7 @@ def historic(tag):
     require(TAG.fullmatch(tag), "Expected a VCClient tag, e.g. v1.0.0-rc.2")
     data = json.loads((HISTORY / (tag + ".json")).read_bytes())
     require(data["repositories"]["voice-changer"]["tag"] == tag, "Incorrect desktop tag")
-    validate(data)
+    verify_snapshot(data, HISTORY / "catalogs" / tag)
     for name, row in data["repositories"].items():
         label = row["tag"]
         if not git(name, "tag", "--list", label):
@@ -283,7 +322,8 @@ def build(data, dry_run):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="command", required=True)
-    sub.add_parser("history", help="Collect release manifests from the local updates branch")
+    sub.add_parser("history", help="Archive a verified stable all build").add_argument(
+        "folder", type=Path, nargs="?")
     for name in ("tags", "check"):
         cmd = sub.add_parser(name)
         cmd.add_argument("files", type=Path, nargs="*")
@@ -298,9 +338,11 @@ def main():
     if args.command == "build":
         build(latest() if args.Latest else historic(args.Tag), args.DryRun)
     elif args.command == "history":
-        backfill()
+        if args.folder:
+            archive(args.folder)
+        verify_history()
     elif args.command == "check" and not args.files:
-        backfill(verify=True)
+        verify_history()
     else:
         files = args.files or sorted(HISTORY.glob("v*.json"))
         require(files, "No source manifests")

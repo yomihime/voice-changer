@@ -3,7 +3,7 @@
 ## 動作環境
 
 - Windows x64。対応する ONNX モデルを [Hybrid CPU 版](hybrid.md) で使う場合、NVIDIA GPU は不要です。
-- VCC / Official RVC の CUDA 13.0 環境には対応する NVIDIA ドライバーが必要です。Hybrid 1.19.0-rc.1 の PyTorch CUDA も CUDA 13.0 対応ドライバーを使用します。ONNX Runtime CUDA だけを導入する場合は対応する CUDA と cuDNN を別途用意します。
+- VCC / Official RVC の CUDA 13.0 環境には対応する NVIDIA ドライバーが必要です。Hybrid 1.19.0-rc.2 の PyTorch CUDA も CUDA 13.0 対応ドライバーを使用します。ONNX Runtime CUDA だけを導入する場合は対応する CUDA と cuDNN を別途用意します。
 - オンラインで導入する場合はインターネット接続が必要です。[オフラインでの導入](#offline-launcher)には必要なファイルを事前に用意してください。
 - CUDA 環境の空き容量の目安は 15 GB 以上です。パッケージ作成には追加の作業領域が必要です。
 
@@ -204,7 +204,7 @@ Windows x64 では、次のどちらか一方を短い書き込み可能なパ�
 
 ネイティブ版は Python がなくても開けます。コンポーネント画面で CPython 3.12.14 x64 のダウンロード、指定の `install_only_stripped.tar.gz` の読み込み、または既存の `python.exe` の利用を選んでください。既存の Python を使う場合、専用の仮想環境がその場所を参照します。元の Python を移動しないでください。修復もこの画面から行えます。
 
-新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。Hybrid 1.19.0-rc.1 で標準の RVC v2 PTH を直接使う場合は [PyTorch CUDA](hybrid.md#runtime) を選びます。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
+新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。Hybrid 1.19.0-rc.2 で標準の RVC v2 PTH を直接使う場合は [PyTorch CUDA](hybrid.md#runtime) を選びます。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
 
 VCC 3.0.0 は従来の `vcc` と同じ枠に入ります。標準の RVC v2 PTH と RMVPE なら、まずは 200 ms で試してみてください。GPU では DirectML、CPU では CPU 版の処理を使います。ZIP 名の `cuda` は従来の処理と共有する実行環境を指します。更新前のバージョンが残っていれば、サービス停止後にコンポーネント画面で VCC だけを戻せます。
 
@@ -278,7 +278,7 @@ $engine = "packages\vcc-engine-3.0.0-windows-x64-cuda.zip"
 
 1.3.0 以降では、軽量 ZIP から[推論コンポーネント](hybrid.md#推論コンポーネントの選択)を選んで、必要な wheel だけを含む ZIP を作成できます。ダウンロードできる PC で準備し、導入先に ZIP をコピーしてください。Python、uv、モデルと共通ウェイトは別途用意します。
 
-以下は ONNX Runtime CUDA のみを使う例です。Hybrid 1.19.0-rc.1 で PyTorch CUDA のみを使うには、両方のコマンドで `cuda-only` を `torch-cuda` に変更します。[ランタイムの組み合わせ一覧](hybrid-reference.md#推論コンポーネントの選択)を参照してください。`plan` と `fetch` には同じ `--variant` を指定します。`plan` では通信しません。依存関係とダウンロード量を確認してから、必要な場合のみ `--online` を付けて取得します。
+以下は ONNX Runtime CUDA のみを使う例です。Hybrid 1.19.0-rc.2 で PyTorch CUDA のみを使うには、両方のコマンドで `cuda-only` を `torch-cuda` に変更します。[ランタイムの組み合わせ一覧](hybrid-reference.md#推論コンポーネントの選択)を参照してください。`plan` と `fetch` には同じ `--variant` を指定します。`plan` では通信しません。依存関係とダウンロード量を確認してから、必要な場合のみ `--online` を付けて取得します。
 
 ```powershell
 $engine = ".\rvc-hybrid-engine-1.6.0-windows-x64-cpu.zip"
@@ -322,7 +322,7 @@ ZIP と実行ファイルの SHA-256 を確認してからデータ保存先に�
 
 ### PTH 変換を追加する
 
-PTH から ONNX への変換が必要で、変換環境がない場合は、サービスを停止して「構成」→「PTH 変換」を選びます。準備済みなら既存の環境を使えます。Hybrid 1.19.0-rc.1 の PyTorch CUDA で直接読み込む場合、別の変換ツールは不要です。対応する ONNX や Beatrice ZIP の登録には不要です。
+PTH から ONNX への変換が必要で、変換環境がない場合は、サービスを停止して「構成」→「PTH 変換」を選びます。準備済みなら既存の環境を使えます。Hybrid 1.19.0-rc.2 の PyTorch CUDA で直接読み込む場合、別の変換ツールは不要です。対応する ONNX や Beatrice ZIP の登録には不要です。
 
 コマンドラインでは Python と uv の準備後に `vcctl.bat converter install --online` を実行します。確認済みの依存ファイルがすべてキャッシュにある場合は `--offline` を使えます。導入後はサービスを起動し、Server と同じ PC の Client で登録してください。[モデル形式別の準備](windows-setup.md#pth)
 

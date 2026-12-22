@@ -6,7 +6,7 @@ param(
     [switch]$Lightweight, [switch]$Offline, [switch]$LauncherOnly, [switch]$PluginOnly, [switch]$RuntimeOnly,
     [string]$WheelDir, [string]$WheelLock, [string]$HybridWheelDir,
     [ValidateRange(1, 65535)][int]$Port = 18888,
-    [string]$DataDir, [string]$ProfileDir,
+    [string]$DataDir, [string]$ProfileDir, [string]$StableInputs,
     [switch]$Browser, [switch]$DenyMedia, [switch]$Hidden
 )
 
@@ -199,6 +199,20 @@ function Build-DesktopClient {
 try {
     $withNative = $false
     $withServer = $false
+    # release.py signs each publisher separately after collecting the native ZIPs.
+    if ($StableInputs) {
+        if ($Action -ne 'Build' -or $portable -or ($ServerOnly -eq $NativeOnly) -or $PSBoundParameters.Count -ne 3) {
+            throw 'Use -StableInputs with -Action Build and either -ServerOnly or -NativeOnly.'
+        }
+        $output = $StableInputs
+        if ($ServerOnly) {
+            & "$PSScriptRoot/build-server.ps1" -Target launcher -OutputDirectory $output
+        } else {
+            New-Item -ItemType Directory -Path $output | Out-Null
+            Build-NativeClient
+        }
+        exit $LASTEXITCODE
+    }
     if ($Action -eq 'Build' -and !$WithTauri -and !($ServerOnly -or $ClientOnly -or $NativeOnly -or
         $NativeServer -or $PythonLauncher -or $OfficialOnly -or $HybridOnly -or $HybridCudaOnly -or $Bundle -or
         $Lightweight -or $Offline -or $LauncherOnly -or $PluginOnly -or $RuntimeOnly)) { $Desktop = $true }

@@ -51,6 +51,11 @@ namespace VoiceChanger {
         }
         public static Receipt Read(string root,string app,bool verify) {
             var r=Catalog.Decode<Receipt>(Catalog.Manifest(Child(root,Meta)));
+            if(StableFeeds.Enabled) {
+                StableFeeds.Version(r.version);
+                StableFeeds.Version(r.minClient);
+                StableFeeds.Version(r.minServer);
+            }
             if(r.app!=app || r.protocol!=1 || r.sequence<1 || !r.files.ContainsKey(Exe(app)) ||
                r.files.ContainsKey(Center)==r.files.ContainsKey(LegacyCenter))
                 throw new InvalidDataException("Incompatible desktop package");
@@ -160,10 +165,35 @@ namespace VoiceChanger {
             using(Exclusive(root,".desktop/app.lock"))
             using(app=="server"?Exclusive(root,"state/component.lock"):null) Restore(root,app);
         }
-        public static void Apply(string root,string app,string indexPath,string archive) {
+        static Item ResolveDesktop(string root,string app,Index index,string peerDir) {
+            if(!StableFeeds.Enabled)return index.components[app];
+            var peer=app=="client"?"server":"client";
+            string remember=Work(root,"peer.txt");
+            bool remembered=File.Exists(remember);
+            if(remembered) {
+                var exe=Program.Local(File.ReadAllText(remember).Trim());
+                if(!String.Equals(Path.GetFileName(exe),Exe(peer),StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Invalid peer path");
+                peerDir=Path.GetDirectoryName(exe);
+            } else {
+                var dir=new DirectoryInfo(root);
+                var nested=Child(root,Display(peer));
+                if(peerDir==null || File.Exists(Child(nested,Exe(peer))) || File.Exists(Child(nested,Meta)))
+                    peerDir=nested;
+                if(dir.Parent!=null && String.Equals(dir.Name,Display(app),StringComparison.OrdinalIgnoreCase)) {
+                    var adjacent=Child(dir.Parent.FullName,Display(peer));
+                    if(File.Exists(Child(adjacent,Exe(peer))) || File.Exists(Child(adjacent,Meta)))peerDir=adjacent;
+                }
+            }
+            var other=StableFeeds.Installed(peerDir,peer,remembered);
+            var item=StableFeeds.Resolve(index,app,peer=="client"?other:null,peer=="server"?other:null);
+            if(item==null)throw new InvalidDataException("No compatible "+Display(app)+" release");
+            return item;
+        }
+        public static void Apply(string root,string app,string indexPath,string archive,string peerDir) {
             byte[] bytes=Catalog.Manifest(indexPath);
-            var index=Catalog.Parse(bytes);
-            var item=index.components[app];
+            var index=StableFeeds.Enabled?StableFeeds.Accept(root,StableFeeds.Owner(app),bytes):Catalog.Parse(bytes);
+            var item=ResolveDesktop(root,app,index,peerDir);
             Catalog.Verify(archive,item);
             string id=Guid.NewGuid().ToString("N");
             string stage=Work(root,id+"/new"), backup=Work(root,id+"/old");
@@ -171,13 +201,22 @@ namespace VoiceChanger {
             try {
                 Extract(archive,stage);
                 var next=Read(stage,app,true);
-                if(!next.files.ContainsKey(Center) || next.sequence!=item.sequence || next.version!=item.version)
+                if(!next.files.ContainsKey(Center) || next.sequence!=item.sequence || next.version!=item.version ||
+                   (StableFeeds.Enabled && (next.minClient!=item.minClient || next.minServer!=item.minServer)))
                     throw new InvalidDataException("Release metadata mismatch");
                 Test(stage,app);
                 using(Exclusive(root,".desktop/app.lock"))
                 using(app=="server"?Exclusive(root,"state/component.lock"):null) {
                     Restore(root,app);
                     var prev=File.Exists(Child(root,Meta))?Read(root,app,false):null;
+                    if(StableFeeds.Enabled) {
+                        StableFeeds.Accept(root,StableFeeds.Owner(app),bytes);
+                        if(ResolveDesktop(root,app,index,peerDir)!=item)
+                            throw new InvalidDataException("Peer version changed. Check updates again.");
+                        if(prev!=null && (Catalog.Compare(prev.version,next.version)>0 ||
+                           (prev.version==next.version && prev.sequence!=next.sequence)))
+                            throw new InvalidDataException("Stale or conflicting Stable version");
+                    }
                     if(prev!=null && next.sequence<prev.sequence) throw new InvalidDataException("Stale update");
                     if(prev!=null && next.sequence==prev.sequence &&
                        (next.version!=prev.version || !next.files.OrderBy(x=>x.Key).SequenceEqual(prev.files.OrderBy(x=>x.Key))))

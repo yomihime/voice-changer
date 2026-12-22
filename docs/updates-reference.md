@@ -17,7 +17,7 @@
 ローカル接続では、クライアントのサーバー画面、またはサーバー管理画面の右上から相手のアプリを開けます。アプリが見つからない場合は取得または修復のボタンが表示されます。
 
 - 別の場所に展開済みの場合は「既存のアプリ」で相手の EXE を指定します。「既定の場所」で指定を解除できます。
-- オフラインでは、同じ配布元の更新用 `desktop.json` と対象の**単体 ZIP** を同じフォルダーに置き、「オフライン ZIP」で選択します。デスクトップ ZIP は新規展開用です。
+- オフラインでは、同じ配布元の更新用 `manifest.json`（RC までとローカル版は `desktop.json`） と対象の**単体 ZIP** を同じフォルダーに置き、「オフライン ZIP」で選択します。デスクトップ ZIP は新規展開用です。
 - 配布元がオンライン取得に対応している場合は、対象、接続方法、配布元とサイズを確認して「ダウンロード」を選びます。「プロキシのみ」では明示したプロキシに接続できなければ中止します。中止した転送は同じ対象を再選択できます。配布元が範囲取得と同一ファイルの確認に対応していれば途中から再開します。
 
 VCC、Official RVC、[Hybrid](hybrid.md) はサーバーの「構成」→「エンジンを取得」で選べます。検証済み ZIP の保存先を確認し、「ZIP から導入」でインストールします。依存パッケージ、共通ウェイト、ユーザーの音声モデルは別に管理します。
@@ -37,15 +37,15 @@ Hybrid に対応していない旧版で更新一覧を読み込めない場合�
 
 ## ビルドと配布設定
 
-Hybrid は `hybrid/worker.json` の `min_client_version` で必要な Client の下限を宣言します。署名付き `desktop.json` の `hybridReleases` には各 ZIP の検証情報と `minClient` を古い順に保存し、`components.rvc-hybrid` は最新の配布物を指します。旧形式の署名済みリリースは `releases/hybrid-compatibility.json` と各リリースの記録を照合して引き継ぎます。既存のエントリは変更せず、新しい版を追加します。
-
-Stable は正式版のみ、Preview はプレリリースも対象です。版の数字は数値として比較し、同じ番号なら alpha、beta、rc、正式版の順になります。ソース版や Server 単体で Client の版を確認できない場合は、必要な版を明示して選択中のチャンネルの最新候補を提示します。
+正式版では Client、Server、Hybrid がそれぞれ署名済みの一覧を持ちます。VCC と RVC Official は Server と同じ一覧です。各一覧に対応する版と必要な Client・Server の下限を記録します。更新は一つずつ確認し、条件が合う中で一番新しい版を選びます。公開と検証の手順は[配布用のソース一覧](../releases/sources/README.md)を参照してください。
 
 ソース版では [Windows のビルド環境](windows-reference.md) に加えて、プロジェクトの `.venv` と Windows の .NET Framework 4.8 を使用します。`Build.bat -Desktop` は C++ の両アプリ、コンポーネント管理ツール、単体 ZIP、軽量エンジン、一覧と `SHA256SUMS` を生成します。ソース版のプログラムはビルドスクリプトで更新してください。
 
 ローカルビルドでは Windows の現在のユーザーで保護した開発用の鍵を `.runtime/desktop-local/` に保持します。オンライン配布先は空です。同じ鍵で作成した単体 ZIP と一覧を使ってください。この鍵を配布に使用しないでください。
 
-Beta 1 以降は [Release.bat](../Release.bat) を使います。既定の鍵は `%LOCALAPPDATA%\Yomihime\VoiceChanger\Signing\release.dpapi` です。鍵は自動作成されません。ビルド時に `scripts/release-public.pem` と一致することを確認します。
+### 旧形式のビルド（Beta ～ RC）
+
+Beta 1 以降のプレビュー版では [Release.bat](../Release.bat) を使います。既定の鍵は `%LOCALAPPDATA%\Yomihime\VoiceChanger\Signing\release.dpapi` です。鍵は自動作成されません。ビルド時に `scripts/release-public.pem` と一致することを確認します。
 
 手動の公開用ビルドでは次の環境変数を指定します。ビルドによるアップロードはありません。
 

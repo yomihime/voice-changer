@@ -18,6 +18,9 @@ namespace VoiceChanger {
     public class Item {
         public long publishedAt {get;set;}
         public string minClient {get;set;}
+        public string minServer {get;set;}
+        public int workerABI {get;set;}
+        public int runtimeFormat {get;set;}
         public long sequence {get;set;}
         public string version {get;set;}
         public int protocol {get;set;}
@@ -27,6 +30,10 @@ namespace VoiceChanger {
         public long size {get;set;}
     }
     public class Index {
+        public string publisher {get;set;}
+        public string channel {get;set;}
+        public long publishedAt {get;set;}
+        public Dictionary<string,Item[]> releases {get;set;}
         public string notes {get;set;}
         public string platform {get;set;}
         public int schema {get;set;}
@@ -35,6 +42,8 @@ namespace VoiceChanger {
         public Item[] hybridReleases {get;set;}
     }
     public class Receipt {
+        public string minClient {get;set;}
+        public string minServer {get;set;}
         public string app {get;set;}
         public long sequence {get;set;}
         public string version {get;set;}
@@ -98,7 +107,10 @@ namespace VoiceChanger {
                 if (!rsa.VerifyData(data, "SHA256", Convert.FromBase64String(envelope.signature)))
                     throw new InvalidDataException("Invalid release signature");
             }
-            return Json.Deserialize<T>(Encoding.UTF8.GetString(data));
+            string signed=new UTF8Encoding(false,true).GetString(data);
+            if(StableFeeds.Enabled && typeof(T)==typeof(Index))
+                StableFeeds.CheckTypes(Json.DeserializeObject(signed));
+            return Json.Deserialize<T>(signed);
         }
         static int[] Order(string version) {
             var m=Regex.Match(version??"", @"\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-(alpha|beta|rc)(?:\.(0|[1-9][0-9]{0,8}))?)?\z");
@@ -125,6 +137,7 @@ namespace VoiceChanger {
         }
         public static Index Parse(byte[] bytes) {
             var index=Decode<Index>(bytes);
+            if(StableFeeds.Enabled)return StableFeeds.Validate(index);
             if ((index.schema!=1 && index.schema!=2) || index.sequence<1 || index.platform!="windows-x64" ||
                 index.components==null || (index.notes!=null && index.notes.Length>1200))
                 throw new InvalidDataException("Incompatible release catalog");

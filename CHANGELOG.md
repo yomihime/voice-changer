@@ -4,6 +4,13 @@
 
 ## 未发布
 
+## v1.0.0-rc.4（2026-12-22）
+
+- 兼容的 RTX 通过 Hybrid 1.19.0-rc.2 为五档提供 TensorRT-RTX。超级质量档细化高音，超级性能档减少重复计算。旧显卡可选 PyTorch CUDA。
+- 将预测预热扩展到超级性能档和其他单卡选择，Client 提醒两端档位的负载和音质取舍。优化 OpenVINO CPU 和核显推理。
+- 为正式版准备分仓签名清单、版本匹配和源码追溯。RC 继续走 Preview，VCC 3.0.0 和 RVC Official 1.2.0 沿用现有包。
+- 简化三语首页，补充独立的五档对照和测量条件。
+
 ## v1.0.0-rc.3（2026-12-22）
 
 - Preview 版。先更新 Client 和 Server，再在 Server「组件」里单独更新 Hybrid 1.19.0-rc.1 或 VCC 3.0.0。RVC Official 沿用 1.2.0。详见[更新说明](docs/development/rc3-notes.md#zh)。

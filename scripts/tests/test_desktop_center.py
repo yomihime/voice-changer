@@ -19,7 +19,7 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from scripts import build_desktop as desktop
+from scripts import build_desktop as desktop, stable_release as stable
 
 PREVIEW = "https://raw.githubusercontent.com/yomihime/voice-changer/updates/preview/windows-x64/desktop.json"
 STABLE = PREVIEW.replace("/preview/", "/stable/")
@@ -251,7 +251,7 @@ class Stub {
             self.assertEqual(output.splitlines(), [expected, "rvc-hybrid", "vcc", "rvc-official"])
             self.assertEqual(files, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
 
-    def channel(self, feed, *actions, app="client", lang="en", unsigned=False, ok=True):
+    def channel(self, feed, *actions, app="client", lang="en", unsigned=False, ok=True, cwd=None):
         tool = self.transfer
         if feed:
             folder = self.root / ("build-" + desktop.sha((feed + str(unsigned)).encode())[:8])
@@ -260,12 +260,147 @@ class Stub {
                 folder.mkdir()
                 desktop.compile_center(folder, None if unsigned else self.key, feed)
                 shutil.copyfile(self.transfer, tool)
-        result = subprocess.run([tool, "--channel", lang, app, *actions], cwd=self.root, timeout=20,
+        result = subprocess.run([tool, "--channel", lang, app, *actions], cwd=cwd or self.root, timeout=20,
                                 capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
         if ok:
             return json.loads(result.stdout.decode("utf-8-sig"))
         return result.stderr
+
+    def stable_files(self):
+        folder = self.root / "stable"
+        folder.mkdir()
+        self.stable_center = desktop.compile_center(folder, self.key, stable.FEED)
+        manifests = {}
+        for publisher, ids in stable.OWNERS.items():
+            output = folder / publisher
+            output.mkdir()
+            rows = {k: [] for k in ids}
+            for sequence, version in enumerate(("1.0.0", "1.1.0"), 1):
+                for component in ids:
+                    if component in ("vcc", "rvc-official") and sequence > 1:
+                        continue
+                    asset = output / stable.filename(component, version)
+                    minimums = dict(minClient="1.0.0", minServer="1.0.0" if publisher == stable.MAIN else version)
+                    if component in desktop.APP:
+                        base = self.base / str(sequence) / desktop.release_zip(desktop.APP[component], str(sequence))
+                        shutil.copyfile(base, asset)
+                        desktop.wrap(asset, component, self.stable_center.read_bytes(), version, sequence, self.key,
+                                     sequence, minimums=minimums)
+                    else:
+                        with zipfile.ZipFile(asset, "x") as z:
+                            z.writestr("manifest.json", json.dumps(dict(engine=component, version=version)))
+                    rows[component].append(dict(version=version, sequence=sequence, publishedAt=sequence, protocol=1,
+                                                name=asset.name, url=stable.url(publisher, version, asset.name),
+                                                sha256=desktop.sha(asset.read_bytes()), size=asset.stat().st_size,
+                                                workerABI=1, runtimeFormat=2, **minimums))
+                catalog = dict(schema=3, channel="stable", publisher=publisher, sequence=sequence, publishedAt=sequence,
+                               notes=publisher, platform="windows-x64", releases=rows,
+                               components={key: values[-1] for key, values in rows.items()})
+                path = output / ("manifest.json" if sequence == 2 else "old.json")
+                path.write_bytes(desktop.signed(catalog, self.key))
+                stable.read_signed(path, publisher, self.key.public_key())
+                manifests[publisher, sequence] = path
+        return manifests
+
+    def install_stable(self, app, manifest, version, ok=True):
+        archive = manifest.parent / stable.filename(app, version)
+        result = subprocess.run([self.stable_center, "--action", "apply", "--app", app,
+                                 "--root", self.root / app.title(), "--index", manifest, "--archive", archive],
+                                cwd=self.root, timeout=20, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
+
+    def test_stable_independent_offline_updates_and_prerequisites(self):
+        manifests = self.stable_files()
+        server = self.root / "Server"
+        self.install_stable("server", manifests[stable.MAIN, 1], "1.0.0")
+        client = manifests[stable.CLIENT, 2]
+        hybrid = manifests[stable.HYBRID, 2]
+        # Both the GUI and --action apply must resolve the same earlier compatible ZIP.
+        self.install_stable("client", client, "1.1.0", ok=False)
+        self.install_stable("client", client, "1.0.0")
+        self.assertEqual(self.marker.read_text(), "1")
+        def inspect(*args):
+            return self.channel(stable.FEED, "--target", "2", *args, app="server", cwd=server)
+        state = inspect("--catalog", hybrid)
+        self.assertIn("Available  1.0.0", state["info"])
+        self.assertIn("Server ≥ 1.1.0", state["status"])
+        self.assertFalse(state["enabled"])
+        archive = hybrid.parent / stable.filename("rvc-hybrid", "1.1.0")
+        self.assertFalse(inspect("--import", archive)["save"])
+        self.assertFalse((server / "packages" / archive.name).exists())
+        self.install_stable("server", manifests[stable.MAIN, 2], "1.1.0")
+        self.install_stable("client", client, "1.1.0")
+        self.assertEqual(self.marker.read_text(), "2")
+        state = inspect("--import", archive)
+        self.assertTrue(state["save"], state)
+        self.assertFalse(state["apply"])
+        self.assertEqual((server / "packages" / archive.name).read_bytes(), archive.read_bytes())
+        for i, component in enumerate(("vcc", "rvc-official"), 3):
+            archive = manifests[stable.MAIN, 2].parent / stable.filename(component, "1.0.0")
+            result = inspect("--target", str(i), "--import", archive)
+            self.assertTrue(result["save"], result)
+            self.assertEqual((server / "packages" / archive.name).read_bytes(), archive.read_bytes())
+        self.install_stable("server", manifests[stable.MAIN, 1], "1.0.0", ok=False)
+        self.assertEqual((server / "scripts/vcctl.py").read_text(), "2")
+
+    def test_stable_manifest_isolation_and_history(self):
+        manifests = self.stable_files()
+        old, new = [manifests[stable.CLIENT, i] for i in [1, 2]]
+        def inspect(path, ok=False):
+            return self.channel(stable.FEED, "--catalog", path, ok=ok)
+        legacy = self.root / ".desktop/last-index.json"
+        legacy.parent.mkdir()
+        legacy.write_bytes(b"ignored")
+        (legacy.parent / "channel.txt").write_text("preview")
+        self.assertEqual(inspect(old, True)["feed"], stable.FEED)
+        cache = legacy.parent / "stable/windows-x64/voice-changer-client.json"
+        invalid = self.root / "bad.json"
+        for path in (manifests[stable.HYBRID, 2], self.base / "2/desktop.json"):
+            inspect(path)
+        envelope = json.loads(new.read_bytes())
+        invalid.write_text(json.dumps(envelope | dict(payload=desktop.b64(b"{}"))))
+        self.assertIn(b"Invalid release signature", inspect(invalid))
+        payload = json.loads(base64.b64decode(envelope["payload"]))
+        head = payload["components"]["client"]
+        for field, value in (("channel", "preview"), ("platform", "linux"), ("schema", 2), ("schema", "3")):
+            invalid.write_bytes(desktop.signed(payload | {field: value}, self.key))
+            inspect(invalid)
+        for field, value in (("version", "1.1.0-rc.1"), ("minServer", None), ("minClient", "0.9.0"),
+                             ("runtimeFormat", 1), ("workerABI", 2), ("protocol", 2),
+                             ("url", head["url"].replace(stable.CLIENT, stable.MAIN))):
+            wrong = head | {field: value}
+            invalid.write_bytes(desktop.signed(payload | dict(components=dict(client=wrong),
+                                releases=dict(client=[payload["releases"]["client"][0], wrong])), self.key))
+            inspect(invalid)
+        payload["releases"]["client"][0]["sha256"] = "f"*64
+        invalid.write_bytes(desktop.signed(payload, self.key))
+        self.assertIn(b"Conflicting Stable history", inspect(invalid))
+        self.assertEqual(cache.read_bytes(), old.read_bytes())
+        inspect(new, True)
+        inspect(old)
+        invalid.write_bytes(desktop.signed(payload | dict(notes="changed"), self.key))
+        inspect(invalid)
+        self.assertEqual(cache.read_bytes(), new.read_bytes())
+        self.assertEqual(legacy.read_bytes(), b"ignored")
+
+    def test_stable_standalone_server_and_unknown_peer(self):
+        manifests = self.stable_files()
+        self.install_stable("server", manifests[stable.MAIN, 2], "1.1.0")
+        server = self.root / "Server"
+        hybrid = manifests[stable.HYBRID, 2]
+        def inspect():
+            return self.channel(stable.FEED, "--target", "2", "--catalog", hybrid, app="server", cwd=server)
+        self.assertIn("Available  1.1.0", inspect()["info"])
+        record = dict(engine_id="rvc-hybrid", version="1.1.0", sha256="0"*64)
+        (server / "state/active.json").write_text(json.dumps(dict(current=record)))
+        self.assertIn("different package", inspect()["status"])
+        self.target.mkdir()
+        (self.target / "VoiceChangerNative.exe").touch()
+        state = inspect()
+        self.assertFalse(state["download"])
+        self.assertIn("Cannot verify Client", state["status"])
+        self.assertTrue(state["launch"])
 
     def test_channel_persistence_and_corrupt_preference(self):
         pref = self.root / ".desktop/channel.txt"
@@ -602,8 +737,7 @@ class Stub {
         self.assertEqual((server / "scripts/vcctl.py").read_text(), "2")
         self.assertEqual((server / "server/requirements/windows-hybrid.lock").read_text(), "2")
 
-    def test_proxy_https_cancel_resume_upgrade(self):
-        self.apply(1)
+    def tls_server(self):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "desktop.invalid")])
         now = datetime.now(timezone.utc)
@@ -616,6 +750,77 @@ class Stub {
                                           serialization.NoEncryption()))
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(pem)
+        return tls, cert
+
+    def test_stable_https_independent_failure_and_verified_cache(self):
+        manifests = self.stable_files()
+        tls, cert = self.tls_server()
+        feeds = {p: f"/yomihime/{p}/{'master' if p==stable.MAIN else 'main'}/{stable.FEED_PATH}"
+                 for p in stable.OWNERS}
+        responses = {feeds[p]: manifests[p, 2].read_bytes() for p in stable.OWNERS}
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_CONNECT(self):
+                if self.path not in ("raw.githubusercontent.com:443", "github.com:443"):
+                    self.send_error(403)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                with tls.wrap_socket(self.connection, server_side=True) as sock:
+                    Handler(sock, self.client_address, self.server)
+
+            def do_GET(self):
+                requests.append(self.path)
+                data = responses.get(self.path)
+                if data is None:
+                    self.send_error(503)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def inspect(target, download=False):
+                    state = self.channel(stable.FEED, "--inspect", desktop.b64(cert.public_bytes(serialization.Encoding.DER)),
+                                         f"http://127.0.0.1:{server.server_port}", "--target", str(target),
+                                         *(["--download"] if download else []))
+                    self.assertCountEqual(requests, [*feeds.values(), *([asset_path] if download else [])])
+                    requests.clear()
+                    return state
+                del responses[feeds[stable.HYBRID]]
+                asset = manifests[stable.CLIENT, 2].parent / stable.filename("client", "1.1.0")
+                asset_path = stable.url(stable.CLIENT, "1.1.0", asset.name).removeprefix("https://github.com")
+                responses[asset_path] = asset.read_bytes()
+                state = inspect(1, download=True)
+                self.assertIn("Available  1.1.0", state["info"])
+                self.assertTrue(state["apply"], state)
+                self.assertFalse((self.root / "VoiceChangerNative.exe").exists())
+                del responses[feeds[stable.CLIENT]]
+                cached = inspect(1)
+                self.assertIn("verified cache", cached["status"])
+                self.assertTrue(cached["download"])
+                responses[feeds[stable.CLIENT]] = manifests[stable.CLIENT, 1].read_bytes()
+                replay = inspect(1)
+                self.assertFalse(replay["download"])
+                self.assertIn("conflicting Stable manifest", replay["status"])
+                responses[feeds[stable.CLIENT]] = manifests[stable.MAIN, 2].read_bytes()
+                self.assertIn("Wrong publisher", inspect(1)["status"])
+                self.assertTrue(inspect(1)["launch"])
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_proxy_https_cancel_resume_upgrade(self):
+        self.apply(1)
+        tls, cert = self.tls_server()
         requests = []
         # Add a large noncompressible part to ensure cancellation before EOF.
         archive = self.base / "2" / desktop.release_zip(desktop.APP["client"], "2")

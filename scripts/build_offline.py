@@ -31,6 +31,11 @@ LOCK = offline.LOCK_FILE
 PLUGIN = f"vcc-engine-{VERSION}-windows-x64-cuda.zip"
 OFFICIAL_VERSION = "1.2.0"
 OFFICIAL = f"rvc-official-engine-{OFFICIAL_VERSION}-windows-x64-cuda.zip"
+# Stable rebuilds have different payloads from the legacy downloads. Keep the
+# revision in both the ZIP name and the embedded installer manifest.
+STABLE_ENGINES = {"vcc": "3.0.1", "rvc-official": "1.2.1"}
+
+
 def hybrid_version(source):
     version = (source / "VERSION").read_text(encoding="ascii").strip()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
@@ -175,12 +180,13 @@ def wheel_files(directory, lock):
 NATIVE_RVC = "server/voice_changer/RVC/backend"
 
 
-def build_vcc(output, wheel_dir, lock, lock_digest):
+def build_vcc(output, wheel_dir, lock, lock_digest, *, version=VERSION):
     # Build outside the source tree. Never reuse a DLL found in a working installation.
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="build-rvcn-") as directory:
         subprocess.run([str(ROOT / "scripts/rvcn/build.cmd")], cwd=directory, check=True)
         sources = plugin_files(wheel_dir, lock, lock_digest, native=Path(directory) / "rvcn.dll")
-        return build(output / PLUGIN, sources, kind="engine")
+        archive = output / f"vcc-engine-{version}-windows-x64-cuda.zip"
+        return build(archive, sources, kind="engine", engine_version=version)
 
 
 def plugin_files(wheel_dir=None, lock=None, lock_digest=None, *, official=False, native=None):
@@ -345,6 +351,8 @@ def package_metadata(files, kind, *, official=False, hybrid=None, official_versi
                 "rvc-upstream-hubert-base/config.json", "rvc-upstream-hubert-base/preprocessor_config.json",
                 "rvc-upstream-hubert-base/pytorch_model.bin", "rmvpe.pt",
             ])
+        elif engine_version:
+            manifest["version"] = engine_version
         manifest["wheels"] = any(name.startswith("wheels/") for name in files)
     return {"manifest.json": manage.manifest_bytes(manifest), "files.json": index}
 
@@ -390,12 +398,15 @@ def main():
     parser.add_argument("target", choices=("plugin", "official", "hybrid", "hybrid-cuda", "runtime", "launcher",
                                             "lightweight", "all"))
     parser.add_argument("output", type=Path)
+    parser.add_argument("--stable", action="store_true", help="Use Stable revisions for lightweight VCC or Official")
     parser.add_argument("--python-gui", action="store_true", help="Build the optional Qt launcher instead of native")
     parser.add_argument("--hybrid-source", type=Path, help="Independent Hybrid source checkout")
     parser.add_argument("--wheel-dir", type=Path)
     parser.add_argument("--hybrid-wheel-dir", type=Path, help="include Hybrid CPU wheels in the all target")
     parser.add_argument("--wheel-lock", type=Path, help="trusted wheel hashes for the same complete set of pins")
     args = parser.parse_args()
+    if args.stable and (args.target not in ("plugin", "official") or args.wheel_dir):
+        parser.error("--stable requires plugin or official without bundled wheels")
     if args.hybrid_source and args.target not in ("hybrid", "hybrid-cuda"):
         parser.error("--hybrid-source requires a Hybrid build")
     if args.python_gui and args.target != "launcher":
@@ -423,10 +434,13 @@ def main():
         # With a previous catalog, only build explicitly selected engine updates.
         include_engines = args.target == "lightweight" and not os.environ.get("VC_DESKTOP_PREVIOUS")
         if args.target in {"plugin", "all"} or (args.target == "lightweight" and include_vcc):
-            sums.write(build_vcc(args.output, args.wheel_dir, lock, lock_digest))
+            version = STABLE_ENGINES["vcc"] if args.stable else VERSION
+            sums.write(build_vcc(args.output, args.wheel_dir, lock, lock_digest, version=version))
         if args.target in {"official", "all"} or include_engines:
             sources = plugin_files(args.wheel_dir, lock, lock_digest, official=True)
-            sums.write(build(args.output / OFFICIAL, sources, kind="engine", official=True))
+            version = STABLE_ENGINES["rvc-official"] if args.stable else OFFICIAL_VERSION
+            archive = args.output / f"rvc-official-engine-{version}-windows-x64-cuda.zip"
+            sums.write(build(archive, sources, kind="engine", official=True, official_version=version))
         if (args.target in {"hybrid", "hybrid-cuda"} or include_engines or args.hybrid_wheel_dir
                 or (args.target == "lightweight" and os.environ.get("VC_BUILD_HYBRID") == "1")):
             cuda = args.target == "hybrid-cuda"

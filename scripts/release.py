@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 if __package__:
     from . import alpha, build_desktop as desktop, source_manifest as sources
@@ -197,8 +198,15 @@ def stage(folder, release, destination):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="Desktop version or 'hybrid' for an engine-only release")
+    if sys.argv[1:2] == ["stable"]:
+        if __package__:
+            from . import stable_release
+        else:
+            import stable_release
+        return stable_release.main(sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     epilog="For independent Stable publishers, use release.py stable --help.")
+    parser.add_argument("version", help="Prerelease desktop version or 'hybrid' for a preview engine release")
     parser.add_argument("--previous", type=Path, required=True, help="Most recent desktop.json across all channels")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", type=Path, metavar="DIR")
@@ -210,7 +218,11 @@ def main():
     args = parser.parse_args()
     if args.stage and not args.verify:
         parser.error("--stage requires --verify DIR")
+    if args.version != "hybrid" and "-" not in args.version:
+        parser.error("Use release.py stable all --version X.Y.Z for a stable release")
     release = plan(args.version, args.previous, sequence=args.sequence, vcc_v3=args.vcc_v3)
+    if release.channel == "stable":
+        parser.error("Use release.py stable hybrid --baseline DIR for a stable Hybrid release")
     print(f"v{release.version} / {release.channel} / #{release.sequence} / Hybrid {release.hybrid}", flush=True)
     if release.vcc_v3:
         print("Upgrading VCC to", desktop.VCC_V3, flush=True)

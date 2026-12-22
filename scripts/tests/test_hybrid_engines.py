@@ -35,6 +35,29 @@ def hybrid(version="1.0.0", *, profile="cpu", wheels=True, worker="hybrid_worker
 
 
 class HybridLifecycle(unittest.TestCase):
+    def test_recommend_rtx_on_secondary_card_and_keep_cuda_fallback(self):
+        import ctypes
+        driver = Mock()
+        def set_value(out, value):
+            out._obj.value = value
+            return 0
+        driver.cuInit.return_value = 0
+        driver.cuDriverGetVersion.side_effect = lambda out: set_value(out, 13000)
+        driver.cuDeviceGetCount.side_effect = lambda out: set_value(out, 2)
+        driver.cuDeviceGet.side_effect = set_value
+        cards = [(b"GeForce RTX 2080", 7, 0), (b"NVIDIA RTX Future", 15, 0)]
+        def get_name(out, size, device):
+            out.value = cards[device.value][0]
+            return 0
+        driver.cuDeviceGetName.side_effect = get_name
+        driver.cuDeviceGetAttribute.side_effect = lambda out, key, device: set_value(
+            out, cards[device.value][{75: 1, 35: 2}[key]])
+        with patch.object(recipes.os, "name", "nt"), patch.object(ctypes, "WinDLL", return_value=driver, create=True):
+            self.assertEqual(recipes._recommend_hybrid(), "torch-rtx-cuda")
+            for card in ((b"NVIDIA A100", 8, 0), (b"Quadro RTX 6000", 7, 0), (b"NVIDIA RTX", 9, 1)):
+                cards[1] = card
+                self.assertEqual(recipes._recommend_hybrid(), "torch-cuda")
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.data = self.root / "portable"

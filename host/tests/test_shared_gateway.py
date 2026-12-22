@@ -56,11 +56,19 @@ class SharedGatewayTest(unittest.IsolatedAsyncioTestCase):
                                    ("x-vcc-session", "not-a-session", 409)):
             self.assertEqual((await self.local.post(route, headers={**headers, key: value})).status_code, status)
         self.assertFalse(self.requests)
-        self.assertTrue((await self.local.post(route, headers=headers)).json()["accepted"])
+        allowed = ("cuda-all", "cuda-all-g", "mix-g1e-g1g-g1d", "mix-g15e-g15g-g15d-qg")
+        for profile in allowed:
+            hint = headers["x-vcc-preset"].replace("cuda-all", profile)
+            reply = await self.local.post(route, headers={**headers, "x-vcc-preset": hint})
+            self.assertTrue(reply.json()["accepted"])
+        for profile in ("cuda-all-x", "mix-g1e-g2g-g1d", "mix-g16e-g16g-g16d"):
+            hint = headers["x-vcc-preset"].replace("cuda-all", profile)
+            reply = await self.local.post(route, headers={**headers, "x-vcc-preset": hint})
+            self.assertEqual(reply.status_code, 400)
         self.assertFalse(self.gateway.session.busy)
         self.gateway.session.acquire()
         self.assertEqual((await self.local.post(route, headers=headers)).status_code, 409)
-        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(len(self.requests), len(allowed))
 
     async def reply(self, request):
         self.requests.append(request)
