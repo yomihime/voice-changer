@@ -30,7 +30,7 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 
 Stop conversion and recording, then [back up your settings, models and recordings](faq.en.md#backup).
 
-- **Beta or RC**　Update Client and Server separately. Stop the service before applying the Server update. Update your engine separately in Components. RC 3 offers Hybrid 1.19.0-rc.1 and VCC 3.0.0. RVC Official stays at 1.2.0.
+- **Beta or RC**　Update Client and Server separately. Stop the service before applying the Server update. Update your engine separately in Components. RC 4 offers Hybrid 1.19.0-rc.2 and VCC 3.0.0. RVC Official stays at 1.2.0.
 - **Alpha**　Extract to a fresh folder and migrate settings and models before the first launch.
 
 ## Update or roll back an engine
@@ -53,11 +53,11 @@ Open ⓘ in Client or About in Server and select **Check for updates**. Use **Ma
 
 Starting with Beta, the updater verifies the signed catalog and file hashes. Windows checks the EXE publisher separately through code signing.
 
-Alpha is unsigned. Verify the source. SHA-256 detects file corruption but cannot authenticate the publisher. After downloading, close the target app and stop the service if updating Server. Apply the update when convenient. For offline updates, put the individual app ZIP and its matching `desktop.json` in the same folder.
+Alpha is unsigned. Verify the source. SHA-256 detects file corruption but cannot authenticate the publisher. After downloading, close the target app and stop the service if updating Server. Apply the update when convenient. For offline updates, keep each app ZIP with its own publisher’s `manifest.json` in a separate folder.
 
 ## Update channels and migration
 
-- **Update channel**　Choose Stable for official releases or Preview to include betas and release candidates. Each app remembers its own choice. Switching channels never installs a download or downgrades your app. You can keep using your current version while waiting for the first stable release. If the Stable catalog predates a Preview catalog you already checked, the updater rejects it. Wait for a newer stable release.
+- **Stable releases**　Client, Server and Hybrid have independent catalogs. The updater selects the newest compatible version for the component you choose. To move from a preview to your first stable release, download a fresh ZIP and extract it to a new folder.
 - **Import old data**　Extract the new ZIP to a separate folder. Stop the service and close both apps. Before the first launch, open `update.exe` in the new `Client` and `Server` folders in turn. Choose **Import old data** and select the matching folder from your own previous installation.
 - **Getting help**　Open the guide in the Client’s About window. In either app, **Copy diagnostics** puts a report on your clipboard for you to review before sharing.
 

@@ -26,6 +26,25 @@ class ManifestTests(unittest.TestCase):
                          history["v0.3.0-beta"]["repositories"]["voice-changer-hybrid"])
         self.assertEqual(history["v0.1.0-alpha.1"]["catalog"]["sha256"], release.desktop.ALPHA1_SHA256)
 
+    def test_archived_catalogs_need_no_channel_branch(self):
+        def branch(repo):
+            return "master" if repo == "voice-changer" else "main"
+
+        with patch.object(sources, "git") as git, patch.object(sources, "branch", side_effect=branch):
+            for path in sources.HISTORY.glob("v*.json"):
+                sources.verify_snapshot(json.loads(path.read_bytes()), path.parent / "catalogs" / path.stem)
+            git.assert_not_called()
+            self.data["catalog"]["sequence"] += 1
+            with self.assertRaisesRegex(ValueError, "differs"):
+                sources.verify_snapshot(self.data, sources.HISTORY / "catalogs/v1.0.0-rc.2")
+
+    def test_no_silent_loss_of_snapshot(self):
+        with patch.object(sources, "HISTORY", self.dir):
+            sources.write(self.dir / "v1.0.0-rc.2.json", self.data)
+            (self.dir / "catalogs").mkdir()
+            with self.assertRaisesRegex(ValueError, "Incomplete history"):
+                sources.verify_history()
+
     def test_invalid_ref_and_path_never_reach_git(self):
         with patch.object(sources, "git") as git:
             for label in ["../../master", "--help", "main", "v1.0.0^{}"]:

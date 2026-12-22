@@ -92,19 +92,37 @@ class CenterTransfer {
                     return 0;
                 }
                 var channel=(ComboBox)field("channel");
+                Action<Action> run=operation=>{
+                    using(var loop=new ApplicationContext())
+                    using(var untilDone=new System.Windows.Forms.Timer{Interval=10}) {
+                        bool started=false;
+                        untilDone.Tick+=delegate {
+                            if(!started){started=true;operation();}
+                            if(!(bool)center.GetField("busy",flags).GetValue(form))loop.ExitThread();
+                        };
+                        untilDone.Start();
+                        Application.Run(loop);
+                    }
+                };
                 for(int i=3;i<args.Length;i++) {
-                    if(args[i]=="--inspect") {
+                    if(args[i]=="--target") {
+                        ((ComboBox)field("targets")).SelectedIndex=int.Parse(args[++i]);
+                    } else if(args[i]=="--import" || args[i]=="--download") {
+                        if(args[i]=="--import")run(()=>center.GetMethod("ImportFile",flags).Invoke(form,new object[]{args[++i]}));
+                        else {
+                            var id=center.GetProperty("Target",flags).GetValue(form,null);
+                            var choice=center.GetMethod("Available",flags).Invoke(form,new object[]{id});
+                            Func<Task> fetch=()=>(Task)center.GetMethod("DownloadPackage",flags).Invoke(form,new[]{choice});
+                            run(()=>center.GetMethod("Run",flags).Invoke(form,new object[]{fetch,false}));
+                        }
+                    } else if(args[i]=="--inspect") {
                         string cert64=args[++i];
                         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
                         ServicePointManager.ServerCertificateValidationCallback=(sender,cert,chain,errors)=>
                             Convert.ToBase64String(cert.GetRawCertData())==cert64;
                         ((ComboBox)field("route")).SelectedIndex=2;
                         field("proxy").Text=args[++i];
-                        center.GetMethod("Check",flags).Invoke(form,null);
-                        while((bool)center.GetField("busy",flags).GetValue(form)) {
-                            Application.DoEvents();
-                            Thread.Sleep(10);
-                        }
+                        run(()=>center.GetMethod("Check",flags).Invoke(form,null));
                     } else if(args[i]=="--catalog") {
                         var bytes=File.ReadAllBytes(args[++i]);
                         center.GetMethod("SaveCatalog",flags).Invoke(form,new object[]{bytes,true});
@@ -116,6 +134,7 @@ class CenterTransfer {
                     channel=channel.SelectedIndex,enabled=channel.Enabled,
                     feed=center.GetProperty("Feed",flags).GetValue(form,null),
                     check=field("check").Enabled,download=field("download").Enabled,
+                    apply=field("apply").Enabled,save=field("save").Enabled,
                     launch=field("launch").Enabled,status=field("status").Text,
                     notes=field("notes").Text,info=field("info").Text,hint=field("channelHint").Text
                 }));

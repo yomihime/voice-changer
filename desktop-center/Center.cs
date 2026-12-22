@@ -62,7 +62,8 @@ namespace VoiceChanger {
                     return 0;
                 }
                 if(action=="apply" || action=="recover") {
-                    if(action=="apply") Install.Apply(root,app,Local(opts["--index"]),Local(opts["--archive"]));
+                    if(action=="apply") Install.Apply(root,app,Local(opts["--index"]),Local(opts["--archive"]),
+                        opts.ContainsKey("--peer")?Local(opts["--peer"]):null);
                     else {
                         // The affected EXE just delegated recovery and is returning
                         // from its entry point. Wait briefly for its image to close.
@@ -109,6 +110,8 @@ namespace VoiceChanger {
         readonly Button stop,apply,download,check,launch,save;
         CancellationTokenSource cancel;
         Index catalog;
+        readonly Dictionary<string,StableFeeds.Snapshot> snapshots=new Dictionary<string,StableFeeds.Snapshot>();
+        string feedStatus,prerequisites;
         byte[] raw;
         string ready,readyIndex,readyId,readyDir,readyHash;
         bool closePending,busy,onlineCatalog,newerInstalled;
@@ -126,6 +129,11 @@ namespace VoiceChanger {
         void LoadChannel() {
             channel.DropDownStyle=ComboBoxStyle.DropDownList;
             channel.AccessibleName=T("更新渠道","更新チャンネル","Update channel");
+            if(StableFeeds.Enabled) {
+                channel.Items.Add("Stable");
+                channel.SelectedIndex=0;
+                return;
+            }
             if(!Catalog.HasChannels) {
                 channel.Items.Add(Feed==""?T("本地开发版 · 离线","開発版 · オフライン","Local build · Offline"):
                     Catalog.Key.unsignedAlpha?"Alpha":T("固定更新源","固定の配布元","Fixed feed"));
@@ -153,6 +161,7 @@ namespace VoiceChanger {
             };
         }
         string ChannelDescription() {
+            if(StableFeeds.Enabled)return StableFeeds.Owner(Target)+" · windows-x64";
             if(!Catalog.HasChannels)
                 return Feed==""?T("请导入与 desktop.json 配套的离线 ZIP。","desktop.json と同じ場所にある ZIP を選択してください。","Import an offline ZIP alongside desktop.json."):
                     Catalog.Key.unsignedAlpha?T("请将签名版解压到新目录，保留 Alpha。","署名版は別の場所に展開し、Alpha を残してください。","Keep Alpha. Extract the signed desktop ZIP to a new folder."):Feed;
@@ -167,17 +176,22 @@ namespace VoiceChanger {
         sealed class Engine {
             public string engine_id {get;set;}
             public string version {get;set;}
+            public string sha256 {get;set;}
         }
-        string InstalledEngine(string id) {
+        Engine InstalledEngineRecord(string id) {
             var data=app=="server" || dataDir!="" || source!="" ? Data : Destination("server");
             var path=Install.Child(data,"state/active.json");
             if(!File.Exists(path)) return null;
             var state=Catalog.Json.Deserialize<Registry>(Encoding.UTF8.GetString(Catalog.Manifest(path)));
             Registry record;
-            if(state.current!=null && (state.current.engine_id??"vcc")==id)return state.current.version;
+            if(state.current!=null && (state.current.engine_id??"vcc")==id)return state.current;
             if(state.inactive!=null && state.inactive.TryGetValue(id,out record) && record.current!=null)
-                return record.current.version;
+                return record.current;
             return null;
+        }
+        string InstalledEngine(string id) {
+            var record=InstalledEngineRecord(id);
+            return record==null?null:record.version;
         }
         int EngineIndex() {
             // Suggest an update to the active engine. Older VCC receipts omit engine_id.
@@ -354,7 +368,10 @@ namespace VoiceChanger {
             ScaleWindow(CurrentDpi(),Screen.FromControl(this).WorkingArea);
             ResumeLayout(false);
             targets.SelectedIndex=action=="engines"?EngineIndex():action=="check" || action=="manage"?1:0;
-            targets.SelectedIndexChanged+=delegate{RefreshState();ShowAvailability();};
+            targets.SelectedIndexChanged+=delegate{
+                if(StableFeeds.Enabled)SelectPublisher();
+                RefreshState();ShowAvailability();
+            };
             FormClosing+=delegate(object sender,FormClosingEventArgs e) {
                 if(!busy || e.CloseReason!=CloseReason.UserClosing)return;
                 e.Cancel=true;
@@ -401,8 +418,24 @@ namespace VoiceChanger {
             return version;
         }
         Item Available(string target) {
-            compatibilityIssue=null;
+            compatibilityIssue=prerequisites=null;
             if(catalog==null)return null;
+            if(StableFeeds.Enabled) {
+                try {
+                    var client=target=="client"?null:StableFeeds.Installed(Destination("client"),"client",
+                        app=="client" || File.Exists(Remember));
+                    var server=target=="server"?null:StableFeeds.Installed(Destination("server"),"server",
+                        app=="server" || File.Exists(Remember));
+                    var head=catalog.components[target];
+                    var need=StableFeeds.Requires(head,target,client,server);
+                    var selected=StableFeeds.Resolve(catalog,target,client,server);
+                    if(need!=null) {
+                        prerequisites=head.version+T("  需要先更新  ","  の前に更新してください  ","  requires  ")+need;
+                        if(selected==null)compatibilityIssue=prerequisites;
+                    }
+                    return selected;
+                } catch(Exception ex) {compatibilityIssue=ErrorMessage(ex);return null;}
+            }
             bool match=target=="rvc-hybrid" && catalog.hybridReleases!=null;
             if(match) {
                 try {clientRelease=ClientRelease();}
@@ -416,6 +449,13 @@ namespace VoiceChanger {
             return item;
         }
         string ReleaseNotes(Item item) {
+            if(StableFeeds.Enabled) {
+                var lines=new List<string>();
+                if(feedStatus!=null)lines.Add(feedStatus);
+                if(prerequisites!=null)lines.Add(prerequisites);
+                if(catalog!=null && prerequisites==null)lines.Add(catalog.notes.Replace("\r\n","\n").Replace("\n","\r\n"));
+                return String.Join("\r\n",lines);
+            }
             if(catalog==null)return "";
             if(Target=="rvc-hybrid" && catalog.hybridReleases!=null) {
                 if(item==null)return compatibilityIssue??"";
@@ -439,7 +479,7 @@ namespace VoiceChanger {
             var item=Available(id);
             notes.Text=ReleaseNotes(item);
             download.Enabled=check.Enabled && (!onlineCatalog || (item!=null && item.url!=""));
-            save.Enabled=!busy && readyId==id && ready!=null;
+            save.Enabled=!busy && readyId==id && ready!=null && item!=null && item.sha256==readyHash;
             apply.Enabled=save.Enabled && readyDir!=null;
             newerInstalled=false;
             string installed=T("未安装","未導入","Not installed");
@@ -450,7 +490,8 @@ namespace VoiceChanger {
                     else if(File.Exists(Path.Combine(dir,Install.Meta))) {
                         var receipt=Install.Read(dir,id,false);
                         installed=receipt.version;
-                        if(item!=null && receipt.sequence>item.sequence) {
+                        if(item!=null && (receipt.sequence>item.sequence ||
+                           (StableFeeds.Enabled && Catalog.Compare(receipt.version,item.version)>0))) {
                             newerInstalled=true;
                             apply.Enabled=false;
                             if(onlineCatalog)download.Enabled=false;
@@ -460,7 +501,7 @@ namespace VoiceChanger {
                 } else {
                     var engine=InstalledEngine(id);
                     installed=engine??installed;
-                    if(id=="rvc-hybrid" && engine!=null && item!=null && item.minClient!=null &&
+                    if((StableFeeds.Enabled || id=="rvc-hybrid") && engine!=null && item!=null && item.minClient!=null &&
                        Catalog.Compare(engine,item.version)>0) {
                         newerInstalled=true;
                         download.Enabled=false;
@@ -469,12 +510,14 @@ namespace VoiceChanger {
                 info.Text=T("当前  ","現在  ","Current  ")+installed+"\n"+
                     (catalog!=null && !onlineCatalog?T("离线包  ","オフライン  ","Offline  "):T("发布版  ","配布版  ","Available  "))+
                     (item==null?"—":item.version+"  ·  "+(item.size/1048576d).ToString("0.00")+" MiB");
-                detail.Text=compatibilityIssue??(item!=null && id=="rvc-hybrid" && item.minClient!=null?
+                detail.Text=compatibilityIssue??(StableFeeds.Enabled && item!=null?
+                    "Client ≥ "+item.minClient+"    /    Server ≥ "+item.minServer:
+                    item!=null && id=="rvc-hybrid" && item.minClient!=null?
                     (clientRelease==null?T("未核实本机 Client","Client 未確認","Client unverified"):"Client "+clientRelease)+
                     "    ·    Hybrid "+item.version+"    /    Client ≥ "+item.minClient:dir);
             } catch(Exception ex){
                 detail.Text=ErrorMessage(ex);info.Text=T("需要修复","修復が必要","Repair required");
-                if(ex is AlphaMigrationException)apply.Enabled=false;
+                if(ex is AlphaMigrationException || StableFeeds.Enabled)apply.Enabled=download.Enabled=false;
             }
         }
         void Migrate() {
@@ -510,10 +553,34 @@ namespace VoiceChanger {
         }
         Network Settings() {return new Network{mode=new[]{"system","direct","proxy"}[route.SelectedIndex],proxy=proxy.Text.Trim()};}
         void ClearCatalog() {
+            snapshots.Clear();feedStatus=null;
             catalog=null;raw=null;ready=null;onlineCatalog=false;
             notes.Clear();progress.Value=0;
         }
+        void SelectPublisher() {
+            var publisher=StableFeeds.Owner(Target);
+            StableFeeds.Snapshot snapshot;
+            feedStatus=null;
+            if(!snapshots.TryGetValue(publisher,out snapshot)) {
+                catalog=null;raw=null;
+                return;
+            }
+            catalog=snapshot.Index;raw=snapshot.Bytes;
+            if(snapshot.Error!=null)feedStatus=(catalog==null?
+                T("无法检查更新","確認できません","Check failed"):
+                T("连接失败，使用已验证的缓存","接続できないため検証済みの一覧を使用","Offline, using verified cache"))+
+                " · "+publisher+" · "+snapshot.Error;
+        }
         void SaveCatalog(byte[] bytes,bool online) {
+            if(StableFeeds.Enabled) {
+                var publisher=StableFeeds.Owner(Target);
+                var signed=StableFeeds.Accept(root,publisher,bytes);
+                ClearCatalog();
+                snapshots[publisher]=new StableFeeds.Snapshot{Index=signed,Bytes=bytes};
+                onlineCatalog=online;
+                SelectPublisher();RefreshState();
+                return;
+            }
             var index=Catalog.Parse(bytes);
             if(online && Feed==Catalog.Stable && Catalog.HasChannels && index.components.Values.Any(x=>x.version.Contains("-")))
                 throw new InvalidDataException(T("Stable 清单含预览版，已拒绝。","プレビュー版を含む Stable の一覧は使えません。","Rejected a Stable catalog containing prereleases."));
@@ -557,23 +624,46 @@ namespace VoiceChanger {
                 string feed=Feed;
                 var network=Settings();
                 var token=cancel.Token;
+                if(StableFeeds.Enabled) {
+                    var publishers=StableFeeds.Publishers;
+                    var results=await Task.WhenAll(publishers.Select(p=>StableFeeds.Inspect(root,p,network,token)));
+                    token.ThrowIfCancellationRequested();
+                    for(int i=0;i<publishers.Length;i++)snapshots.Add(publishers[i],results[i]);
+                    onlineCatalog=true;
+                    SelectPublisher();RefreshState();
+                    return;
+                }
                 await Task.Run(()=>Catalog.Fetch(feed,data,2097152,network,token,n=>{}),token);
                 cancel.Token.ThrowIfCancellationRequested();
                 SaveCatalog(data.ToArray(),true);
             }
         }
         void ShowAvailability() {
+            if(feedStatus!=null){Status(feedStatus,catalog==null);return;}
+            if(StableFeeds.Enabled && catalog==null){
+                Status(T("请检查更新或导入离线包","更新の確認または ZIP を読み込んでください","Check for updates or import a ZIP."));
+                return;
+            }
             if(catalog==null)return;
             if(newerInstalled){Status(DowngradeMessage());return;}
             var item=Available(Target);
+            if(prerequisites!=null){Status(prerequisites);return;}
             bool current=false;
             try {
                 if(item!=null && (Target==app || Target==peer) && File.Exists(Path.Combine(Destination(Target),Install.Meta))) {
                     var installed=Install.Read(Destination(Target),Target,false);
                     current=installed.sequence==item.sequence;
                 }
-                if(item!=null && Target!=app && Target!=peer)
-                    current=InstalledEngine(Target)==item.version;
+                if(item!=null && Target!=app && Target!=peer) {
+                    var record=InstalledEngineRecord(Target);
+                    current=record!=null && record.version==item.version;
+                    if(StableFeeds.Enabled && current && record.sha256!=item.sha256) {
+                        Status(T("版本号相同，安装包不同。请检查引擎配置后决定是否下载。",
+                                 "同じバージョンの別パッケージです。取得前に構成を確認してください。",
+                                 "Same version, different package. Check the engine configuration before downloading."));
+                        return;
+                    }
+                }
             } catch(Exception ex) {Status(ErrorMessage(ex),true);return;}
             Status(item==null?(compatibilityIssue??T("此组件尚未发布","配布なし","Component unavailable")):
                 current?T("当前已是最新版本","最新バージョンです","Already up to date"):
@@ -588,16 +678,22 @@ namespace VoiceChanger {
             if(!onlineCatalog || Available(Target)==null)await Inspect();
             if(newerInstalled)throw new IOException(DowngradeMessage());
             var item=Available(Target);
+            if(item==null && feedStatus!=null)throw new IOException(feedStatus);
             if(compatibilityIssue!=null)throw new IOException(compatibilityIssue);
             if(item==null || item.url=="")throw new IOException(T("没有可下载的版本","取得できるバージョンがありません","No downloadable version"));
             progress.Value=0;
             var warning=Catalog.Key.unsignedAlpha ? T("Alpha 未签名，请确认来源。","Alpha は未署名です。配布元を確認してください。","Unsigned Alpha. Verify the source.")+"\n" : "";
-            if(Target=="rvc-hybrid" && item.minClient!=null)
+            if(StableFeeds.Enabled)
+                warning+="Client ≥ "+item.minClient+"    /    Server ≥ "+item.minServer+"\n";
+            else if(Target=="rvc-hybrid" && item.minClient!=null)
                 warning+=(clientRelease==null?T("未核实本机 Client","Client 未確認","Client unverified"):"Client "+clientRelease)+"    /    Client ≥ "+item.minClient+"\n";
             if(!Confirm(warning+item.name+"   "+item.version+"\n"+item.url+"\n"+item.size+" bytes\nSHA-256  "+item.sha256+
                "\n"+ReleaseNotes(item)+"\n"+T("下载后需手动应用。更新程序前请先退出目标应用。","取得後、対象のアプリを終了して手動で適用してください。","Apply separately after closing the target app."))) {
                 Status(T("未下载","取得しませんでした","Download skipped"));return;
             }
+            await DownloadPackage(item);
+        });}
+        async Task DownloadPackage(Item item) {
             var path=Install.Child(root,".desktop/cache/"+item.sha256+".zip");
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var token=cancel.Token;
@@ -607,7 +703,7 @@ namespace VoiceChanger {
             token.ThrowIfCancellationRequested();
             if(!cached) {
                 var tmp=path+".part";
-                Install.Plain(tmp);Install.Plain(tmp+".tag");
+                Install.Plain(tmp);Install.Plain(tmp+".tag");Install.Plain(path+".lock");
                 using(File.Open(path+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)) {
                     using(var file=File.Open(tmp,FileMode.OpenOrCreate,FileAccess.Write,FileShare.None)) {
                         string message=T("正在下载","ダウンロード中","Downloading");
@@ -633,24 +729,34 @@ namespace VoiceChanger {
                 }
             }
             await Prepare(path);
-        });}
+        }
         void Import() {
-            using(var dialog=new OpenFileDialog{Filter="ZIP + desktop.json|*.zip"}) {
+            using(var dialog=new OpenFileDialog{Filter=StableFeeds.Enabled?"ZIP + manifest.json|*.zip":"ZIP + desktop.json|*.zip"}) {
                 if(dialog.ShowDialog(this)!=DialogResult.OK)return;
-                var file=Program.Local(dialog.FileName);
-                var bytes=Catalog.Manifest(Path.Combine(Path.GetDirectoryName(file),"desktop.json"));
-                var index=Catalog.Parse(bytes);
-                Run(async delegate {
-                    var it=Catalog.Resolve(index,Target,Target=="rvc-hybrid" && index.hybridReleases!=null?ClientRelease():null,false);
-                    if(it==null)throw new InvalidDataException("No compatible package");
-                    var token=cancel.Token;
-                    Verifying();
-                    await Task.Run(()=>Catalog.Verify(file,it),token);
-                    token.ThrowIfCancellationRequested();
+                ImportFile(Program.Local(dialog.FileName));
+            }
+        }
+        void ImportFile(string file) {
+            var dir=Path.GetDirectoryName(file);
+            var named=Install.Child(dir,StableFeeds.Owner(Target)+".json");
+            var bytes=Catalog.Manifest(StableFeeds.Enabled && File.Exists(named)?named:
+                Install.Child(dir,StableFeeds.Enabled?"manifest.json":"desktop.json"));
+            Run(async delegate {
+                if(StableFeeds.Enabled) {
                     SaveCatalog(bytes,false);
                     await Prepare(file);
-                },true);
-            }
+                    return;
+                }
+                var index=Catalog.Parse(bytes);
+                var it=Catalog.Resolve(index,Target,Target=="rvc-hybrid" && index.hybridReleases!=null?ClientRelease():null,false);
+                if(it==null)throw new InvalidDataException("No compatible package");
+                var token=cancel.Token;
+                Verifying();
+                await Task.Run(()=>Catalog.Verify(file,it),token);
+                token.ThrowIfCancellationRequested();
+                SaveCatalog(bytes,false);
+                await Prepare(file);
+            },true);
         }
         void SaveZip() {
             if(Target!=readyId || ready==null)return;
@@ -659,7 +765,7 @@ namespace VoiceChanger {
                 string dir=Program.Local(dialog.SelectedPath);
                 var item=Available(Target);
                 var zip=Install.Child(dir,item.name);
-                var index=Install.Child(dir,"desktop.json");
+                var index=Install.Child(dir,StableFeeds.Enabled?"manifest.json":"desktop.json");
                 var bytes=raw;
                 var archive=ready;
                 Run(async delegate {
@@ -690,7 +796,16 @@ namespace VoiceChanger {
             var token=cancel.Token;
             await Task.Run(()=>Catalog.Verify(file,item),token);
             token.ThrowIfCancellationRequested();
+            if(StableFeeds.Enabled) {
+                StableFeeds.Accept(root,StableFeeds.Owner(Target),raw);
+                if(Available(Target)!=item)throw new IOException("Compatibility changed. Select the package again.");
+            }
             if(Target=="vcc" || Target=="rvc-official" || Target=="rvc-hybrid") {
+                if(StableFeeds.Enabled) {
+                    var installed=InstalledEngine(Target);
+                    if(installed!=null && Catalog.Compare(installed,item.version)>0)
+                        throw new IOException(DowngradeMessage());
+                }
                 var folder=Destination(Target);
                 var dest=await Task.Run(()=>{
                     Directory.CreateDirectory(folder);
@@ -702,6 +817,7 @@ namespace VoiceChanger {
                     Catalog.Verify(output,item);
                     return output;
                 },token);
+                ready=dest;readyId=Target;readyDir=null;readyHash=item.sha256;
                 Status(T("引擎包已就绪，请在服务端组件页选择此文件并安装。","サーバーのコンポーネント画面でこのファイルを選択してください。","Choose this file on the Server components page to install.")+"\n"+dest);
                 return;
             }
@@ -724,11 +840,12 @@ namespace VoiceChanger {
         bool Confirm(string message) {
             return MessageBox.Show(this,message,Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)==DialogResult.OK;
         }
-        static void RunHelper(string dir,string id,string index,string file) {
+        static void RunHelper(string dir,string id,string index,string file,string peerDir=null) {
             var helper=Program.Helper(dir);
             var folder=Path.GetDirectoryName(helper);
             var args="--action "+(file==null?"recover":"apply")+" --app "+id+" --root \""+dir+"\"";
             if(file!=null)args+=" --index \""+index+"\" --archive \""+file+"\"";
+            if(peerDir!=null)args+=" --peer \""+peerDir+"\"";
             using(var p=Process.Start(new ProcessStartInfo(helper,args){WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true})) {
                 string message=p.StandardError.ReadToEnd().Trim();
                 p.WaitForExit();
@@ -739,15 +856,24 @@ namespace VoiceChanger {
             var id=Target;
             if(id!=readyId || ready==null || readyDir==null)return;
             var dir=readyDir;
-            var latest=Catalog.Parse(Catalog.Manifest(Install.Child(root,".desktop/last-index.json")));
-            if(latest.components[id].sequence!=catalog.components[id].sequence || latest.components[id].sha256!=readyHash)
-                throw new InvalidDataException("The available version changed. Select the package again.");
+            string peerDir=null;
+            if(StableFeeds.Enabled) {
+                StableFeeds.Accept(root,StableFeeds.Owner(id),raw);
+                var selected=Available(id);
+                if(selected==null || selected.sha256!=readyHash)
+                    throw new InvalidDataException("Compatibility changed. Select the package again.");
+                peerDir=Destination(id=="server"?"client":"server");
+            } else {
+                var latest=Catalog.Parse(Catalog.Manifest(Install.Child(root,".desktop/last-index.json")));
+                if(latest.components[id].sequence!=catalog.components[id].sequence || latest.components[id].sha256!=readyHash)
+                    throw new InvalidDataException("The available version changed. Select the package again.");
+            }
             if(SourcePath(dir,id))return;
             if(!Confirm(T("应用到以下目录？","次の場所に適用しますか？","Apply to this folder?")+"\n"+dir))return;
             Run(async delegate{
                 Status(T("正在应用更新，请稍候…","更新を適用しています…","Applying update…"));
                 cancel.Dispose();cancel=null;stop.Enabled=false;
-                await Task.Run(()=>RunHelper(dir,id,readyIndex,ready));
+                await Task.Run(()=>RunHelper(dir,id,readyIndex,ready,peerDir));
                 ready=null;
                 if(id==peer && !String.Equals(dir,PeerPath(),StringComparison.OrdinalIgnoreCase))
                     Install.Text(Remember,Path.Combine(dir,Install.Exe(id)));

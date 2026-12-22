@@ -239,13 +239,14 @@ def _recommend_hybrid():
                 and count.value > 0):
             device, major, tcc = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
             name = ctypes.create_string_buffer(256)
-            if (not driver.cuDeviceGet(ctypes.byref(device), 0)
-                    and not driver.cuDeviceGetName(name, len(name), device)
-                    and b"RTX" in name.value.upper().split()
-                    and not driver.cuDeviceGetAttribute(ctypes.byref(major), 75, device)
-                    and major.value >= 8
-                    and not driver.cuDeviceGetAttribute(ctypes.byref(tcc), 35, device) and not tcc.value):
-                return "torch-rtx-cuda"
+            for ordinal in range(count.value):
+                if (not driver.cuDeviceGet(ctypes.byref(device), ordinal)
+                        and not driver.cuDeviceGetName(name, len(name), device)
+                        and b"RTX" in name.value.upper().split()
+                        and not driver.cuDeviceGetAttribute(ctypes.byref(major), 75, device)
+                        and major.value >= 8
+                        and not driver.cuDeviceGetAttribute(ctypes.byref(tcc), 35, device) and not tcc.value):
+                    return "torch-rtx-cuda"
             return "torch-cuda"
     except (OSError, AttributeError):
         pass

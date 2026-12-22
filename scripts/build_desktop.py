@@ -99,6 +99,23 @@ def _local_key():
     return serialization.load_der_private_key(_protect("Unprotect", vault.read_bytes()), password=None)
 
 
+def load_release_key(path, *, verify):
+    path = Path(path).resolve(strict=True)
+    if path.is_relative_to(ROOT):
+        raise ValueError("Keep the release signing key outside the repository")
+    if path.suffix == ".dpapi":
+        key = serialization.load_der_private_key(_protect("Unprotect", path.read_bytes()), password=None)
+    else:
+        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 3072:
+        raise ValueError("Use an RSA release key of at least 3072 bits")
+    if verify:
+        public = serialization.load_pem_public_key(Path(__file__).with_name("release-public.pem").read_bytes())
+        if public.public_numbers() != key.public_key().public_numbers():
+            raise ValueError("Release signing key does not match the pinned public key")
+    return key
+
+
 def settings():
     path = os.environ.get("VC_DESKTOP_SIGNING_KEY")
     alpha = os.environ.get("VC_DESKTOP_UNSIGNED_ALPHA", "")
@@ -110,19 +127,7 @@ def settings():
         return _local_key(), "", "", "0.0.0-local", int(datetime.now(timezone.utc).timestamp()*1000)
     key = None
     if path:
-        path = Path(path).resolve(strict=True)
-        if path.is_relative_to(ROOT):
-            raise ValueError("Keep the release signing key outside the repository")
-        if path.suffix == ".dpapi":
-            key = serialization.load_der_private_key(_protect("Unprotect", path.read_bytes()), password=None)
-        else:
-            key = serialization.load_pem_private_key(path.read_bytes(), password=None)
-        if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 3072:
-            raise ValueError("Use an RSA release key of at least 3072 bits")
-        if os.environ.get("VC_DESKTOP_VERIFY") == "1":
-            public = serialization.load_pem_public_key(Path(__file__).with_name("release-public.pem").read_bytes())
-            if public.public_numbers() != key.public_key().public_numbers():
-                raise ValueError("Release signing key does not match the pinned public key")
+        key = load_release_key(path, verify=os.environ.get("VC_DESKTOP_VERIFY") == "1")
     feed = os.environ["VC_DESKTOP_FEED"]
     assets = os.environ["VC_DESKTOP_ASSETS"].rstrip("/") + "/"
     for url in (feed, assets):
@@ -179,12 +184,12 @@ def compile_verifier(folder, public_key, feed, version="0.0.0-local"):
                     "/r:System.IO.Compression.dll", "/r:System.Web.Extensions.dll",
                     "/r:System.Net.Http.dll", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll",
                     str(metadata),
-                    *[str(SOURCE / name) for name in ("Catalog.cs", "Install.cs", "Migration.cs", "Center.cs", "Presentation.cs")]],
+                    *[str(SOURCE / name) for name in ("Catalog.cs", "Stable.cs", "Install.cs", "Migration.cs", "Center.cs", "Presentation.cs")]],
                    check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     return binary
 
 
-def wrap(path, app, center, version, sequence, key, published_at):
+def wrap(path, app, center, version, sequence, key, published_at, *, minimums=None):
     tmp = path.with_suffix(".partial")
     files = {}
     with zipfile.ZipFile(path) as source, zipfile.ZipFile(tmp, "x", zipfile.ZIP_DEFLATED) as out:
@@ -204,7 +209,7 @@ def wrap(path, app, center, version, sequence, key, published_at):
         files[CENTER] = sha(center)
         out.writestr(".desktop/app.lock", b"")
         out.writestr("desktop-app.json", signed(dict(app=app, version=version, sequence=sequence,
-                                                      protocol=1, files=files, publishedAt=published_at), key))
+                                                      protocol=1, files=files, publishedAt=published_at, **(minimums or {})), key))
     with zipfile.ZipFile(tmp) as z:
         if z.testzip() or len(set(z.namelist())) != len(z.namelist()):
             raise ValueError("Invalid desktop archive")
@@ -339,6 +344,20 @@ def frozen_vcc(path, key):
     return previous_catalog(path, key)["components"]["vcc"]
 
 
+START = ('@echo off\r\nsetlocal\r\n'
+         'start "" /D "%~dp0Server" "%~dp0Server\\VoiceChangerServer.exe"\r\n'
+         'start "" /D "%~dp0Client" "%~dp0Client\\VoiceChangerNative.exe" --local-server\r\n')
+
+
+def combine(target, apps):
+    with zipfile.ZipFile(target, "x", zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr("Start.bat", START)
+        for app, path in apps.items():
+            with zipfile.ZipFile(path) as package:
+                for item in package.infolist():
+                    bundle.writestr(app.title() + "/" + item.filename, package.read(item))
+
+
 def assemble(output, *, combined=False, offline=False, config=None, local_center=None, catalog_only=False):
     key, feed, assets, version, sequence = config or settings()
     notes = os.environ.get("VC_DESKTOP_NOTES", "").strip() if feed else ""
@@ -409,14 +428,7 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
             path.rename(target)
             files.append(target)
     if combined:
-        with zipfile.ZipFile(output / bundle_name, "x", zipfile.ZIP_DEFLATED) as bundle:
-            bundle.writestr("Start.bat", '@echo off\r\nsetlocal\r\n'
-                            'start "" /D "%~dp0Server" "%~dp0Server\\VoiceChangerServer.exe"\r\n'
-                            'start "" /D "%~dp0Client" "%~dp0Client\\VoiceChangerNative.exe" --local-server\r\n')
-            for app, name in app_names.items():
-                with zipfile.ZipFile(output / name) as package:
-                    for item in package.infolist():
-                        bundle.writestr(app.title() + "/" + item.filename, package.read(item))
+        combine(output / bundle_name, {app: output / name for app, name in app_names.items()})
     if not offline:
         for engine, profile in ENGINE_PROFILES.items():
             paths = list(output.glob(f"{engine}-engine-*-windows-x64-{profile}.zip"))

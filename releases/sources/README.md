@@ -28,22 +28,40 @@ Build.bat -Tag v1.0.0-rc.2
 
 後者の 2 通りは末尾に `-DryRun` を付けてリビジョンだけ確認できます。作業中のソースや設定を切り替えず、一時フォルダでコンパイルし、結果を `dist/snapshot-windows-*/` に保存します。配布時のソースから作るローカル版です。現在のビルド環境を使い、配布用の署名鍵は使いません。生成日時、署名やバイナリのハッシュは配布物と異なります。元の ZIP が必要なら [Releases](https://github.com/yomihime/voice-changer/releases) から入手できます。
 
-## リリースを保守する
+## 正式版を配布する
 
-1. Client と Hybrid の採用コミットを主リポジトリに記録し、クリーンな状態で通常の `Release.bat ... --build` を実行します。ビルド前後で各リビジョンと作業ツリーを確認し、出力ディレクトリの隣に `*.sources.json` を残します。
-2. `Release.bat ... --verify <出力先> --stage <新しいフォルダ>` で配布内容と記録を照合します。主リポジトリの配布用フォルダに `source-manifest.json` とそのハッシュを含む SHA256SUMS が入ります。Hybrid 単独更新ではデスクトップ版の記録を変更しません。
-3. 検証後に下記のコマンドで不足しているタグを確認します。`--apply` を付けた場合だけ各リポジトリにローカルタグを作ります。既存のタグは移動しません。タグのプッシュと公開は別の操作です。
+初回は Client と Hybrid の採用コミットを主リポジトリに記録し、Hybrid の VERSION と必要なバージョンを確認してから、クリーンな環境でまとめてビルドします。署名鍵はリポジトリの外に置きます。以下は 1.0.0 の例です。これらの操作で公開やブランチの変更は行われません。
 
 ```bat
-.venv\Scripts\python.exe -B scripts\source_manifest.py tags <source-manifest.json>
-.venv\Scripts\python.exe -B scripts\source_manifest.py tags <source-manifest.json> --apply
+Release.bat stable all --version 1.0.0 --build dist\first --notes "初回リリース"
+Release.bat stable all --version 1.0.0 --verify dist\first --stage dist\stage
+.venv\Scripts\python.exe -B scripts\source_manifest.py tags dist\first\voice-changer\source-manifest.json
 ```
 
-4. 公開したら各リポジトリのタグと主リポジトリの origin/updates を取得します。次のコマンドで、公開済みの更新一覧に基づきこのフォルダに未収録のバージョンを追加し、再照合できます。追加した JSON は次のドキュメント更新でコミットしてください。
+各リポジトリのタグとコミットを確認します。最後のコマンドに `--apply` を付けると、不足しているローカルタグだけを作成します。既存のタグは移動しません。
+
+| 配布先 | 既定ブランチ | 管理するもの |
+| --- | --- | --- |
+| voice-changer | master | Server、VCC、RVC Official、初回展開用の Desktop |
+| voice-changer-client | main | Client |
+| voice-changer-hybrid | main | Hybrid |
+
+各リポジトリの `vX.Y.Z` フォルダーの中身を該当する Release に配置し、取得と検証ができてから、同じ署名済み `manifest.json` を既定ブランチの `releases/windows-x64/stable.json` に反映します。連番はリポジトリごとに独立しています。公開後に三つのタグを取得し、次の手順で組み合わせを保存します。`history` に渡すのはステージング前のビルド先です。
 
 ```bat
-.venv\Scripts\python.exe -B scripts\source_manifest.py history
+.venv\Scripts\python.exe -B scripts\source_manifest.py history dist\first
 .venv\Scripts\python.exe -B scripts\source_manifest.py check
 ```
 
-Alpha 1 は既知の SHA-256、Beta 1 以降は署名を確認します。過去の記録は公開タグの Git サブモジュール参照と更新一覧から復元したものです。公開時の未コミット変更やツールチェーンまでは復元できません。
+追加された `v*.json` と `catalogs/` の対応するスナップショットを一緒に保存します。過去の Alpha 1 は既知の SHA-256、Beta 以降は署名を使って照合します。確認に旧配布用ブランチや以前の ZIP は不要です。
+
+### 単体で更新する
+
+前回の配布先から対象リポジトリの `releases/windows-x64/stable.json` を取り、`--baseline` の下にリポジトリ名から始まるパスで保存します。対象が Hybrid の場合は `hybrid/VERSION` を先に更新してください。例では Server 1.1.0 以上で使える版を追加します。
+
+```bat
+Release.bat stable hybrid --baseline dist\stage --min-server 1.1.0 --build dist\engine --notes "Hybrid 更新"
+Release.bat stable hybrid --baseline dist\stage --min-server 1.1.0 --verify dist\engine --stage dist\next
+```
+
+アプリ単体では `stable client --version X.Y.Z` または `stable server --version X.Y.Z` を指定します。表示されたコミットに配布タグを付け、対象の一覧だけを更新します。前回の正式版がある場合は、必ず最新の署名済み一覧を基準にしてください。単体更新で既存の Desktop のソース記録を書き換える必要はありません。

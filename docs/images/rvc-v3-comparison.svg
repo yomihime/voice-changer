@@ -1,123 +1,93 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="610" viewBox="0 0 1180 610" role="img" aria-labelledby="title desc">
-  <title id="title">RVC v2 streaming on RTX 5090 D v2 · 200 ms blocks</title>
-  <desc id="desc">Higher scores and lower memory and time are better. Bars start at zero. Hybrid Ultra Quality A PyTorch CUDA. Voice 89.02, Performance 161.31, VRAM 1522, Time per block 15.34. Hybrid Quality E TensorRT-RTX. Voice 89.39, Performance 197.58, VRAM 1334, Time per block 7.58. Hybrid Balanced D TensorRT-RTX. Voice 88.44, Performance 207.80, VRAM 1296, Time per block 6.37. Hybrid Performance F TensorRT-RTX. Voice 87.30, Performance 210.72, VRAM 1138, Time per block 5.39. Hybrid Performance F PyTorch CUDA. Voice 87.27, Performance 169.72, VRAM 1336, Time per block 11.18. VCClient v3  DirectML. Voice 84.89, Performance 229.46, VRAM 1251, Time per block 14.54. RVC Official  PyTorch CUDA. Voice 84.79, Performance 222.92, VRAM 1344, Time per block 17.98.</desc>
-  <rect x="0" y="0" width="1180" height="610" rx="20" fill="#faf9fe"/>
-  <g font-family="Segoe UI, Arial, sans-serif">
-  <text x="26" y="37" font-size="22" font-weight="600" fill="#22243d">RVC v2  ·  48 kHz</text>
-  <text x="26" y="65" font-size="16" font-weight="400" fill="#525873">200 ms  /  RTX 5090 D v2</text>
-  <text x="305" y="37" font-size="21" font-weight="700" fill="#c44576">Voice ↑</text>
-  <text x="305" y="65" font-size="16" font-weight="400" fill="#525873">Acoustic score / 100</text>
-  <text x="523" y="37" font-size="21" font-weight="700" fill="#6e56ba">Performance ↑</text>
-  <text x="523" y="65" font-size="16" font-weight="400" fill="#525873">Compute score</text>
-  <text x="741" y="37" font-size="21" font-weight="700" fill="#167d81">VRAM ↓</text>
-  <text x="741" y="65" font-size="16" font-weight="400" fill="#525873">Dedicated · MiB</text>
-  <text x="959" y="37" font-size="21" font-weight="700" fill="#236bc0">Time per block ↓</text>
-  <text x="959" y="65" font-size="16" font-weight="400" fill="#525873">Median · ms</text>
-  <rect x="12" y="84" width="1156" height="69" rx="11" fill="#ffffff"/>
-  <text x="26" y="112" font-size="20" font-weight="600" fill="#22243d">Hybrid · Ultra Quality A</text>
-  <text x="26" y="137" font-size="16" font-weight="400" fill="#525873">PyTorch CUDA</text>
-  <text x="305" y="116" font-size="24" font-weight="500" fill="#282c43">89.02</text>
-  <rect x="305" y="129" width="177" height="8" rx="4" fill="#f4e3eb"/>
-  <rect x="305" y="129" width="157.56" height="8" rx="4" fill="#c44576"/>
-  <text x="523" y="116" font-size="24" font-weight="500" fill="#282c43">161.31</text>
-  <rect x="523" y="129" width="177" height="8" rx="4" fill="#ece8fa"/>
-  <rect x="523" y="129" width="114.21" height="8" rx="4" fill="#6e56ba"/>
-  <text x="741" y="116" font-size="24" font-weight="500" fill="#282c43">1522</text>
-  <rect x="741" y="129" width="177" height="8" rx="4" fill="#ddeeed"/>
-  <rect x="741" y="129" width="153.94" height="8" rx="4" fill="#167d81"/>
-  <text x="959" y="116" font-size="24" font-weight="500" fill="#282c43">15.34</text>
-  <rect x="959" y="129" width="177" height="8" rx="4" fill="#e0ecf9"/>
-  <rect x="959" y="129" width="150.82" height="8" rx="4" fill="#236bc0"/>
-  <rect x="12" y="158" width="1156" height="69" rx="11" fill="#f1eefa"/>
-  <rect x="12" y="168" width="4" height="49" rx="2" fill="#8c6fd5"/>
-  <text x="26" y="186" font-size="20" font-weight="600" fill="#22243d">Hybrid · Quality E</text>
-  <text x="26" y="211" font-size="16" font-weight="400" fill="#525873">TensorRT-RTX</text>
-  <text x="305" y="190" font-size="24" font-weight="700" fill="#c44576">89.39</text>
-  <rect x="305" y="203" width="177" height="8" rx="4" fill="#f4e3eb"/>
-  <rect x="305" y="203" width="158.23" height="8" rx="4" fill="#c44576"/>
-  <text x="523" y="190" font-size="24" font-weight="500" fill="#282c43">197.58</text>
-  <rect x="523" y="203" width="177" height="8" rx="4" fill="#ece8fa"/>
-  <rect x="523" y="203" width="139.89" height="8" rx="4" fill="#6e56ba"/>
-  <text x="741" y="190" font-size="24" font-weight="500" fill="#282c43">1334</text>
-  <rect x="741" y="203" width="177" height="8" rx="4" fill="#ddeeed"/>
-  <rect x="741" y="203" width="134.92" height="8" rx="4" fill="#167d81"/>
-  <text x="959" y="190" font-size="24" font-weight="500" fill="#282c43">7.58</text>
-  <rect x="959" y="203" width="177" height="8" rx="4" fill="#e0ecf9"/>
-  <rect x="959" y="203" width="74.49" height="8" rx="4" fill="#236bc0"/>
-  <rect x="12" y="232" width="1156" height="69" rx="11" fill="#ffffff"/>
-  <text x="26" y="260" font-size="20" font-weight="600" fill="#22243d">Hybrid · Balanced D</text>
-  <text x="26" y="285" font-size="16" font-weight="400" fill="#525873">TensorRT-RTX</text>
-  <text x="305" y="264" font-size="24" font-weight="500" fill="#282c43">88.44</text>
-  <rect x="305" y="277" width="177" height="8" rx="4" fill="#f4e3eb"/>
-  <rect x="305" y="277" width="156.54" height="8" rx="4" fill="#c44576"/>
-  <text x="523" y="264" font-size="24" font-weight="500" fill="#282c43">207.80</text>
-  <rect x="523" y="277" width="177" height="8" rx="4" fill="#ece8fa"/>
-  <rect x="523" y="277" width="147.12" height="8" rx="4" fill="#6e56ba"/>
-  <text x="741" y="264" font-size="24" font-weight="500" fill="#282c43">1296</text>
-  <rect x="741" y="277" width="177" height="8" rx="4" fill="#ddeeed"/>
-  <rect x="741" y="277" width="131.08" height="8" rx="4" fill="#167d81"/>
-  <text x="959" y="264" font-size="24" font-weight="500" fill="#282c43">6.37</text>
-  <rect x="959" y="277" width="177" height="8" rx="4" fill="#e0ecf9"/>
-  <rect x="959" y="277" width="62.68" height="8" rx="4" fill="#236bc0"/>
-  <rect x="12" y="306" width="1156" height="69" rx="11" fill="#ffffff"/>
-  <text x="26" y="334" font-size="20" font-weight="600" fill="#22243d">Hybrid · Performance F</text>
-  <text x="26" y="359" font-size="16" font-weight="400" fill="#525873">TensorRT-RTX</text>
-  <text x="305" y="338" font-size="24" font-weight="500" fill="#282c43">87.30</text>
-  <rect x="305" y="351" width="177" height="8" rx="4" fill="#f4e3eb"/>
-  <rect x="305" y="351" width="154.53" height="8" rx="4" fill="#c44576"/>
-  <text x="523" y="338" font-size="24" font-weight="500" fill="#282c43">210.72</text>
-  <rect x="523" y="351" width="177" height="8" rx="4" fill="#ece8fa"/>
-  <rect x="523" y="351" width="149.19" height="8" rx="4" fill="#6e56ba"/>
-  <text x="741" y="338" font-size="24" font-weight="700" fill="#167d81">1138</text>
-  <rect x="741" y="351" width="177" height="8" rx="4" fill="#ddeeed"/>
-  <rect x="741" y="351" width="115.1" height="8" rx="4" fill="#167d81"/>
-  <text x="959" y="338" font-size="24" font-weight="700" fill="#236bc0">5.39</text>
-  <rect x="959" y="351" width="177" height="8" rx="4" fill="#e0ecf9"/>
-  <rect x="959" y="351" width="53.02" height="8" rx="4" fill="#236bc0"/>
-  <rect x="12" y="380" width="1156" height="69" rx="11" fill="#ffffff"/>
-  <text x="26" y="408" font-size="20" font-weight="600" fill="#22243d">Hybrid · Performance F</text>
-  <text x="26" y="433" font-size="16" font-weight="400" fill="#525873">PyTorch CUDA</text>
-  <text x="305" y="412" font-size="24" font-weight="500" fill="#282c43">87.27</text>
-  <rect x="305" y="425" width="177" height="8" rx="4" fill="#f4e3eb"/>
-  <rect x="305" y="425" width="154.46" height="8" rx="4" fill="#c44576"/>
-  <text x="523" y="412" font-size="24" font-weight="500" fill="#282c43">169.72</text>
-  <rect x="523" y="425" width="177" height="8" rx="4" fill="#ece8fa"/>
-  <rect x="523" y="425" width="120.16" height="8" rx="4" fill="#6e56ba"/>
-  <text x="741" y="412" font-size="24" font-weight="500" fill="#282c43">1336</text>
-  <rect x="741" y="425" width="177" height="8" rx="4" fill="#ddeeed"/>
-  <rect x="741" y="425" width="135.13" height="8" rx="4" fill="#167d81"/>
-  <text x="959" y="412" font-size="24" font-weight="500" fill="#282c43">11.18</text>
-  <rect x="959" y="425" width="177" height="8" rx="4" fill="#e0ecf9"/>
-  <rect x="959" y="425" width="109.96" height="8" rx="4" fill="#236bc0"/>
-  <rect x="12" y="454" width="1156" height="69" rx="11" fill="#ffffff"/>
-  <text x="26" y="482" font-size="20" font-weight="600" fill="#22243d">VCClient v3</text>
-  <text x="26" y="507" font-size="16" font-weight="400" fill="#525873">DirectML</text>
-  <text x="305" y="486" font-size="24" font-weight="500" fill="#282c43">84.89</text>
-  <rect x="305" y="499" width="177" height="8" rx="4" fill="#f4e3eb"/>
-  <rect x="305" y="499" width="150.26" height="8" rx="4" fill="#c44576"/>
-  <text x="523" y="486" font-size="24" font-weight="700" fill="#6e56ba">229.46</text>
-  <rect x="523" y="499" width="177" height="8" rx="4" fill="#ece8fa"/>
-  <rect x="523" y="499" width="162.46" height="8" rx="4" fill="#6e56ba"/>
-  <text x="741" y="486" font-size="24" font-weight="500" fill="#282c43">1251</text>
-  <rect x="741" y="499" width="177" height="8" rx="4" fill="#ddeeed"/>
-  <rect x="741" y="499" width="126.53" height="8" rx="4" fill="#167d81"/>
-  <text x="959" y="486" font-size="24" font-weight="500" fill="#282c43">14.54</text>
-  <rect x="959" y="499" width="177" height="8" rx="4" fill="#e0ecf9"/>
-  <rect x="959" y="499" width="142.98" height="8" rx="4" fill="#236bc0"/>
-  <rect x="12" y="528" width="1156" height="69" rx="11" fill="#ffffff"/>
-  <text x="26" y="556" font-size="20" font-weight="600" fill="#22243d">RVC Official</text>
-  <text x="26" y="581" font-size="16" font-weight="400" fill="#525873">PyTorch CUDA</text>
-  <text x="305" y="560" font-size="24" font-weight="500" fill="#282c43">84.79</text>
-  <rect x="305" y="573" width="177" height="8" rx="4" fill="#f4e3eb"/>
-  <rect x="305" y="573" width="150.09" height="8" rx="4" fill="#c44576"/>
-  <text x="523" y="560" font-size="24" font-weight="500" fill="#282c43">222.92</text>
-  <rect x="523" y="573" width="177" height="8" rx="4" fill="#ece8fa"/>
-  <rect x="523" y="573" width="157.82" height="8" rx="4" fill="#6e56ba"/>
-  <text x="741" y="560" font-size="24" font-weight="500" fill="#282c43">1344</text>
-  <rect x="741" y="573" width="177" height="8" rx="4" fill="#ddeeed"/>
-  <rect x="741" y="573" width="135.94" height="8" rx="4" fill="#167d81"/>
-  <text x="959" y="560" font-size="24" font-weight="500" fill="#282c43">17.98</text>
-  <rect x="959" y="573" width="177" height="8" rx="4" fill="#e0ecf9"/>
-  <rect x="959" y="573" width="176.82" height="8" rx="4" fill="#236bc0"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="457" viewBox="0 0 1080 457" role="img" aria-labelledby="title desc">
+<title id="title">RVC v2   /   RTX 5090 D v2 · 48 kHz   ·   200 ms   /   3 s   /   80 ms</title>
+<desc id="desc">P50 / P95 per block. Hybrid E TensorRT-RTX: 7.58 / 9.68 ms, voice 89.39, performance 197.58, 1334 MiB. Hybrid D TensorRT-RTX: 6.37 / 8.84 ms, voice 88.44, performance 207.80, 1296 MiB. Hybrid F TensorRT-RTX: 5.39 / 7.28 ms, voice 87.30, performance 210.72, 1138 MiB. VCClient v3 DirectML: 14.54 / 17.50 ms, voice 84.89, performance 229.46, 1251 MiB. RVC Official PyTorch: 17.98 / 21.66 ms, voice 84.79, performance 222.92, 1344 MiB.</desc>
+<g font-family="Segoe UI, Arial, sans-serif">
+<rect x="0" y="0" width="1080" height="457" rx="20" fill="#fbf9fc"/>
+<rect x="21" y="19" width="6" height="29" rx="3" fill="#b12464"/>
+<text x="41" y="42" font-size="26" font-weight="700" text-anchor="start" fill="#252438">RVC v2   /   RTX 5090 D v2</text>
+<text x="1051" y="41" font-size="20" font-weight="500" text-anchor="end" fill="#585b75">48 kHz   ·   200 ms   /   3 s   /   80 ms</text>
+<rect x="24" y="65" width="1032" height="1" rx="0" fill="#dddce6"/>
+<text x="30" y="103" font-size="17" font-weight="700" text-anchor="start" fill="#585b75">ENGINE</text>
+<text x="260" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">0</text>
+<text x="380" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">10</text>
+<text x="500" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">20</text>
+<text x="560" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">25</text>
+<text x="640" y="103" font-size="18" font-weight="600" text-anchor="middle" fill="#252438">P50 / P95  (ms)</text>
+<text x="790" y="103" font-size="19" font-weight="600" text-anchor="end" fill="#252438">Voice ↑</text>
+<text x="917" y="103" font-size="19" font-weight="600" text-anchor="end" fill="#252438">Perf. ↑</text>
+<text x="1050" y="103" font-size="18" font-weight="600" text-anchor="end" fill="#252438">VRAM (MiB)</text>
+<rect x="13" y="124" width="1054" height="61" rx="10" fill="#fbe5ee"/>
+<text x="30" y="150" font-size="22" font-weight="700" text-anchor="start" fill="#b12464">Hybrid E</text>
+<text x="30" y="173" font-size="17" font-weight="400" text-anchor="start" fill="#585b75">TensorRT-RTX</text>
+<rect x="260" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="380" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="500" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="560" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="260" y="145" width="116.12" height="19" rx="4" fill="#eb9dbc"/>
+<rect x="260" y="145" width="90.9" height="19" rx="4" fill="#b12464"/>
+<text x="631" y="162" font-size="21" font-weight="700" text-anchor="end" fill="#b12464">7.58</text>
+<text x="640" y="161" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
+<text x="649" y="161" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">9.68</text>
+<text x="790" y="162" font-size="22" font-weight="600" text-anchor="end" fill="#252438">89.39</text>
+<text x="917" y="162" font-size="22" font-weight="600" text-anchor="end" fill="#252438">197.58</text>
+<text x="1049" y="162" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,334</text>
+<text x="30" y="213" font-size="22" font-weight="700" text-anchor="start" fill="#252438">Hybrid D</text>
+<text x="30" y="236" font-size="17" font-weight="400" text-anchor="start" fill="#585b75">TensorRT-RTX</text>
+<rect x="260" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="380" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="500" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="560" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="260" y="208" width="106.1" height="19" rx="4" fill="#bab9df"/>
+<rect x="260" y="208" width="76.5" height="19" rx="4" fill="#565597"/>
+<text x="631" y="225" font-size="21" font-weight="700" text-anchor="end" fill="#565597">6.37</text>
+<text x="640" y="224" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
+<text x="649" y="224" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">8.84</text>
+<text x="790" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">88.44</text>
+<text x="917" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">207.80</text>
+<text x="1049" y="225" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,296</text>
+<rect x="13" y="250" width="1054" height="61" rx="10" fill="#f1eff7"/>
+<text x="30" y="276" font-size="22" font-weight="700" text-anchor="start" fill="#252438">Hybrid F</text>
+<text x="30" y="299" font-size="17" font-weight="400" text-anchor="start" fill="#585b75">TensorRT-RTX</text>
+<rect x="260" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="380" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="500" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="560" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="260" y="271" width="87.4" height="19" rx="4" fill="#bab9df"/>
+<rect x="260" y="271" width="64.7" height="19" rx="4" fill="#565597"/>
+<text x="631" y="288" font-size="21" font-weight="700" text-anchor="end" fill="#565597">5.39</text>
+<text x="640" y="287" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
+<text x="649" y="287" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">7.28</text>
+<text x="790" y="288" font-size="22" font-weight="600" text-anchor="end" fill="#252438">87.30</text>
+<text x="917" y="288" font-size="22" font-weight="600" text-anchor="end" fill="#252438">210.72</text>
+<text x="1049" y="288" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,138</text>
+<text x="30" y="339" font-size="22" font-weight="700" text-anchor="start" fill="#252438">VCClient v3</text>
+<text x="30" y="362" font-size="17" font-weight="400" text-anchor="start" fill="#585b75">DirectML</text>
+<rect x="260" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="380" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="500" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="560" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="260" y="334" width="209.97" height="19" rx="4" fill="#97d2c9"/>
+<rect x="260" y="334" width="174.48" height="19" rx="4" fill="#107269"/>
+<text x="631" y="351" font-size="21" font-weight="700" text-anchor="end" fill="#107269">14.54</text>
+<text x="640" y="350" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
+<text x="649" y="350" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">17.50</text>
+<text x="790" y="351" font-size="22" font-weight="600" text-anchor="end" fill="#252438">84.89</text>
+<text x="917" y="351" font-size="22" font-weight="600" text-anchor="end" fill="#252438">229.46</text>
+<text x="1049" y="351" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,251</text>
+<rect x="13" y="376" width="1054" height="61" rx="10" fill="#f1eff7"/>
+<text x="30" y="402" font-size="22" font-weight="700" text-anchor="start" fill="#252438">RVC Official</text>
+<text x="30" y="425" font-size="17" font-weight="400" text-anchor="start" fill="#585b75">PyTorch</text>
+<rect x="260" y="384" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="380" y="384" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="500" y="384" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="560" y="384" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="260" y="397" width="259.87" height="19" rx="4" fill="#97d2c9"/>
+<rect x="260" y="397" width="215.78" height="19" rx="4" fill="#107269"/>
+<text x="631" y="414" font-size="21" font-weight="700" text-anchor="end" fill="#107269">17.98</text>
+<text x="640" y="413" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
+<text x="649" y="413" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">21.66</text>
+<text x="790" y="414" font-size="22" font-weight="600" text-anchor="end" fill="#252438">84.79</text>
+<text x="917" y="414" font-size="22" font-weight="600" text-anchor="end" fill="#252438">222.92</text>
+<text x="1049" y="414" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,344</text>
+</g>
 </svg>

@@ -232,7 +232,11 @@ class Gateway:
                     or headers.getlist("x-vcc-generation") != [str(self.worker.generation)]):
                 return error("instance_mismatch", 409)
             hints = headers.getlist("x-vcc-preset")
-            if len(hints) != 1 or not re.fullmatch(r"[0-9]{1,3}:[a-f0-9]{32}:cuda-all(?:-[edf])?:[0-9]{1,3}:[0-9]{1,6}:[0-9]{1,5}", hints[0]):
+            # Only bounded single-card hints. Worker checks exact preset and policy.
+            route = (r"(?:cuda-all(?:-[edfg])?|mix-g(?P<card>[0-9]|1[0-5])[ae]-"
+                     r"g(?P=card)[afg]-g(?P=card)[ad](?:-q[aedfg])?)")
+            if len(hints) != 1 or not re.fullmatch(
+                    r"[0-9]{1,3}:[a-f0-9]{32}:" + route + r":[0-9]{1,3}:[0-9]{1,6}:[0-9]{1,5}", hints[0]):
                 return error("invalid_setting", 400)
             if session.busy or self.shared.lanes:
                 return error("session_busy", 409)
