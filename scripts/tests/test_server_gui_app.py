@@ -271,21 +271,24 @@ class ServerUiTests(unittest.TestCase):
 
         def choose(dialog):
             boxes = dialog.widget.findChildren(gui.CheckBox)
-            self.assertEqual(len(boxes), 4)
-            torch, gpu, ov, cpu = boxes
+            self.assertEqual(len(boxes), 5)
+            torch, rtx, gpu, ov, cpu = boxes
             self.assertTrue(torch.isChecked())
+            rtx.click()
             torch.click()
+            self.assertFalse(rtx.isChecked())
             self.assertFalse(dialog.yesButton.isEnabled())
             cpu.click()
             torch.click()
             self.assertFalse(cpu.isChecked())
             self.assertTrue(gpu.isChecked())
             ov.click()
+            rtx.click()
             return True
 
         with patch.object(gui.MessageBox, "exec", choose):
             plan = {"hybrid_variants": list(gui.HYBRID_COMPONENTS), "variant": "torch-cuda"}
-            self.assertEqual(window._choose_hybrid_runtime(plan), "torch-all")
+            self.assertEqual(window._choose_hybrid_runtime(plan), "torch-rtx-all")
         service.install.assert_not_called()
 
     def test_hybrid_profiles_only_apply_while_stopped_and_active(self):

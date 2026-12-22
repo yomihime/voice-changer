@@ -11,9 +11,19 @@ RVC v2 and Beatrice V2 rc.0 use shared model slots. Incompatible models remain v
 <a id="runtime"></a>
 ## Which runtime suits your voice?
 
-1. **Set up Server.** For a standard RVC v2 PTH voice on a compatible NVIDIA GPU, PyTorch CUDA is enough. Add ONNX Runtime or OpenVINO for ONNX voices or a custom embedder.
-2. **Choose Compute → Runtime → Auto in Client.** With the standard embedder, CUDA Graph enabled and all stages on one compatible GPU, Auto prefers PyTorch for PTH. Hybrid makes an ONNX copy only when needed and keeps your original.
+1. In Server, select **TensorRT-RTX** and **PyTorch CUDA**, then confirm the download. Both are preselected on compatible RTX GPUs (Ampere or newer, Windows WDDM). Add ONNX Runtime or OpenVINO for ONNX voices or a custom embedder.
+2. Choose Auto with Ultra Quality A, Quality E, Balanced D or Performance F in Client. Hybrid prioritizes TensorRT-RTX for standard 48 kHz RVC v2 PTH voices with F0, the default embedder, CUDA Graph enabled and pitch batching off. The first run converts and compiles a copy, keeping your PTH. Later runs reuse the cache. If preparation fails, Hybrid falls back to PyTorch CUDA. Select PyTorch CUDA manually to run the original PTH directly.
 3. **Curious how they sound?** Pick a runtime and confirm. It applies to your next live session or file conversion. If your choice is unavailable, Client asks you to pick again. Try Auto or [check the available options](faq.en.md#runtime).
+
+## Switching back to a favorite voice
+
+Filter the Client model list by the original **PTH** or **ONNX** file. Automatically converted copies share the original slot, number and cover.
+
+For TensorRT-RTX, stop the service and open **Inference → Preset cache** in Server. Your choices are saved and applied on the next start.
+
+- **VRAM** keeps one spare graph for 30 seconds by default. Even “Keep previous” releases it when VRAM runs low.
+- **Prewarm** lets an idle engine prepare a preset when a local, exclusive client connects or confirms a selection. This works with Auto and presets A, E, D and F. Starting immediately or compiling for the first time can still take a while.
+- **Disk and system RAM** store compiled data. Disk is on by default and survives restarts. RAM caching is off by default. Its limit is adjustable from 256 MiB to 64 GiB and defaults to 2 GiB. Stopping the service frees this memory. Running a graph still requires VRAM.
 
 <a id="beatrice"></a>
 ## Beatrice ONNX
@@ -21,6 +31,12 @@ RVC v2 and Beatrice V2 rc.0 use shared model slots. Incompatible models remain v
 With Hybrid 1.15.0 or later, import the original ZIP in Client and use exclusive mode. The ZIP is retained so you can change speakers and block sizes (80, 160 or 200 ms). Compatible exported ONNX models keep the speaker and block size chosen at export.
 
 OpenVINO CPU is preferred. To use integrated graphics, install OpenVINO, allow OpenVINO GPU for all three stages in Server and start the service. Select your GPU by name in Client. First compilation can take tens of seconds. ONNX CPU and CUDA are also available. Beatrice settings are saved separately from RVC settings.
+
+## How much history should the index cover?
+
+Choose an RVC voice with an index file and open **Inference → Index scope** in Client. The default, **Use preset**, searches the full decoder history on A, the most recent 42 frames on E and D, or 16 frames on F and G. Each frame spans about 20 ms. Longer blocks automatically extend the range to cover the join.
+
+A shorter range reduces the number of lookups. If the voice sounds different, try **Full history** and compare. With Index mix at 0%, all settings skip retrieval.
 
 ## RVC and latency
 

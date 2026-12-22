@@ -52,6 +52,31 @@ class ProfileTests(unittest.TestCase):
         with patch.dict(os.environ, {flag: "0"}):
             self.assertFalse(enabled())
 
+    def test_rtx_caches_are_independent_and_local_to_the_selected_engine(self):
+        (self.plugin / "hybrid").mkdir()
+        (self.plugin / "hybrid/policy.py").touch()
+        self.receipt(profile="torch-rtx-all", version="1.19.0-rc.1")
+        self.enterContext(patch.object(offline, "worker_python", return_value=self.data / "python.exe"))
+        path = self.data / ".runtime/server-gui/settings.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(dict(hybridPolicy=dict(policy="333", cacheDisk=False, cacheRam=True,
+                                                        cacheVram="keep", cacheRamMiB=4096, cacheVramSeconds=90, predict=False))))
+        with patch.dict(os.environ, {}, clear=True):
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual(env["VC_HYBRID_RTX_DISK"], "0")
+            self.assertEqual(env["VC_HYBRID_RTX_RAM"], "1")
+            self.assertEqual(env["VC_HYBRID_RTX_VRAM"], "keep")
+            self.assertEqual(env["VC_HYBRID_RTX_RAM_MIB"], "4096")
+            self.assertEqual(env["VC_HYBRID_RTX_VRAM_SECONDS"], "90")
+            with patch.dict(os.environ, VC_HYBRID_RTX_RAM_MIB="70000", VC_HYBRID_RTX_VRAM_SECONDS="-5"):
+                self.assertNotIn("VC_HYBRID_RTX_RAM_MIB", vcctl._env(self.data, self.plugin))
+                self.assertNotIn("VC_HYBRID_RTX_VRAM_SECONDS", vcctl._env(self.data, self.plugin))
+            self.assertEqual(env["VC_HYBRID_PREDICT"], "0")
+            os.environ.update(VC_HYBRID_RTX_VRAM="off", VC_HYBRID_RTX_RAM="0")
+            self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_RTX_VRAM"], "off")
+            self.assertNotIn("VC_HYBRID_RTX_RAM", vcctl._env(self.data, self.plugin, checking=True))
+            self.assertNotIn("VC_HYBRID_RTX_VRAM", vcctl._env(self.data))
+
     def test_stream_research_flags_only_reach_hybrid_inference(self):
         (self.plugin / "hybrid").mkdir()
         (self.plugin / "hybrid/policy.py").touch()

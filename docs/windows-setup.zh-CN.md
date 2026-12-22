@@ -21,7 +21,7 @@
 
 | 手里的音色 | 启动服务前准备 |
 | --- | --- |
-| 标准 RVC v2 PTH | 兼容的 NVIDIA 显卡选 PyTorch CUDA。直接读取原文件，无需另装转换器。 |
+| 标准 RVC v2 PTH | 兼容的 NVIDIA 显卡选 PyTorch CUDA。直接读取原文件，无需另装转换器。兼容的 RTX 可以同时安装 [TensorRT-RTX](hybrid.zh-CN.md#runtime)。 |
 | 兼容的 RVC v2 ONNX | 选 ONNX Runtime 或 OpenVINO，无需转换器。 |
 | [Beatrice V2 rc.0 ZIP](hybrid.zh-CN.md#beatrice) | 安装 OpenVINO，先试试 CPU。 |
 

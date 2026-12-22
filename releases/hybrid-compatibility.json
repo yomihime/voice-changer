@@ -1,0 +1,46 @@
+[
+  {
+    "name": "rvc-hybrid-engine-1.16.0-windows-x64-cpu.zip",
+    "protocol": 1,
+    "publishedAt": 1797503855,
+    "sequence": 3,
+    "sha256": "c18a6cd086ad7d311c5ba102c141056e7b252ea1798ca07957ed07ae22b8ff5e",
+    "size": 433876,
+    "url": "https://github.com/yomihime/voice-changer/releases/download/v0.2.0-beta/rvc-hybrid-engine-1.16.0-windows-x64-cpu.zip",
+    "version": "1.16.0",
+    "minClient": "0.2.0-beta"
+  },
+  {
+    "name": "rvc-hybrid-engine-1.17.0-windows-x64-cpu.zip",
+    "protocol": 1,
+    "publishedAt": 1797569682,
+    "sequence": 5,
+    "sha256": "c8b73c988b4a5b814c8615f9eb1dac5055a6c17a5d4100f62089a99f7b430ca6",
+    "size": 440917,
+    "url": "https://github.com/yomihime/voice-changer-hybrid/releases/download/v1.17.0/rvc-hybrid-engine-1.17.0-windows-x64-cpu.zip",
+    "version": "1.17.0",
+    "minClient": "0.4.0-beta"
+  },
+  {
+    "name": "rvc-hybrid-engine-1.18.0-rc.1-windows-x64-cpu.zip",
+    "protocol": 1,
+    "publishedAt": 1797693658,
+    "sequence": 6,
+    "sha256": "30a3139c46f0133608f9b7d6fea41cc10522aee99baa8334bf9cad762c04fec6",
+    "size": 453768,
+    "url": "https://github.com/yomihime/voice-changer-hybrid/releases/download/v1.18.0-rc.1/rvc-hybrid-engine-1.18.0-rc.1-windows-x64-cpu.zip",
+    "version": "1.18.0-rc.1",
+    "minClient": "1.0.0-rc.1"
+  },
+  {
+    "name": "rvc-hybrid-engine-1.18.0-rc.2-windows-x64-cpu.zip",
+    "protocol": 1,
+    "publishedAt": 1797752768,
+    "sequence": 7,
+    "sha256": "3910fdc7482c88823f93e72ae4226be657eca7577b5ac1519be00dfd09a26632",
+    "size": 457288,
+    "url": "https://github.com/yomihime/voice-changer-hybrid/releases/download/v1.18.0-rc.2/rvc-hybrid-engine-1.18.0-rc.2-windows-x64-cpu.zip",
+    "version": "1.18.0-rc.2",
+    "minClient": "1.0.0-rc.2"
+  }
+]

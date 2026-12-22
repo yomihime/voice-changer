@@ -38,6 +38,7 @@ MESSAGES = {
         "未導入の構成は選択できません。次の画面でダウンロード量を確認できます。",
         "Routes that need missing components will be unavailable. Review the download size next."),
     "查看下载量": ("サイズを確認", "Review size"),
+    "免配对已开启，内网设备可查看模型和调整推理设置。": ("ペアリングなしで LAN からモデルの参照や設定変更ができます。", "No pairing required. LAN clients can view models and change inference settings."),
     "局域网 HTTPS": ("LAN HTTPS", "LAN HTTPS"),
     "局域网配对": ("LAN ペアリング", "LAN pairing"),
     "仅在可信网络开启。其他设备需验证证书并使用配对码。": (

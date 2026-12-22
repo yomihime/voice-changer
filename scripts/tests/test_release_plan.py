@@ -1,14 +1,25 @@
 """Release planning uses only test keys and synthetic component metadata."""
+import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
-from scripts import build_desktop as desktop, release
+from scripts import build_desktop as desktop, build_native_server as native, build_offline, release
 
 
 class PlanTests(unittest.TestCase):
+    def test_signed_release_history_seed(self):
+        rows = desktop.historical_hybrids()
+        latest = {k: v for k, v in rows[-1].items() if k != "minClient"}
+        prior = {"components": {"rvc-hybrid": latest}}
+        self.assertEqual(desktop.hybrid_history(prior), rows)
+        self.assertEqual(rows[0]["minClient"], "0.2.0-beta")
+        desktop.validate_history(dict(prior, hybridReleases=rows))
+
     @classmethod
     def setUpClass(cls):
         cls.key = desktop.rsa.generate_private_key(public_exponent=65537, key_size=3072)
@@ -56,12 +67,85 @@ class PlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "downgrade"):
             release.plan("0.3.0-beta", self.index, "1.15.0")
 
+    def test_vcc_upgrade_requires_a_desktop_and_legacy_catalog(self):
+        for version in ("hybrid", release.BETA1):
+            with self.assertRaisesRegex(ValueError, "desktop release"):
+                release.plan(version, self.index, "1.19.0-rc.1", vcc_v3=True)
+        prior = release.read_signed(self.index)
+        item = prior["components"]["vcc"]
+        name = "vcc-engine-3.0.0-windows-x64-cuda.zip"
+        item.update(version="3.0.0", name=name, url="https://example.invalid/" + name)
+        self.index.write_bytes(desktop.signed(prior, self.key))
+        with self.assertRaisesRegex(ValueError, "VCC 1.x"):
+            release.plan("1.0.0-rc.3", self.index, "1.19.0-rc.1", vcc_v3=True)
+        self.assertEqual(release.plan("1.0.0-rc.3", self.index, "1.19.0-rc.1").inherited["vcc"], item)
+
+    def test_combined_desktop_vcc_and_hybrid_release(self):
+        p = release.plan("1.0.0-rc.3", self.index, build_offline.HYBRID_VERSION, sequence=8, vcc_v3=True)
+        self.assertEqual(set(p.inherited), {"rvc-official"})
+        folder = self.index.parent / "build"
+        with patch.dict(os.environ, VC_DESKTOP_SIGNING_KEY="test.dpapi"):
+            env = p.environment("Combined upgrade")
+        self.assertEqual(env["VC_VCC_RELEASE"], "v3")
+        self.assertEqual(env["VC_BUILD_HYBRID"], "1")
+        config = self.key, p.feed, p.assets, p.version, p.sequence
+        center = self.index.parent / "center"
+        center.write_bytes(desktop.trust_config(self.key.public_key(), p.feed))
+
+        # Exercise lightweight package selection with stand-ins for the native binaries.
+        def compile_stub(command, *, cwd, check):
+            (Path(cwd) / "rvcn.dll").write_bytes(b"test")
+
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(sys, "prefix", str(desktop.ROOT / ".venv")), \
+                patch.object(sys, "base_prefix", str(desktop.ROOT / ".runtime/python/local")), \
+                patch.object(build_offline.sysconfig, "get_platform", return_value="win-amd64"), \
+                patch.object(sys, "version", build_offline.manage.VERSIONS["python"]), \
+                patch.object(sys, "argv", ["build_offline.py", "lightweight", str(folder)]), \
+                patch.object(build_offline.subprocess, "run", side_effect=compile_stub), \
+                patch.object(native, "archive", return_value=""), \
+                patch.object(desktop, "compile_center", return_value=center):
+            build_offline.main()
+            self.assertEqual({f.name for f in folder.glob("*.zip")}, {build_offline.PLUGIN, build_offline.HYBRID})
+            with zipfile.ZipFile(folder / desktop.APP["server"], "x") as z:
+                for file in ("Native-Notices.txt", "LICENSE", "LICENSE-NOTICE", "scripts/converter_env.py",
+                             "scripts/windows-converter-wheels.json"):
+                    z.writestr(file, b"test")
+            with zipfile.ZipFile(folder / desktop.APP["client"], "x") as z:
+                for file in ("LICENSE", "THIRD-PARTY-NOTICES.txt"):
+                    z.writestr("licenses/VoiceChangerNative/" + file, b"test")
+            with patch.dict(os.environ, VC_VCC_RELEASE=""):
+                with self.assertRaisesRegex(ValueError, "Publish VCC once"):
+                    desktop.assemble(folder, combined=True, config=config)
+            desktop.assemble(folder, combined=True, config=config)
+
+        dest = self.index.parent / "stage"
+        with patch.object(release, "source_receipt", return_value={"schema": 1}):
+            release.stage(folder, p, dest)
+        main = dest / "voice-changer" / ("v" + p.version)
+        external = dest / "voice-changer-hybrid" / ("v" + p.hybrid)
+        apps = {desktop.release_zip(name, p.version) for name in (*desktop.APP.values(), desktop.BUNDLE)}
+        self.assertEqual({f.name for f in main.iterdir()}, apps | {
+            desktop.INDEX, "SHA256SUMS", "source-manifest.json", build_offline.PLUGIN})
+        self.assertEqual({f.name for f in external.iterdir()}, {desktop.INDEX, "SHA256SUMS", build_offline.HYBRID})
+        signed = release.read_signed(dest / "updates/preview/windows-x64/desktop.json")
+        self.assertEqual(signed["sequence"], 8)
+        items = signed["components"]
+        self.assertEqual(items["vcc"]["version"], "3.0.0")
+        self.assertEqual(items["vcc"]["url"], p.assets + build_offline.PLUGIN)
+        self.assertEqual(items["rvc-official"], p.inherited["rvc-official"])
+        self.assertEqual(items["rvc-hybrid"]["url"], desktop.hybrid_assets(p.hybrid) + build_offline.HYBRID)
+        with self.assertRaisesRegex(ValueError, "Release directory differs"):
+            release.verify(folder, release.plan(p.version, p.previous, p.hybrid, sequence=8))
+        (folder / build_offline.OFFICIAL).touch()
+        with self.assertRaisesRegex(ValueError, "Release directory differs"):
+            release.verify(folder, p)
+
     def test_prerelease_order(self):
         versions = ["1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0-rc.1", "1.0.0"]
         self.assertEqual(sorted(reversed(versions), key=release.version_order), versions)
 
     def test_hybrid_only_does_not_rebuild_apps_or_publish_to_desktop(self):
-        from scripts import build_offline
         with self.assertRaisesRegex(ValueError, "already published"):
             release.plan("hybrid", self.index, "1.16.0")
         p = release.plan("hybrid", self.index, "1.17.0", sequence=8)
@@ -82,6 +166,9 @@ class PlanTests(unittest.TestCase):
         self.assertEqual((dest / "voice-changer-hybrid/v1.17.0" / name).read_bytes(), (folder / name).read_bytes())
         signed = release.read_signed(dest / "updates/preview/windows-x64/desktop.json")
         self.assertEqual(signed["sequence"], 8)
+        self.assertEqual([row["version"] for row in signed["hybridReleases"]], ["1.16.0", "1.17.0"])
+        self.assertEqual(signed["hybridReleases"][-1]["minClient"],
+                         json.loads((desktop.ROOT/"hybrid/worker.json").read_bytes())["min_client_version"])
         self.assertEqual(signed["components"]["rvc-hybrid"]["url"], desktop.hybrid_assets(p.hybrid) + name)
         for k, row in p.inherited.items():
             self.assertEqual(signed["components"][k], row)

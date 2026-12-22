@@ -21,7 +21,7 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 | Engine | When to use it |
 | --- | --- |
 | **Hybrid** | Start here for RVC v2, Beatrice V2 rc.0 or shared RVC sessions over LAN. |
-| **VCC Legacy** | Keep the familiar sound and RVC controls of the original VCC. |
+| **VCC v3** | Use VCC v3 with a standard RVC v2 PTH and RMVPE. Unsupported combinations use the previous pipeline. |
 | **RVC Official** | Compare the same voice using the upstream RVC implementation. |
 
 [Prepare models](windows-setup.en.md) · [Compare quality and speed](development/voice-score.en.md) · [Backups](faq.en.md)
@@ -30,10 +30,14 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 
 Stop conversion and recording, then [back up your settings, models and recordings](faq.en.md#backup).
 
-- **Beta or RC**　Update Client and Server separately. Stop the service before applying the Server update. Update Hybrid separately in Components.
+- **Beta or RC**　Update Client and Server separately. Stop the service before applying the Server update. Update your engine separately in Components. RC 3 offers Hybrid 1.19.0-rc.1 and VCC 3.0.0. RVC Official stays at 1.2.0.
 - **Alpha**　Extract to a fresh folder and migrate settings and models before the first launch.
 
 ## Update or roll back an engine
+
+Hybrid updates independently. The updater finds the newest release on your channel that supports your installed Client. It shows the minimum Client version before you confirm the download. On a Server-only PC, check that requirement against the remote Client.
+
+The bottom of Client shows compilation, transfers and warmup. “RVC 2/3” means two stages have loaded and the third is being prepared. You can keep working during background preparation.
 
 In Server, open Components and choose the engine download action. Check the source and version, download the ZIP, stop the service and install it. Updating another installed engine keeps your current selection. Choose Roll back and select an engine to restore its previous installation and settings. Models are retained.
 

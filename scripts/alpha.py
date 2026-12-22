@@ -83,7 +83,10 @@ def verify_archives(folder, catalog, version, assets_url, feed, public_key, inhe
                     with offline._source(path) as engine:
                         engine.inspect()
                         engine.verify()
-                        require(engine.manifest["engine"] == key and engine.manifest["version"] == item["version"], key)
+                        manifest = engine.manifest
+                        require(manifest.get("kind") == "engine" and manifest["engine"] == key
+                                and manifest["version"] == item["version"] and not manifest["wheels"]
+                                and manifest["profile"] == desktop.ENGINE_PROFILES[key], key)
                     continue
                 record = json.loads(package.read("desktop-app.json"))
                 if public_key is not None:

@@ -26,7 +26,15 @@ class StorageTest(unittest.TestCase):
 
     def install(self, revision):
         runtime = archive(self.root / "runtime.zip", split("runtime", revision=revision))
-        engine = archive(self.root / "engine.zip", split(version=revision + ".0.0", revision=revision))
+        files = {}
+        if revision == "3":
+            files = {
+                "third_party/rvcn/LICENSE": b"test",
+                "third_party/rvcn/third_party/DirectX-Headers/LICENSE": b"test",
+                **{"server/voice_changer/RVC/backend/" + name: b"fixture"
+                   for name in ("native.py", "rvcn.py", "rvcn.dll")},
+            }
+        engine = archive(self.root / "engine.zip", split(version=revision + ".0.0", revision=revision, files=files))
         plan = offline.plan(self.data, engine, runtime=runtime)
         offline.apply(self.data, plan, lambda _: None)
         return offline._state(self.data)["current"]

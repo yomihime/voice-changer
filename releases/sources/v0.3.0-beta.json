@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "repositories": {
+    "voice-changer": {
+      "branch": "master",
+      "commit": "634079b7aeadd8275a45516adc6553780162edab",
+      "tag": "v0.3.0-beta"
+    },
+    "voice-changer-client": {
+      "branch": "main",
+      "commit": "80e653cf43382104cfaafdfc53ed6364fe2d0ef7",
+      "tag": "v0.3.0-beta"
+    },
+    "voice-changer-hybrid": {
+      "branch": "main",
+      "commit": "764567f724f69dd0f78340203c7169d09418b3fd",
+      "tag": "v1.16.0"
+    }
+  },
+  "catalog": {
+    "sequence": 4,
+    "sha256": "037fdf6609132925dd647aed91db9acc92a14ce54b997d68d3baadd5e95422d5",
+    "engines": {
+      "vcc": {
+        "version": "1.2.0",
+        "sha256": "ae085f9f18efc07cfad85e8933e36a5774384a5ccb2cb2254603faf9b4df549d",
+        "url": "https://github.com/yomihime/voice-changer/releases/download/v0.1.0-alpha.1/vcc-engine-1.2.0-windows-x64-cuda.zip"
+      },
+      "rvc-official": {
+        "version": "1.2.0",
+        "sha256": "bf200ee4af926f712ad2a1e2c5210dd17356f883f1a79d2f4a55afb46754abe9",
+        "url": "https://github.com/yomihime/voice-changer/releases/download/v0.1.0-alpha.1/rvc-official-engine-1.2.0-windows-x64-cuda.zip"
+      },
+      "rvc-hybrid": {
+        "version": "1.16.0",
+        "sha256": "c18a6cd086ad7d311c5ba102c141056e7b252ea1798ca07957ed07ae22b8ff5e",
+        "url": "https://github.com/yomihime/voice-changer/releases/download/v0.2.0-beta/rvc-hybrid-engine-1.16.0-windows-x64-cpu.zip"
+      }
+    }
+  }
+}

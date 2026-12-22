@@ -69,6 +69,30 @@ With five streams submitted together and the next set sent as soon as all five r
 
 To reproduce this comparison, set `VC_HYBRID_A_UNFOLD=1` for A or `VC_HYBRID_GROUPED=1` for D, F and G before starting the Worker.
 
+## Trimming convolution history on TensorRT-RTX
+
+How much of the preceding waveform does each layer need to produce the next block? Kernel widths and spacing determine that input range, or receptive field. Quality E keeps 240 ms of history for the first residual stage and 180 ms for each of the other three. Pitch and phase calculations stay intact. The envelope and crossfade still have all the samples they need. Unrecognized layouts skip progressive trimming.
+
+We tested two 48 kHz RVC v2 models with Hybrid 1.19.0-rc.1 on TensorRT-RTX 1.8.2.18 and an RTX 5090 D v2. We alternated two passes per setting with 200 ms blocks, 3 s of context, an 80 ms crossfade, no pitch shift and no index. Median time per block fell from **7.02 to 6.20 ms and 7.52 to 6.74 ms**. The two voice scores stayed at 89.39 and 87.74 to two decimal places. Small waveform differences remain.
+
+Estimated decoder work fell from 36.21 to 24.83 GMAC per block. Total estimated compute fell from 0.620 to 0.506 TFLOP per second of audio. These measurements are separate from the PyTorch benchmarks in this article.
+
+With retrieval off, HuBERT features stay on the GPU and expand directly into the decoder input. Streams share the model and keep their own feature buffers. This saved about 1.41 MiB of host–GPU traffic per block in this setup, with identical PCM samples.
+
+## Three TensorRT-RTX presets and their VRAM use
+
+These measurements are separate from the [README benchmarks](../../README.en.md). Quality E, Balanced D and Performance F took **5.88, 4.96 and 4.31 ms** per block at the median and used **1,512, 1,468 and 1,306 MiB** of dedicated VRAM. We used an RTX 5090 D v2 with 200 ms blocks, 3 s of history, an 80 ms crossfade and no index.
+
+All three use the same HuBERT graph. D and F use FP16 for decoder convolutions. F also uses FP16 in the middle of the RMVPE U-Net, which accounts for most of the memory savings over D. Phase accumulation and voicing decisions stay in FP32.
+
+Estimated work per block was 50.61 GMAC for E and 43.58 GMAC for VCClient v3. The decoder accounted for 5.74 GMAC of the difference and pitch estimation for 1.15 GMAC. Hybrid generates 600 ms of waveform to leave room for stitching and trims redundant work layer by layer. The v3 window covers 290 ms. We estimated v3 decoder work with Official cropped to matching windows and measured processing time separately.
+
+## Pitch at block boundaries
+
+For 200 ms blocks, D, F and G shorten the RMVPE window from 630 to 310 ms. The 32 frames including the endpoint reduce pitch estimation from about 2.30 to 1.15 GMAC. D keeps the previous estimate for the first 30 ms of the window. F and G blend previous and current estimates 60/40 only where both detect voicing and differ by less than 8%. Newly arrived audio receives no smoothing.
+
+Across both models on PyTorch CUDA, median processing time fell by 0.04–0.14 ms per block. Pitch contour scores changed by −0.004 to +1.43 points and overall acoustic scores by −0.10 to +0.32. Other block sizes and tiers A and E retain their previous windows.
+
 ## CPU and integrated graphics
 
 **On a Core i7-12700K, start with OpenVINO CPU, Quality E and 280 ms blocks.** All 64 blocks also finished on time at 240 ms, but 280 ms leaves more room for other applications.

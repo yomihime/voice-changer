@@ -35,6 +35,9 @@ void checkPeer(const fs::path& base) {
     assert(product::appRelease(dir,"client").version=="1.2.3");
     put(metadataPath,"not-json");
     assert(product::appRelease(dir,"server").version.empty());
+    assert(product::engineName("vcc","3.0.0")=="VCC v3");
+    assert(product::engineName("vcc","1.2.0")=="VCC Legacy");
+    assert(product::engineName("vcc")=="VCC");
     assert(product::device("cuda:1")=="CUDA 1");
     assert(product::device("CUDA X / private user")=="CUDA");
     App client(true,base/"Client"),server(false,base/"Server");

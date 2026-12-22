@@ -1,15 +1,9 @@
 # 既存 Server 用 UI
 
-`client/frontend/` 以外の `client/` は、上流追跡ブランチの
-`d8ef15799470193f7c8176ef471245753a656626` と同じ内容に戻しました。
-`client/demo/` と `client/lib/` の独自 UI、バックエンド選択、F0 設定、
-依存関係・型・ビルド修正は撤回し、fork の `client/desktop/` Electron シェルは撤去しました。
-
-互換 UI は既存の `/info` / `/update_settings` Server 用です。インストールと
-パッケージ作成では、上流の配布済み `client/demo/dist/` を `.runtime/frontend/` に
-コピーします。旧 demo/lib の npm インストールや再ビルドは行いません。
-更新時の以前の出力は `.runtime/frontend-backup-*` に保持します。
-既存の Electron ランタイム、プロファイル、モデルは自動削除しません。
+ブラウザから既存の Server を使う場合は、上流版の配布済み UI とライセンスを
+`client/demo/dist/` に収録しています。セットアップ時に `.runtime/frontend/` にコピーし、
+更新前の出力は `.runtime/frontend-backup-*` に保存します。
+[当時のソース](https://github.com/yomihime/voice-changer/tree/d8ef15799470193f7c8176ef471245753a656626/client)を再ビルドする必要はありません。
 
 Server の Legacy / Official バックエンドと API は維持しますが、上流 UI に
 fork 専用の選択コントロールはありません。

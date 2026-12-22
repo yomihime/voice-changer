@@ -32,6 +32,13 @@ else:
 LOCK = offline.ROOT / offline.LOCK_FILE
 CATALOG = Path(__file__).with_name("windows-cuda-wheels.json")
 HYBRID_CATALOG = Path(__file__).with_name("windows-hybrid-wheels.json")
+# Direct native bindings and runtime from PyPI. Neither metadata sdist is needed.
+RTX_WHEELS = (
+    dict(filename="tensorrt_rtx_cu13_bindings-1.8.2.18-cp312-none-win_amd64.whl", size=825452,
+         sha256="0281834a3f26b9b66ed205468c8a70a0c1c1cb6baa09966208f3dbd6e117133c"),
+    dict(filename="tensorrt_rtx_cu13_libs-1.8.2.18-py3-none-win_amd64.whl", size=85428647,
+         sha256="a098f3b91b182c9b8871d2d1e3f5ca4fb54f886234fa0501126df8958a3108c3"),
+)
 TAGS = set(cpython_tags((3, 12), ["cp312"], ["win_amd64"]))
 TAGS.update(compatible_tags((3, 12), "cp312", ["win_amd64"]))
 ANTLR = ("antlr4-python3-runtime", "4.9.3")
@@ -177,6 +184,13 @@ def _selection(manifest, variant):
     registered = _catalog(pins, catalog, excluded=excluded if variants else None)
     if variants:
         runtimes = offline.HYBRID_RUNTIMES[variant]
+        for wheel in RTX_WHEELS:
+            pin = _pin(wheel["filename"])
+            if variant in offline.HYBRID_RTX_VARIANTS:
+                pins[pin] = {wheel["sha256"]}
+                registered[pin] = wheel
+            else:
+                excluded.add(pin)
         bundled = HYBRID_CATALOG.with_name("windows-hybrid-torch.lock")
         if "torch-cuda" in variants:
             extra = offline_tools.locked_hashes(bundled if bundled.is_file() else offline.ROOT / offline.HYBRID_TORCH_LOCK)
@@ -223,6 +237,15 @@ def _recommend_hybrid():
         if (not driver.cuInit(0) and not driver.cuDriverGetVersion(ctypes.byref(version))
                 and version.value >= 13000 and not driver.cuDeviceGetCount(ctypes.byref(count))
                 and count.value > 0):
+            device, major, tcc = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+            name = ctypes.create_string_buffer(256)
+            if (not driver.cuDeviceGet(ctypes.byref(device), 0)
+                    and not driver.cuDeviceGetName(name, len(name), device)
+                    and b"RTX" in name.value.upper().split()
+                    and not driver.cuDeviceGetAttribute(ctypes.byref(major), 75, device)
+                    and major.value >= 8
+                    and not driver.cuDeviceGetAttribute(ctypes.byref(tcc), 35, device) and not tcc.value):
+                return "torch-rtx-cuda"
             return "torch-cuda"
     except (OSError, AttributeError):
         pass
@@ -245,6 +268,8 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
         raise ValueError("Select a supported variant of a Hybrid 1.3.0 or newer lightweight engine")
     if variants:
         variant = variant or (_recommend_hybrid() if "torch-cuda" in variants else "cpu")
+        if variant not in variants:
+            variant = offline.HYBRID_RTX_VARIANTS.get(variant, variant)
     pins, registered, excluded = _selection(manifest, variant)
     # A lock supplied explicitly by the operator only authorizes additional local files.
     if wheel_lock is not None:

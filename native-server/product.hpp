@@ -71,8 +71,9 @@ inline Release appRelease(const std::filesystem::path& bin,const char* app) {
     if (label.empty()) return {};
     return {label,localDate(doc["publishedAt"])};
 }
-inline std::string engineName(const std::string& id) {
-    if (id=="vcc") return "VCC Legacy";
+inline std::string engineName(const std::string& id,const std::string& installed={}) {
+    if (id=="vcc") return installed.rfind("3.",0)==0?"VCC v3":
+        installed.rfind("1.",0)==0?"VCC Legacy":"VCC";
     if (id=="rvc-official") return "RVC Official";
     if (id=="rvc-hybrid") return "Hybrid";
     return {};

@@ -30,17 +30,14 @@ inline bool App::preparePolicy(HybridLaunch& launch) {
     if (!hasPolicy()) {
         // An old Worker can still run without a policy. Never silently drop
         // restrictions selected for a newer installation.
-        if (savedPolicy.is_null() && inference.settings()==HybridLaunch{}.settings() && content(warmBox).empty())
+        if (savedPolicy.is_null() && inference.settings()==HybridLaunch{}.settings())
             return true;
         return reject(hybridNote());
     }
-    if (!inference.setSlots(content(warmBox)))
-        return reject(tr(L"预热槽位需为 0–499 的整数，最多 4 个，逗号分隔且不重复。",
-                         L"スロットは 0～499 の整数を重複なしで最大 4 個、カンマ区切りで指定してください。",
-                         L"Enter up to four unique slots from 0 to 499, separated by commas."));
+    if (!inference.setSlots(inference.slots))
+        return reject(tr(L"请重新选择预热模型。",L"モデルを選び直してください。",L"Select the models again."));
     launch=packagePolicy();
     if (!launch.launchable()) return reject(invalidPolicy());
-    change(warmBox,inference.slots);
     auto settings=inference.settings();
     if (settings!=savedPolicy && (!savedPolicy.is_null() || settings!=defaultPolicy().settings())) {
         if (!savePreference("hybridPolicy",settings)) {
@@ -52,10 +49,77 @@ inline bool App::preparePolicy(HybridLaunch& launch) {
     return true;
 }
 
+inline Args splitWarmSlots(const Text& slots) {
+    Args result;
+    for (size_t pos=0;pos<slots.size();) {
+        auto end=slots.find(L',',pos);
+        result.push_back(slots.substr(pos,end-pos));
+        if (end==Text::npos) break;
+        pos=end+1;
+    }
+    return result;
+}
+inline Text cacheLimit(int mib) {
+    return mib%1024 ? std::to_wstring(mib)+L" MiB" : std::to_wstring(mib/1024)+L" GiB";
+}
+inline Text cacheDuration(int sec) {
+    return sec%60 ? std::to_wstring(sec)+L" s" : std::to_wstring(sec/60)+L" min";
+}
 inline void App::policyAction(int id) {
+    if (id==WarmPicker && slotPage) {
+        slotPage=false;
+        InvalidateRect(win,nullptr,FALSE);
+        return;
+    }
+    if (id==CachePage && page==Policy && hasCache()) {
+        cachePage=!cachePage;
+        InvalidateRect(win,nullptr,FALSE);
+        return;
+    }
     if (page!=Policy || !canEditPolicy()) return;
     auto available=packagePolicy();
-    if (id>=PermitTorch && id<=PermitOv) {
+    if (id==WarmPicker) {
+        run(tr(L"读取模型列表",L"モデルを読み込み中",L"Reading models"),
+            [c=cli]{return c.call({L"engines",L"slots"});},[this](Json j){
+                if (page!=Policy || cachePage || !get(j,"slots").is_array()) return;
+                slotRows=j["slots"];
+                for (auto& key:splitWarmSlots(inference.slots)) {
+                    if (std::none_of(slotRows.begin(),slotRows.end(),[&](const Json& row){return field(row,"slot")==key;}))
+                        slotRows.push_back({{"slot",utf8(key)},{"name",utf8(tr(L"已移除",L"削除済み",L"Removed"))}});
+                }
+                slotOffset=0;
+                slotPage=true;
+                note(tr(L"选择后点完成。启动服务时保存。",L"選んで完了を押してください。起動時に保存します。",L"Select models and choose Done. Saved on service start."));
+            });
+        return;
+    } else if (slotPage && id==WarmPrev && slotOffset>=6) slotOffset-=6;
+    else if (slotPage && id==WarmNext && slotOffset+6<int(slotRows.size())) slotOffset+=6;
+    else if (slotPage && id==WarmClear) inference.slots.clear();
+    else if (slotPage && id>=WarmFirst && id<=WarmLast) {
+        int n=slotOffset+id-WarmFirst;
+        if (n>=int(slotRows.size())) return;
+        auto selected=splitWarmSlots(inference.slots);
+        auto key=field(slotRows[n],"slot");
+        auto it=std::find(selected.begin(),selected.end(),key);
+        if (it!=selected.end()) selected.erase(it);
+        else if (selected.size()<4 && !field(slotRows[n],"format").empty()) selected.push_back(key);
+        else return;
+        Text joined;
+        for (auto& value:selected) joined+=(joined.empty()?L"":L",")+value;
+        inference.setSlots(joined);
+    } else if (cachePage && hasCache() && (id==CacheSize || id==CacheTime)) {
+        bool size=id==CacheSize;
+        if (size?!available.cacheRam:available.cacheVram!=L"auto") return;
+        int& current=size?inference.cacheRamMiB:inference.cacheVramSeconds;
+        std::vector<int> values=size?std::vector<int>{256,512,1024,2048,4096,8192,16384,32768,65536}:
+                                     std::vector<int>{5,10,15,30,60,120,300,600,1800,3600};
+        Args labels;
+        auto format=size?cacheLimit:cacheDuration;
+        for (int v:values) labels.push_back(format(v));
+        int picked=menu(id,labels,format(current));
+        if (picked<0 || !canEditPolicy()) return;
+        current=values[picked];
+    } else if (id>=PermitTorch && id<=PermitOv) {
         int bit=1<<(id-PermitTorch);
         if (!available.runtimePolicy || !(installedRuntimes()&bit)) return;
         if (available.runtimes==bit) {note(tr(L"请至少保留一种运行时。",L"ランタイムは 1 つ以上必要です。",
@@ -96,6 +160,11 @@ inline void App::policyAction(int id) {
     else if (id==CudaGraph && available.canGraph()) inference.graph=!inference.graph;
     else if (id==PitchBatch && hasPitchBatch() && available.canBatch()) inference.pitchBatch=!inference.pitchBatch;
     else if (id==ShareLoad) inference.metrics=!inference.metrics;
+    else if (cachePage && hasCache() && id==CacheDisk) inference.cacheDisk=!inference.cacheDisk;
+    else if (cachePage && hasCache() && id==CacheRam) inference.cacheRam=!inference.cacheRam;
+    else if (cachePage && hasCache() && id==CachePredict && inference.cacheVram!=L"off") inference.predict=!inference.predict;
+    else if (cachePage && hasCache() && id>=CacheOff && id<=CacheKeep)
+        inference.cacheVram=id==CacheKeep?L"keep":id==CacheOff?L"off":L"auto";
     else return;
     note(tr(L"下次手动启动服务时保存并应用。",L"次の手動起動時に保存して適用します。",
             L"Saved and applied at the next manual start."));
@@ -118,6 +187,73 @@ inline void App::drawPolicy(Surface s,int x,int w) {
         button(id,left,y,span,on?ToggleOn:ToggleOff,edit && enabled,
                label+L"   "+(on?tr(L"开",L"オン",L"On"):tr(L"关",L"オフ",L"Off")),38);
     };
+    const Text cacheTitle=tr(L"推理档位缓存",L"プリセットキャッシュ",L"Preset cache");
+    if (slotPage) {
+        auto selected=splitWarmSlots(inference.slots);
+        s.box(x,84,w,449,p.paper,16,p.line);
+        s.label(x+22,97,w-184,36,tr(L"启动预热模型",L"起動時に読み込むモデル",L"Prewarm models")+L"    "+
+            std::to_wstring(selected.size())+L" / 4",p.ink,19,600);
+        button(WarmPicker,x+w-142,96,120,Primary,true,tr(L"完成",L"完了",L"Done"),36);
+        s.label(x+22,137,w-44,30,tr(L"当前模型自动加载。额外模型会增加启动时间和内存占用。",
+            L"現在のモデルは自動です。追加すると起動時間とメモリ使用量が増えます。",
+            L"The active model loads automatically. Extra models take time and memory."),p.muted,14);
+        if (slotRows.empty()) s.label(x+22,198,w-44,38,tr(L"没有可选的 RVC 模型",L"RVC モデルがありません",L"No RVC models found"),p.muted);
+        for (int i=0;i<6 && slotOffset+i<int(slotRows.size());++i) {
+            auto& row=slotRows[slotOffset+i];
+            auto key=field(row,"slot"),format=field(row,"format");
+            bool on=std::find(selected.begin(),selected.end(),key)!=selected.end();
+            button(WarmFirst+i,x+22,174+i*48,w-44,on?CheckOn:Check,
+                edit && (on || (!format.empty() && selected.size()<4)),L"#"+key+L"     "+field(row,"name")+L"\t\t"+format,40);
+        }
+        button(WarmClear,x+22,474,143,Soft,edit && !selected.empty(),tr(L"清空选择",L"選択を解除",L"Clear all"));
+        button(WarmPrev,x+w-273,474,120,Outline,edit && slotOffset>0,tr(L"上一页",L"前へ",L"Previous"));
+        button(WarmNext,x+w-142,474,120,Outline,edit && slotOffset+6<int(slotRows.size()),tr(L"下一页",L"次へ",L"Next"));
+        return;
+    }
+    if (hasCache() && cachePage) {
+        const bool retain=available.cacheVram!=L"off";
+        s.box(x,84,w,449,p.paper,16,p.line);
+        s.label(x+22,97,w-196,36,cacheTitle+L"   ·   TensorRT-RTX",p.ink,19,600);
+        button(CachePage,x+w-142,96,120,Soft,true,tr(L"返回",L"戻る",L"Back"),36);
+        s.label(x+22,151,112,38,tr(L"显存",L"ビデオメモリ",L"VRAM"),p.ink,16,600);
+        const int col=(w-153)/3;
+        for (int i=0;i<3;++i) {
+            const bool selected=available.cacheVram==(i==0?L"off":i==1?L"auto":L"keep");
+            button(CacheOff+i,x+131+i*col,151,col-4,selected?ToggleOn:ToggleOff,edit,
+                   i==0?tr(L"关闭",L"オフ",L"Off"):i==1?tr(L"自动释放",L"自動解放",L"Auto release"):
+                   tr(L"保留上一档",L"前回を保持",L"Keep previous"),38);
+        }
+        button(CacheTime,x+w-168,194,142,Selector,edit && available.cacheVram==L"auto",cacheDuration(available.cacheVramSeconds),35);
+        s.label(x+22,191,w-203,40,tr(L"只保留一套备用计算图。显存紧张时自动释放。",
+            L"待機中のグラフは 1 件だけです。空き容量が減ると自動で解放します。",
+            L"One spare graph. Released when VRAM runs low."),p.muted,14,400,DT_WORDBREAK);
+        auto row=[&](int id,int top,bool on,bool enabled,const Text& caption,const Text& hint) {
+            s.box(x+22,top,w-44,1,p.line);
+            toggle(id,x+22,top+17,207,on,enabled,caption);
+            s.label(x+248,top+9,w-(id==CacheRam?428:270),54,hint,p.muted,14,400,DT_WORDBREAK);
+        };
+        row(CachePredict,235,available.predict && retain,retain,tr(L"预测预热",L"先読み",L"Prewarm"),
+            retain?tr(L"本机客户端连接或选档时，空闲引擎提前准备。",L"接続時や設定の選択時に、空いているエンジンで準備します。",
+                       L"Prepare on local connect or preset selection while idle."):
+                   tr(L"请先开启显存缓存。",L"ビデオメモリの保持が必要です。",L"Enable VRAM caching first."));
+        row(CacheRam,307,available.cacheRam,true,tr(L"系统内存",L"メインメモリ",L"System RAM"),
+            tr(L"缓存上限，服务停止时释放。",L"上限です。停止時に解放します。",L"Limit. Freed on stop."));
+        button(CacheSize,x+w-168,324,142,Selector,edit && available.cacheRam,cacheLimit(available.cacheRamMiB),38);
+        row(CacheDisk,379,available.cacheDisk,true,tr(L"磁盘",L"ディスク",L"Disk"),
+            tr(L"重启后复用编译结果。关闭不会删除已有文件。",L"再起動後も再利用します。オフにしてもファイルは残ります。",
+               L"Reuse builds after restart. Turning off keeps existing files."));
+        const bool warning=!available.cacheDisk && !available.cacheRam;
+        s.label(x+22,458,w-44,60,warning?tr(L"磁盘和内存均已关闭，切换档位可能重新编译。",L"切り替え時に再コンパイルが発生することがあります。",
+            L"Without disk or RAM caching, switching may require recompilation."):
+            !available.permits(HybridLaunch::Torch) || available.pitchBatch?
+            tr(L"使用兼容的 RTX 路线时生效。请允许 PyTorch 并关闭音高微批处理。",
+               L"対応する RTX 経路用です。PyTorch を許可し、ピッチ一括処理をオフにしてください。",
+               L"Requires a compatible RTX route. Allow PyTorch and disable pitch batching."):
+            edit?tr(L"下次启动服务时保存并应用。",L"次回の起動時に保存して適用します。",L"Saved and applied on the next start."):
+            tr(L"停止服务后可修改。",L"停止後に変更できます。",L"Stop the service to edit."),
+            warning?p.red:p.muted,14,400,DT_WORDBREAK);
+        return;
+    }
     s.box(x,84,w,207,p.paper,16,p.line);
     if (hasRocm()) toggle(AllowRocm,x+w-254,87,232,available.rocm,available.permits(HybridLaunch::Ort),
         tr(L"ROCm · 实验性",L"ROCm · 試験提供",L"ROCm · Experimental"));
@@ -215,10 +351,11 @@ inline void App::drawPolicy(Surface s,int x,int w) {
     toggle(WarmCuda,x+w-339,310,159,available.warmCuda,available.canWarmCuda(),L"cuda-vec");
     toggle(WarmAll,x+w-172,310,150,available.warmAll,available.canWarmAll(),L"cuda-all");
     for (int id:{WarmCpu,WarmCuda,WarmAll}) buttons.at(id).accessiblePrefix=warmTitle+L" ";
-    s.label(x+22,353,w-280,40,tr(L"额外槽位（最多 4 个，逗号分隔）",
-            L"追加スロット（最大 4 個、カンマ区切り）",L"Extra slots (up to 4, comma-separated)"),p.ink,15,500);
-    s.box(x+w-243,353,221,40,p.paper,9,GetFocus()==warmBox?p.accent:p.line);
-    if (showRuntimes) s.label(x+22,395,w-44,26,hint,available.launchable()?p.muted:p.red,14);
+    s.label(x+22,353,w-280,40,tr(L"额外预热模型（最多 4 个）",L"追加モデル（最大 4 件）",L"Extra models (up to 4)"),p.ink,15,500);
+    button(WarmPicker,x+w-243,353,221,Selector,edit,available.slots.empty()?
+        tr(L"选择模型",L"モデルを選択",L"Select models"):L"#"+available.slots,38);
+    if (hasCache()) button(CachePage,x+w-210,395,188,Soft,true,cacheTitle+L"  ›",29);
+    if (showRuntimes) s.label(x+22,395,w-(hasCache()?244:44),26,hint,available.launchable()?p.muted:p.red,14);
     else s.label(x+22,395,w-44,26,
             available.ortCpu?
                 tr(L"ORT 预热使用 ONNX Runtime CPU。预热会增加启动时间和内存占用。",

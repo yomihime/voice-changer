@@ -106,7 +106,7 @@ Windows, Mac(M1), Linux, Google Colab
 
 ## トラブルシュート
 
-[通信編](tutorials/trouble_shoot_communication_ja.md)
+[通信編](https://github.com/yomihime/voice-changer/blob/7c8ea8b7064391587ac445d7f7b8fce4c8b37655/docs/archive/tutorials/trouble_shoot_communication_ja.md)
 
 ## 開発者の署名について
 

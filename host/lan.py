@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+import hashlib
 import ipaddress
 import os
 from pathlib import Path
@@ -43,6 +44,39 @@ def private_ipv4(value):
     return str(ip)
 
 
+def _public(ip):
+    return ip.is_global and not ip.is_multicast
+
+
+def wan_address(value: str) -> str:
+    """Validate an advertised authority without a scheme, port or path."""
+    if not isinstance(value, str) or not value.isascii() or not 1 <= len(value) <= 253:
+        raise ValueError("Expected a DNS name or public IPv4 address")
+    try:
+        ip = ipaddress.IPv4Address(value)
+    except ValueError:
+        labels = value.lower().split(".")
+        if (len(labels) >= 2 and labels[-1] != "localhost" and labels[-1][:1].isalpha()
+                and all(re.fullmatch("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", s) for s in labels)):
+            return value.lower()
+    else:
+        if _public(ip):
+            return str(ip)
+    raise ValueError("Expected a DNS name or public IPv4 address")
+
+
+def listener_address(value, wan_host, https, pairing, device):
+    if wan_host and (not https or not pairing or device):
+        raise ValueError("WAN inference requires HTTPS and pairing, with Server Device disabled")
+    if not pairing and device:
+        raise ValueError("Server Device requires LAN pairing")
+    if not https and pairing:
+        raise ValueError("--lan-http requires --lan-no-pairing")
+    if wan_host and _public(ipaddress.IPv4Address(value)):
+        return str(value)
+    return private_ipv4(value)
+
+
 def allowed_setting(body, device, *, hybrid=False):
     # The native client emits exactly two ASCII fields. Reject duplicate
     # keys, escaping and alternate encodings before the Worker's form parser.
@@ -52,6 +86,8 @@ def allowed_setting(body, device, *, hybrid=False):
     key, value = (field.decode("ascii") for field in match.groups())
     if key == "volumeMode":
         return hybrid and value in ("rms", "sqrt", "off")
+    if key == "indexScope":
+        return hybrid and value in ("auto", "full", "recent", "short")
     if key == "hybridProfile":
         if ":" in value:
             runtime, value = value.split(":", 1)
@@ -91,17 +127,27 @@ def allowed_setting(body, device, *, hybrid=False):
 
 
 class LanGateway:
-    def __init__(self, gateway, ip, port, token, device):
+    def __init__(self, gateway, ip, port, token, device, *, https=True, pairing=True, wan_host=""):
+        self.wan_host = wan_address(wan_host) if wan_host else ""
+        listener_address(ip, self.wan_host, https, pairing, device)
         self.gateway, self.device = gateway, device
         self.ip, self.port = ip, port
+        self.https, self.pairing = https, pairing
+        self.scheme = "https" if https else "http"
+        self.host = self.wan_host or ip
+        # None suspends access. A fresh object marks each anonymous epoch so
+        # a disconnect/re-enable cycle also invalidates in-flight requests.
         self.auth = b"Bearer " + token.encode("ascii") if token else None
+        if not pairing:
+            self.auth = object()
         self.certificate = {}
-        self.authorities = {f"{ip}:{port}"}
-        if port == 443:
-            self.authorities.add(ip)
+        self.authorities = {f"{self.host}:{port}"}
+        if port == (443 if https else 80):
+            self.authorities.add(self.host)
 
     def status(self):
         return dict(ip=self.ip, port=self.port, server_device=self.device, paired=self.auth is not None,
+                    https=self.https, pairing=self.pairing, wan_host=self.wan_host,
                     **self.certificate)
 
     def manage(self, action):
@@ -114,25 +160,37 @@ class LanGateway:
         if action == "disconnect":
             return {}
         if self.auth is None:
-            self.auth = b"Bearer " + secrets.token_hex(32).encode("ascii")
-        return {"pairing_code": f"{self.ip}:{self.port} {self.auth[7:].decode('ascii')}"}
+            self.auth = b"Bearer " + secrets.token_hex(32).encode("ascii") if self.pairing else object()
+        address = f"{self.host}:{self.port}"
+        if self.wan_host or not self.pairing:
+            address = f"{self.scheme}://{address}"
+        if self.pairing:
+            address += " " + self.auth[7:].decode("ascii")
+        return {"pairing_code": address}
+
+    def authorized(self, values):
+        if self.auth is None:
+            return False
+        if not self.pairing:
+            return not values
+        return len(values) == 1 and secrets.compare_digest(self.auth, values[0].encode("latin1"))
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "websocket":
             return await send({"type": "websocket.close", "code": 1008})
         headers = Headers(scope=scope)
-        try:
-            private_ipv4(scope["client"][0])
-        except (TypeError, ValueError):
-            return await error("invalid_peer", 403)(scope, receive, send)
-        if (scope["scheme"] != "https" or len(headers.getlist("host")) != 1
-                or headers["host"] not in self.authorities or "origin" in headers
+        if not self.wan_host:
+            try:
+                private_ipv4(scope["client"][0])
+            except (TypeError, ValueError):
+                return await error("invalid_peer", 403)(scope, receive, send)
+        if (scope["scheme"] != self.scheme or len(headers.getlist("host")) != 1
+                or headers["host"].lower() not in self.authorities or "origin" in headers
                 or "upgrade" in headers or scope["query_string"]):
             return await error("invalid_request", 400)(scope, receive, send)
-        auth = headers.getlist("authorization")
-        credential = self.auth
-        if credential is None or len(auth) != 1 or not secrets.compare_digest(credential, auth[0].encode("latin1")):
+        if not self.authorized(headers.getlist("authorization")):
             return await error("unauthorized", 401)(scope, receive, send)
+        credential = self.auth
         path = scope["path"]
         cover = scope["method"] == "GET" and self.gateway.hybrid and COVER_ROUTE.fullmatch(path)
         if ((not cover and path not in {"GET": GET, "POST": POST}.get(scope["method"], ()))
@@ -223,12 +281,15 @@ def _generate(folder, address):
     from cryptography.hazmat.primitives.asymmetric import rsa
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, str(address))])
+    dns = isinstance(address, str)
+    san = x509.DNSName(address) if dns else x509.IPAddress(address)
+    cn = str(address) if len(str(address)) <= 64 else "VoiceChanger"
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, cn)])
     now = datetime.now(timezone.utc)
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
             .public_key(key.public_key()).serial_number(x509.random_serial_number())
             .not_valid_before(now - timedelta(minutes=5)).not_valid_after(now + timedelta(days=365))
-            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(address)]), critical=False)
+            .add_extension(x509.SubjectAlternativeName([san]), critical=False)
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(x509.ExtendedKeyUsage([x509.ExtendedKeyUsageOID.SERVER_AUTH]), critical=True)
             .sign(key, hashes.SHA256()))
@@ -245,16 +306,23 @@ def _generate(folder, address):
         stage.rename(folder)
 
 
-def tls_context(ip, cert_file, key_file, *, details=None):
+def tls_context(host, cert_file, key_file, *, details=None):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
 
-    address = ipaddress.IPv4Address(ip)
+    try:
+        address = ipaddress.IPv4Address(host)
+        identity = str(address)
+    except ValueError:
+        address = wan_address(host)
+        # DNS labels may contain reserved Windows device names or exceed
+        # the available file path length. Preserve old IP identities.
+        identity = "dns-" + hashlib.sha256(address.encode("ascii")).hexdigest()
     password = None
     if cert_file is None:
         if sys.platform != "win32":
-            raise ValueError("Automatic LAN certificates require Windows. Supply --tls-cert and --tls-key.")
-        folder = Path(os.environ["LOCALAPPDATA"]) / "VoiceChanger" / "LAN" / ip
+            raise ValueError("Automatic certificates require Windows. Supply --tls-cert and --tls-key.")
+        folder = Path(os.environ["LOCALAPPDATA"]) / "VoiceChanger" / "LAN" / identity
         if not folder.exists():
             _generate(folder, address)
         cert_file, key_file = folder / "server.pem", folder / "server.key"
@@ -262,17 +330,26 @@ def tls_context(ip, cert_file, key_file, *, details=None):
     cert = x509.load_pem_x509_certificate(cert_file.read_bytes())
     now = datetime.now(timezone.utc)
     if not cert.not_valid_before_utc <= now < cert.not_valid_after_utc:
-        raise ValueError(f"Certificate not valid now. Replace the LAN certificate: {cert_file}")
+        raise ValueError(f"Certificate not valid now. Replace the certificate: {cert_file}")
     try:
         names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        addresses = names.get_values_for_type(x509.IPAddress)
     except x509.ExtensionNotFound:
-        addresses = []
-    if address not in addresses:
-        raise ValueError("LAN certificate must contain the selected IPv4 address as an IP SAN")
+        raise ValueError("Certificate requires a subject alternative name") from None
+    if isinstance(address, str):
+        patterns = {address}
+        if address.count(".") >= 2:
+            patterns.add("*." + address.split(".", 1)[1])
+        if not any(n.lower() in patterns for n in names.get_values_for_type(x509.DNSName)):
+            raise ValueError("Certificate must match the advertised DNS name in its DNS SAN")
+    elif address not in names.get_values_for_type(x509.IPAddress):
+        raise ValueError("Certificate must contain the advertised IPv4 address as an IP SAN")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
-    context.load_cert_chain(cert_file, key_file, password)
+    # Never prompt for an encrypted user key on launcher-owned stdin.
+    if password is None and details is not None:
+        context.load_cert_chain(cert_file, key_file, lambda: b"")
+    else:
+        context.load_cert_chain(cert_file, key_file, password)
     if password is not None:
         public = folder / "server.cer"
         if public.read_bytes() != cert.public_bytes(serialization.Encoding.DER):
@@ -296,11 +373,13 @@ class LanServer(uvicorn.Server):
 
 def make_server(gateway, args):
     managed = gateway.lan_control is not None
-    if not managed and not sys.stdout.isatty():
+    if not managed and not args.lan_no_pairing and not sys.stdout.isatty():
         raise ValueError("LAN mode requires an interactive console. Do not redirect the pairing token.")
-    token = None if managed else secrets.token_hex(32)
-    app = LanGateway(gateway, args.lan_ip, args.port, token, args.lan_server_device)
-    tls = tls_context(args.lan_ip, args.tls_cert, args.tls_key, details=app.certificate if managed else None)
+    app = LanGateway(gateway, args.lan_ip, args.port, None, args.lan_server_device,
+                     https=not args.lan_http, pairing=not args.lan_no_pairing, wan_host=args.wan_host)
+    tls = None
+    if app.https:
+        tls = tls_context(app.host, args.tls_cert, args.tls_key, details=app.certificate if managed else None)
     if managed:
         gateway.lan = app
 
@@ -312,11 +391,16 @@ def make_server(gateway, args):
         config.callback_notify = None
         print("Worker:", gateway.worker.state)
         print("Remote Server Device control:", "ENABLED" if args.lan_server_device else "disabled")
-        print("Copy to trusted clients only. Ctrl+C stops both listeners and expires the token.")
-        if sys.stdout.isatty():
-            print(f"{args.lan_ip}:{args.port} {token}", flush=True)
+        if app.pairing:
+            print("Copy to trusted clients only. Ctrl+C stops both listeners and expires the token.")
+        else:
+            print("Pairing disabled. Any private LAN peer can use inference.")
+            if not app.https:
+                print("WARNING: Audio and session data travel in plaintext.")
+        if not app.pairing or sys.stdout.isatty():
+            print(app.manage("pair")["pairing_code"], flush=True)
 
-    config = uvicorn.Config(app, ssl_context_factory=lambda *_: tls, proxy_headers=False,
+    config = uvicorn.Config(app, ssl_context_factory=(lambda *_: tls) if tls else None, proxy_headers=False,
                             ws="none", http="h11", access_log=False, log_level="warning",
                             callback_notify=None if managed else announce, timeout_notify=1,
                             lifespan="off", timeout_graceful_shutdown=3, limit_concurrency=32)

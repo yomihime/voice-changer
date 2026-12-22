@@ -65,11 +65,19 @@ class EngineLifecycle(unittest.TestCase):
         legacy = {name for name, *_ in plugin_files()}
         official = {name for name, *_ in plugin_files(official=True)}
         hybrid = {name for name, *_ in hybrid_files()}
+        for name in ("rvcn.py", "native.py"):
+            path = "server/voice_changer/RVC/backend/" + name
+            self.assertIn(path, legacy)
+            self.assertNotIn(path, official | hybrid)
         for path in ("server/voice_changer/Beatrice/open_stream.py", "server/voice_changer/Beatrice/open_network.py",
                      "server/model_converter/beatrice/network.py"):
             self.assertIn(path, legacy)
             self.assertNotIn(path, official | hybrid)
         self.assertIn("server/model_converter/beatrice/portable.py", hybrid)
+
+    def test_vcc3_cannot_install_without_native_code(self):
+        with self.assertRaises(ValueError):
+            self.install(split(version="3.0.0"))
 
     def test_inactive_upgrade_and_rollback_preserve_active_engine(self):
         self.install(official())

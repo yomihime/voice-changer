@@ -16,6 +16,8 @@ namespace VoiceChanger {
     public class Envelope { public string payload {get;set;} public string signature {get;set;} }
     public class Trust { public bool unsignedAlpha {get;set;} public string modulus {get;set;} public string exponent {get;set;} public string feed {get;set;} }
     public class Item {
+        public long publishedAt {get;set;}
+        public string minClient {get;set;}
         public long sequence {get;set;}
         public string version {get;set;}
         public int protocol {get;set;}
@@ -30,6 +32,7 @@ namespace VoiceChanger {
         public int schema {get;set;}
         public long sequence {get;set;}
         public Dictionary<string,Item> components {get;set;}
+        public Item[] hybridReleases {get;set;}
     }
     public class Receipt {
         public string app {get;set;}
@@ -97,12 +100,54 @@ namespace VoiceChanger {
             }
             return Json.Deserialize<T>(Encoding.UTF8.GetString(data));
         }
+        static int[] Order(string version) {
+            var m=Regex.Match(version??"", @"\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-(alpha|beta|rc)(?:\.(0|[1-9][0-9]{0,8}))?)?\z");
+            if(!m.Success)throw new InvalidDataException("Invalid compatibility version");
+            return new[]{int.Parse(m.Groups[1].Value),int.Parse(m.Groups[2].Value),int.Parse(m.Groups[3].Value),
+                Array.IndexOf(new[]{"alpha","beta","rc",""},m.Groups[4].Value),
+                m.Groups[5].Success?int.Parse(m.Groups[5].Value):-1};
+        }
+        public static int Compare(string a,string b) {
+            var left=Order(a);var right=Order(b);
+            for(int i=0;i<left.Length;i++)if(left[i]!=right[i])return left[i].CompareTo(right[i]);
+            return 0;
+        }
+        public static Item Resolve(Index index,string id,string client,bool stable) {
+            Item current;
+            if(!index.components.TryGetValue(id,out current))return null;
+            if(id!="rvc-hybrid" || index.hybridReleases==null)return current;
+            for(int i=index.hybridReleases.Length-1;i>=0;i--) {
+                var row=index.hybridReleases[i];
+                if(stable && row.version.Contains("-"))continue;
+                if(client==null || Compare(client,row.minClient)>=0)return row;
+            }
+            return null;
+        }
         public static Index Parse(byte[] bytes) {
             var index=Decode<Index>(bytes);
             if ((index.schema!=1 && index.schema!=2) || index.sequence<1 || index.platform!="windows-x64" ||
                 index.components==null || (index.notes!=null && index.notes.Length>1200))
                 throw new InvalidDataException("Incompatible release catalog");
-            foreach (var pair in index.components) {
+            var entries=new List<KeyValuePair<string,Item>>(index.components);
+            if(index.hybridReleases!=null) {
+                Item head;
+                if(index.schema!=2 || index.hybridReleases.Length<1 || index.hybridReleases.Length>512 ||
+                   !index.components.TryGetValue("rvc-hybrid",out head))
+                    throw new InvalidDataException("Invalid Hybrid release history");
+                Item last=null;
+                foreach(var row in index.hybridReleases) {
+                    if(row==null)throw new InvalidDataException("Empty Hybrid release");
+                    Order(row.minClient);Order(row.version);
+                    if(last!=null && (row.sequence<=last.sequence || Compare(row.version,last.version)<=0))
+                        throw new InvalidDataException("Conflicting Hybrid release history");
+                    entries.Add(new KeyValuePair<string,Item>("rvc-hybrid",row));
+                    last=row;
+                }
+                if(last.version!=head.version || last.sequence!=head.sequence || last.sha256!=head.sha256 ||
+                   last.name!=head.name || last.url!=head.url || last.size!=head.size || last.publishedAt!=head.publishedAt)
+                    throw new InvalidDataException("Hybrid history does not match catalog");
+            }
+            foreach (var pair in entries) {
                 var item=pair.Value;
                 if(index.schema==1)item.sequence=index.sequence;
                 if(item.sequence<1 || item.sequence>index.sequence ||

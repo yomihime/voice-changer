@@ -26,6 +26,10 @@ def engine(path, lock):
         "server/vcc_worker.py": b"# test",
         "server/worker.json": b"{}",
         "third_party/rvc/LICENSE": b"test",
+        "third_party/rvcn/LICENSE": b"test",
+        "third_party/rvcn/third_party/DirectX-Headers/LICENSE": b"test",
+        **{"server/voice_changer/RVC/backend/" + name: b"fixture"
+           for name in ("native.py", "rvcn.py", "rvcn.dll")},
     }
     files = {key: record(body) for key, body in payload.items()}
     with zipfile.ZipFile(path, "w") as bundle:

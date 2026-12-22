@@ -59,24 +59,81 @@ inline bool exportCertificate(const Json& live, const fs::path& destination) {
 }
 
 inline void App::lanAction(int id) {
-    if (id==RevertLan) { resetLan(); return; }
-    if (id==LanMode || id==LanIp || id==DeviceAccess || id==SaveLan) {
-        if (locked() || !lan.is_object()) return;
+    if (id==RevertLan) { resetLan(); securityPage=false; return; }
+    if (id==LanSecurity) {
+        securityPage=!securityPage;
+        return;
+    }
+    auto selectAddress=[&](int anchor) {
         auto options=addresses();
+        Args labels;
+        Text selected;
+        for (auto& ip:options) {
+            auto adapter=field(get(lan,"interfaces"),utf8(ip).c_str());
+            auto label=ip+(adapter.empty()?Text{}:L"   ·   "+adapter);
+            labels.push_back(label);
+            if (ip==lanIp) selected=label;
+        }
+        int n=options.size()==1 ? 0 : menu(anchor,labels,selected);
+        if (n<0 || locked()) return false;
+        if (lanIp!=options[n]) remoteDevice=false;
+        lanIp=options[n];
+        return true;
+    };
+    if (id>=LanMode && id<=SaveLan) {
+        if (locked() || !lan.is_object()) return;
         if (id==LanMode) {
-            if (lanIp.empty()) {
-                int n=options.size()==1 ? 0 : menu(id,options);
-                if (n>=0 && !locked()) lanIp=options[n];
-            } else { lanIp.clear(); remoteDevice=false; }
-        } else if (id==LanIp) {
-            int n=menu(id,options,lanIp);
-            if (n>=0 && !locked() && lanIp!=options[n]) {
-                lanIp=options[n];
-                remoteDevice=false;
+            if (lanIp.empty()) selectAddress(id);
+            else {
+                lanIp.clear(); remoteDevice=wan=false;
+                useHttps=requirePair=true; tlsCert.clear(); tlsKey.clear(); change(wanBox,L"");
             }
+        } else if (id==LanIp) selectAddress(id);
+        else if (id==WanMode) {
+            wan=!wan;
+            if (wan) {
+                if (lanIp.empty() && !selectAddress(id)) {wan=false;return;}
+                useHttps=requirePair=true;
+                remoteDevice=false;
+            } else {
+                auto local=addresses();
+                if (std::find(local.begin(),local.end(),lanIp)==local.end()) lanIp.clear();
+                change(wanBox,L"");
+            }
+            tlsCert.clear(); tlsKey.clear();
+        } else if (id==LanHttps && !wan) {
+            if (useHttps && !ask(tr(L"关闭 HTTPS 也会关闭配对和远程设备控制。内网设备可以查看模型和更改推理设置，部分设置会保留。语音将明文传输。仅限可信网络，确定继续？",
+                L"暗号化、ペアリング、遠隔操作をオフにします。LAN 内からモデルの参照と設定変更が可能です。一部の設定は保存され、音声は平文になります。続けますか？",
+                L"Disable HTTPS, pairing and remote device control? LAN users can view models and change settings. Some settings persist. Audio travels unencrypted. Use only on a trusted network."))) return;
+            useHttps=!useHttps;
+            if (!useHttps) {requirePair=remoteDevice=false; tlsCert.clear();tlsKey.clear();}
+        } else if (id==LanPairing && !wan && useHttps) {
+            if (requirePair && !ask(tr(L"允许内网设备免配对查看模型、切换音色并更改推理设置？部分设置会保留。远程音频设备控制将关闭。",
+                L"LAN 内から認証なしでモデルの参照、切替、設定変更を許可しますか？一部の設定は保存されます。音声の遠隔操作は無効になります。",
+                L"Anyone on this LAN can view models, switch voices and change inference settings. Some settings persist. Remote audio control will be disabled. Continue?"))) return;
+            requirePair=!requirePair;
+            if (!requirePair) remoteDevice=false;
+        } else if (id==TlsAuto) { tlsCert.clear();tlsKey.clear(); }
+        else if (id==TlsCert || id==TlsKey) {
+            Text path=pick(win,id==TlsCert?L"PEM (*.pem;*.crt)\0*.pem;*.crt\0\0":L"PEM (*.pem;*.key)\0*.pem;*.key\0\0");
+            if (!path.empty() && !locked()) (id==TlsCert?tlsCert:tlsKey)=path;
         } else if (id==DeviceAccess) {
-            if (!lanIp.empty() && supportsDevice()) remoteDevice=!remoteDevice;
-        } else {
+            if (!lanIp.empty() && !wan && requirePair && supportsDevice()) remoteDevice=!remoteDevice;
+        } else if (id==SaveLan) {
+            auto options=addresses();
+            Text domain=wan?content(wanBox):Text{};
+            if (wan && (domain.find(L'.')==Text::npos || domain.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")!=Text::npos)) {
+                securityPage=true;
+                note(tr(L"请填写外网域名或公网 IPv4，不含协议、端口或路径。",L"ドメイン名かグローバル IPv4 のみ入力してください。",
+                        L"Enter a public domain or IPv4, without scheme, port or path."),true);
+                return;
+            }
+            if (tlsCert.empty()!=tlsKey.empty() || (!tlsCert.empty() && tlsCert==tlsKey)) {
+                securityPage=true;
+                note(tr(L"请选择证书链和独立私钥，或改用自动证书。",L"証明書と別の秘密鍵を選ぶか、自動に戻してください。",
+                        L"Choose a certificate and separate key, or use automatic TLS."),true);
+                return;
+            }
             int requested=portOf(content(portBox));
             if (!requested) {
                 note(tr(L"请输入 1–65535 之间的端口。",L"ポートは 1～65535 を指定してください。",L"Enter a port from 1 to 65535."),true);
@@ -87,14 +144,21 @@ inline void App::lanAction(int id) {
                 note(tr(L"请选择可用的私网地址。",L"利用可能な IP アドレスを選択してください。",L"Choose an available private address."),true);
                 return;
             }
-            bool grant=!lanIp.empty() && supportsDevice() && remoteDevice;
+            if (wan && (domain!=field(lan,"wan_host") || lanIp!=field(lan,"ip") || requested!=port) &&
+                !ask(tr(L"允许配对的外网客户端查看模型、切换音色和更改推理设置？部分设置会保留。仅向可信设备提供配对码。",
+                        L"外部のペアリング済み端末にモデルの参照や設定変更を許可しますか？一部の設定は保存されます。コードは信頼できる相手だけに渡してください。",
+                        L"Allow paired WAN clients to view models, switch voices and change inference settings? Some settings persist. Only share the code with trusted clients."))) return;
+            bool grant=!lanIp.empty() && supportsDevice() && remoteDevice && requirePair && !wan;
             if (grant && (get(lan,"server_device")!=true || field(lan,"ip")!=lanIp) &&
                 !ask(tr(L"允许配对客户端远程控制服务器上的麦克风和扬声器？\n客户端断开后，服务器音频可能继续运行。",
                         L"ペアリングした端末にサーバーのマイクとスピーカーの操作を許可しますか？\n切断後も音声処理が続くことがあります。",
                         L"Allow paired clients to control this server’s microphone and speakers?\nServer audio can continue after disconnection."))) return;
             if (!locked()) command(id,{L"lan",L"set",L"--port",std::to_wstring(requested),
-                L"--ip",lanIp.empty()?L"off":lanIp,L"--server-device",grant?L"on":L"off"},false,
-                [this](Json j) { overrideActive=false; loadLan(get(j,"lan")); });
+                L"--ip",lanIp.empty()?L"off":lanIp,L"--server-device",grant?L"on":L"off",
+                L"--https",useHttps?L"on":L"off",L"--pairing",requirePair?L"on":L"off",
+                L"--wan-host",domain.empty()?L"off":domain,L"--tls-cert",tlsCert.empty()?L"off":tlsCert,
+                L"--tls-key",tlsKey.empty()?L"off":tlsKey},false,
+                [this](Json j) { overrideActive=false; securityPage=false; loadLan(get(j,"lan")); });
         }
         return;
     }
@@ -118,8 +182,9 @@ inline void App::lanAction(int id) {
         return;
     }
     if (id!=CopyPair && !ask(name(id)+L" ?\n\n"+
+        (get(live,"pairing")==false?tr(L"断开当前远程会话并暂停新连接。",L"接続を切断し、新しい接続を停止します。",L"Disconnect remote sessions and pause new connections."):
         tr(L"旧配对码将立即失效，已配对的客户端会断开。",L"現在のコードは無効になり、ペアリング済みの端末は切断されます。",
-           L"The previous code will expire and paired clients will be disconnected."))) return;
+           L"The previous code will expire and paired clients will be disconnected.")))) return;
     if (!canPair() || owner!=host.instance) return;
     Args args{L"lan",id==CopyPair?L"pair":id==RotatePair?L"rotate":L"disconnect",
               L"--port",std::to_wstring(port),L"--instance",owner};

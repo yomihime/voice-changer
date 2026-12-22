@@ -23,6 +23,7 @@ BUNDLE = "voice-changer-desktop-windows-x64.zip"
 APP = {"client": "voice-changer-native-windows-x64.zip",
        "server": "voice-changer-server-native-windows-x64.zip"}
 ENGINE_PROFILES = {"vcc": "cuda", "rvc-official": "cuda", "rvc-hybrid": "cpu"}
+VCC_V3 = "3.0.0"
 INDEX = "desktop.json"
 SOURCE = ROOT / "desktop-center"
 
@@ -255,11 +256,67 @@ def previous_catalog(path, key):
     return check_catalog(original)
 
 
+def historical_hybrids():
+    """Seed only the first upgrade of a known, signed pre-matrix feed."""
+    folder = ROOT / "releases"
+    rows = json.loads((folder / "hybrid-compatibility.json").read_bytes())
+    for row in rows:
+        floor = row["minClient"]
+        compatibility_version(floor)
+        receipt = json.loads((folder / "sources" / f"v{floor}.json").read_bytes())["catalog"]
+        if (receipt["sequence"] != row["sequence"] or
+                any(row[key] != value for key, value in receipt["engines"]["rvc-hybrid"].items())):
+            raise ValueError("Historical Hybrid entry conflicts with release receipt")
+    return rows
+
+
+def compatibility_version(label):
+    match = re.fullmatch(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})"
+                         r"(?:-(alpha|beta|rc)(?:\.(0|[1-9][0-9]{0,8}))?)?", label or "")
+    if not match:
+        raise ValueError("Invalid Hybrid or minimum client version")
+    major, minor, patch, phase, number = match.groups()
+    return int(major), int(minor), int(patch), ("alpha", "beta", "rc", None).index(phase), int(number or -1)
+
+
+def hybrid_history(prior):
+    if "hybridReleases" in prior:
+        return list(prior["hybridReleases"])
+    item = prior["components"].get("rvc-hybrid")
+    if not item:
+        return []
+    rows = historical_hybrids()
+    for i, row in enumerate(rows):
+        if row == dict(item, minClient=row["minClient"]):
+            return rows[:i+1]
+    return [dict(item, minClient=prior["components"]["client"]["version"])]
+
+
+def validate_history(catalog):
+    if "hybridReleases" not in catalog:
+        return
+    rows = catalog["hybridReleases"]
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 512:
+        raise ValueError("Invalid Hybrid release history")
+    last = None
+    for row in rows:
+        order = compatibility_version(row["version"])
+        compatibility_version(row["minClient"])
+        if last and (order <= last[0] or row["sequence"] <= last[1]):
+            raise ValueError("Conflicting Hybrid release history")
+        last = order, row["sequence"]
+    if {k: v for k, v in rows[-1].items() if k != "minClient"} != catalog["components"].get("rvc-hybrid"):
+        raise ValueError("Hybrid history does not match the current release")
+
+
 def check_catalog(original):
     if (original["schema"] not in (1, 2) or original["platform"] != "windows-x64"
             or not 0 < original["sequence"] < 2**53):
         raise ValueError("Invalid previous release catalog")
-    for app, item in original["components"].items():
+    validate_history(original)
+    entries = list(original["components"].items())
+    entries.extend(("rvc-hybrid", row) for row in original.get("hybridReleases", []))
+    for app, item in entries:
         if original["schema"] == 1:
             item["sequence"] = original["sequence"]
         label = item["version"]
@@ -294,6 +351,8 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
     catalog = dict(schema=2, platform="windows-x64", sequence=sequence,
                    notes=notes, publishedAt=published_at, components={})
     components = catalog["components"]
+    history = []
+    upgrade_vcc = False
     if catalog_only and (combined or offline or any((output / name).exists() for name in APP.values())):
         raise ValueError("Catalog-only output must not contain staged applications")
     if feed and not offline:
@@ -309,15 +368,22 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
             if sequence <= prior["sequence"]:
                 raise ValueError("Increase the catalog sequence")
             components.update(prior["components"])
+            history = hybrid_history(prior)
         if (catalog_only or (combined and previous)) and not (APP.keys() | ENGINE_PROFILES.keys()) <= components.keys():
             raise ValueError("Supply the previous complete catalog for an engine-only release")
-        if legacy and legacy != "first":
+        upgrade_vcc = legacy == "v3"
+        if upgrade_vcc:
+            if (not (catalog_only or combined) or not previous or
+                    not components["vcc"]["version"].startswith("1.") or
+                    not (output / f"vcc-engine-{VCC_V3}-windows-x64-cuda.zip").is_file()):
+                raise ValueError("VCC v3 requires a Legacy catalog and a separate 3.0.0 engine package")
+        elif legacy and legacy != "first":
             original = frozen_vcc(legacy, key)
             if components.setdefault("vcc", original) != original or original["sequence"] >= sequence:
                 raise ValueError("VCC must match its original release")
         if legacy == "first" and "vcc" in components:
             raise ValueError("Legacy was already released")
-        if legacy != "first" and any(output.glob("vcc-engine-*-windows-x64-cuda.zip")):
+        if not upgrade_vcc and legacy != "first" and any(output.glob("vcc-engine-*-windows-x64-cuda.zip")):
             raise ValueError("Publish VCC once with VC_VCC_RELEASE=first, then reuse the original entry")
         if combined and "vcc" not in components and (legacy != "first" or not any(
                 output.glob("vcc-engine-*-windows-x64-cuda.zip"))):
@@ -364,10 +430,17 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
             if not app:
                 with zipfile.ZipFile(path) as z:
                     manifest = json.loads(z.read("manifest.json"))
+                    if manifest.get("engine") == "rvc-hybrid":
+                        worker = "payload/hybrid/worker.json"
+                        metadata = json.loads(z.read(worker)) if worker in z.namelist() else {}
+                        minimum = metadata.get("min_client_version")
+                        if minimum is None and key is None and not metadata and compatibility_version(manifest["version"]) < (1,16,0):
+                            minimum = version  # pre-Beta unsigned archives
+                        compatibility_version(minimum)
                 app, label = manifest["engine"], manifest["version"]
                 if (app not in ENGINE_PROFILES or manifest["wheels"] or manifest["profile"] != ENGINE_PROFILES[app]
                         or path.name != f"{app}-engine-{label}-windows-x64-{ENGINE_PROFILES[app]}.zip"
-                        or (app == "vcc" and app in components) or manifest.get("weights")):
+                        or (app == "vcc" and app in components and not upgrade_vcc) or manifest.get("weights")):
                     raise ValueError("Expected lightweight engines only")
             if app in components and components[app]["version"] == label:
                 raise ValueError(f"Already published {app} {label}. Increment its version or reuse the old asset.")
@@ -376,6 +449,11 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
                 base = hybrid_assets(label)
             components[app] = dict(version=label, sequence=sequence, protocol=1, name=path.name, publishedAt=published_at,
                 size=path.stat().st_size, sha256=sha(path.read_bytes()), url=base + path.name if base else "")
+            if app == "rvc-hybrid":
+                history.append(dict(components[app], minClient=minimum))
+        if history:
+            catalog["hybridReleases"] = history
+            validate_history(catalog)
         (output / INDEX).write_bytes(signed(catalog, key))
     names = {p.name for p in files}
     if combined:

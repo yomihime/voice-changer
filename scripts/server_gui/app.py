@@ -52,13 +52,19 @@ RUNTIME_NOTES = {
 }
 
 
+for _base in ("torch-cuda", "torch-ort", "torch-ov", "torch-all"):
+    _rtx = _base.replace("torch-", "torch-rtx-")
+    HYBRID_COMPONENTS[_rtx] = "TensorRT-RTX + " + HYBRID_COMPONENTS[_base]
+    HYBRID_SELECTIONS[_rtx] = HYBRID_SELECTIONS[_base] | {"rtx"}
+
+
 def _engine_name(record):
     key = record.get("engine_id", "vcc")
     name = ENGINE_NAMES.get(key, key)
     if key == "rvc-hybrid" and "hybrid_cuda" in record:
         variant = record.get("hybrid_variant")
         if variant in HYBRID_COMPONENTS and variant.startswith("torch-"):
-            name += " (PyTorch CUDA)"
+            name += " (TensorRT-RTX)" if variant.startswith("torch-rtx-") else " (PyTorch CUDA)"
         elif variant in ("ov-only", "ort-only", "cuda-only"):
             name += f" ({HYBRID_COMPONENTS[variant]})"
         else:
@@ -672,6 +678,10 @@ class ServerWindow(ServerWindowView):
             return next((key for key, value in choices.items() if value == parts), None)
 
         def update(key):
+            if key == "rtx" and checks[key].isChecked():
+                checks["torch"].setChecked(True)
+            if key == "torch" and not checks[key].isChecked() and "rtx" in checks:
+                checks["rtx"].setChecked(False)
             if checks[key].isChecked():
                 if key == "cpu":
                     for other in ("torch", "gpu"):
@@ -684,6 +694,7 @@ class ServerWindow(ServerWindowView):
             dialog.yesButton.setEnabled(bool(selected()))
 
         for key, title in (("torch", self.translated("PyTorch CUDA · 推荐用于 RVC v2 PTH")),
+                           ("rtx", "TensorRT-RTX · PyTorch CUDA"),
                            ("gpu", self.translated("ONNX Runtime CUDA · 含 CPU")),
                            ("ov", "OpenVINO"), ("cpu", self.translated("ONNX Runtime CPU · 不安装 CUDA 组件"))):
             if any(key in parts for parts in choices.values()):
@@ -1004,7 +1015,9 @@ class ServerWindow(ServerWindowView):
                 self._notify("操作未完成", "网络设置已更改，请核对后重试。")
                 self._connection_changed()
                 return False
-            self._display_lan(control.set_config(self.data_root, port, ip, device))
+            advanced = {k: current[k] for k in ("https", "pairing", "wan_host", "tls_cert", "tls_key")
+                        if ip and ip == previous["ip"] and k in current}
+            self._display_lan(control.set_config(self.data_root, port, ip, device, **advanced))
             return True
         except (OSError, ValueError, RuntimeError):
             self._load_lan()
@@ -1387,11 +1400,15 @@ class ServerWindow(ServerWindowView):
         editable = idle and not self.controller.running
         ip = config["ip"] if config else ""
         addresses = config["addresses"] if config else []
-        supported = bool(config and config["device_supported"])
+        advanced = bool(config and config.get("revision"))
+        if config and config.get("wan_host"):
+            addresses = [*addresses, *config.get("public_addresses", ())]
+        supported = bool(config and config["device_supported"] and not config.get("wan_host")
+                         and config.get("pairing", True))
         self.refresh_lan.setEnabled(editable)
         self.reset_lan.setVisible(bool(config and config.get("invalid")))
         self.reset_lan.setEnabled(editable)
-        self.lan_ip.setEnabled(editable and bool(addresses))
+        self.lan_ip.setEnabled(editable and bool(addresses) and not advanced)
         self.lan_switch.setEnabled(editable and bool(ip or addresses))
         with QSignalBlocker(self.lan_device):
             self.lan_device.setChecked(lan.server_device if lan else bool(config and config["server_device"]))
@@ -1399,15 +1416,19 @@ class ServerWindow(ServerWindowView):
         self.port_spin.setEnabled(editable and bool(config))
         self.device_hint.setText("允许已配对的客户端操作这台电脑的音频设备。" if supported or (lan and lan.server_device) else
                                  "当前引擎不支持远程控制音频设备。")
-        self.mode_value.setText("局域网 HTTPS" if lan or (ip and not self.controller.running) else "仅本机")
+        remote = "WAN HTTPS" if config and config.get("wan_host") else (
+            "LAN HTTP" if config and config.get("https") is False else "局域网 HTTPS")
+        self.mode_value.setText(remote if lan or (ip and not self.controller.running) else "仅本机")
         self.pair_panel.setVisible(bool(lan))
         self.lan_url.setText(lan.url if lan else "")
         self.copy_lan_url.setEnabled(idle and bool(lan))
         self.copy_pair.setEnabled(idle and bool(lan))
-        self.rotate_pair.setEnabled(idle and bool(lan))
+        self.rotate_pair.setEnabled(idle and bool(lan and lan.pairing))
         self.disconnect_pair.setEnabled(idle and bool(lan and lan.paired))
         self.certificate.setEnabled(idle and bool(lan and lan.certificate_path and lan.certificate_sha256))
-        if lan:
+        if config and config.get("pairing") is False:
+            hint = "免配对已开启，内网设备可查看模型和调整推理设置。"
+        elif lan:
             hint = "配对码有效。仅向可信设备提供配对码。" if lan.paired else "等待配对。请先在客户端验证证书。"
         elif not config:
             hint = "无法读取网络设置，请检查配置并刷新。"

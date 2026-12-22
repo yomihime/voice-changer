@@ -31,9 +31,12 @@ def parse_args():
     cli.add_argument("--no-worker", action="store_true", help="Discover metadata only")
     cli.add_argument("--unconfigured", action="store_true", help="Run without plugin discovery")
     cli.add_argument("--lan", action="store_true", help="Prompt for a private IPv4 address for native HTTPS")
-    cli.add_argument("--lan-ip", help="Also serve native HTTPS on this private IPv4 address")
+    cli.add_argument("--lan-ip", help="Bind the native listener to this local IPv4 address (private by default)")
+    cli.add_argument("--wan-host", help="Allow Internet inference via this DNS name or public IPv4 (HTTPS + pairing)")
+    cli.add_argument("--lan-no-pairing", action="store_true", help="Allow any client on the trusted private LAN")
+    cli.add_argument("--lan-http", action="store_true", help="Use plaintext on a trusted LAN with --lan-no-pairing")
     cli.add_argument("--managed-lan", action="store_true", help=argparse.SUPPRESS)
-    cli.add_argument("--tls-cert", type=Path, help="PEM chain with the LAN IP in its SAN")
+    cli.add_argument("--tls-cert", type=Path, help="PEM chain with the advertised host in its SAN")
     cli.add_argument("--tls-key", type=Path, help="Private key for --tls-cert")
     cli.add_argument("--lan-server-device", action="store_true", help="Allow LAN control of server audio devices")
     args = cli.parse_args()
@@ -44,16 +47,20 @@ def parse_args():
     if args.managed_lan and (not args.watch_stdin or not args.lan_ip or args.lan):
         cli.error("Managed LAN requires a launcher and explicit address")
     if args.lan or args.lan_ip is not None:
-        from .lan import private_ipv4
-        if not args.managed_lan and not sys.stdout.isatty():
+        from .lan import listener_address, wan_address
+        if not args.managed_lan and not args.lan_no_pairing and not sys.stdout.isatty():
             cli.error("LAN mode requires an interactive console. Do not redirect the pairing token.")
+        if args.lan_http and args.tls_cert:
+            cli.error("HTTP cannot use TLS certificate options")
         try:
-            args.lan_ip = private_ipv4(
-                args.lan_ip if args.lan_ip is not None else input("Server private IPv4 address: ").strip())
+            args.wan_host = wan_address(args.wan_host) if args.wan_host is not None else ""
+            args.lan_ip = listener_address(
+                args.lan_ip if args.lan_ip is not None else input("Server IPv4 address: ").strip(),
+                args.wan_host, not args.lan_http, not args.lan_no_pairing, args.lan_server_device)
         except (EOFError, ValueError) as exc:
             cli.error(str(exc) or "Missing LAN address")
-    elif args.lan_server_device or args.tls_cert:
-        cli.error("LAN options require --lan or --lan-ip")
+    elif args.lan_server_device or args.tls_cert or args.wan_host is not None or args.lan_http or args.lan_no_pairing:
+        cli.error("Remote options require --lan or --lan-ip")
     return Settings(
         str(args.instance_id), args.port, None if args.unconfigured else args.plugin_dir.resolve(),
         args.worker_python.absolute(), args.data_dir.resolve(),

@@ -1,6 +1,7 @@
 """Loopback-only Host API and the VCC compatibility transport."""
 
 import asyncio
+import json
 import re
 import time
 
@@ -39,6 +40,30 @@ MODEL_ROUTE = b"/_vcc/models"
 COVER_ROUTE = re.compile(r"/api/v1/cover/(0|[1-9][0-9]?|[1-4][0-9]{2})")
 MAX_COVER = 4 * 1024 * 1024
 SESSION_WRITES["/api/v1/session/models"] = MODEL_ROUTE
+
+
+async def remote_info(response, device):
+    """Do not forward local installation details from legacy Worker catalogs."""
+    payload = bytearray()
+    async for part in response.aiter_bytes():
+        if len(payload) + len(part) > 4 * 1024 * 1024:
+            raise ValueError("oversized remote catalog")
+        payload.extend(part)
+    info = json.loads(payload)
+    if not isinstance(info, dict):
+        raise ValueError("unexpected remote catalog")
+    for key in ("voiceChangerParams", "python", "sampleModels"):
+        info.pop(key, None)
+    if not device:
+        for key in ("serverAudioInputDevices", "serverAudioOutputDevices",
+                    "serverInputDeviceId", "serverOutputDeviceId", "serverMonitorDeviceId"):
+            info.pop(key, None)
+    for slot in info.get("modelSlots") or ():
+        if isinstance(slot, dict):
+            for key in ("modelFile", "indexFile", "iconFile"):
+                if isinstance(slot.get(key), str):
+                    slot[key] = slot[key].replace("\\", "/").rsplit("/", 1)[-1]
+    return JSONResponse(info, status_code=response.status_code, headers={"Cache-Control": "no-store"})
 
 
 class Gateway:
@@ -197,6 +222,28 @@ class Gateway:
 
     async def api(self, request, session):
         path = request.scope["path"]
+        if request.method == "POST" and path == "/api/v1/hybrid/predict":
+            # Advisory, loopback only. Never open or renew an audio lease.
+            endpoint = self.worker.endpoint
+            headers = request.headers
+            if ("lan" in request.scope or "x-vcc-session" in headers or not self.hybrid or not endpoint):
+                return error("prediction_unavailable", 403)
+            if (headers.getlist("x-vcc-instance") != [self.worker.config.instance_id]
+                    or headers.getlist("x-vcc-generation") != [str(self.worker.generation)]):
+                return error("instance_mismatch", 409)
+            hints = headers.getlist("x-vcc-preset")
+            if len(hints) != 1 or not re.fullmatch(r"[0-9]{1,3}:[a-f0-9]{32}:cuda-all(?:-[edf])?:[0-9]{1,3}:[0-9]{1,6}:[0-9]{1,5}", hints[0]):
+                return error("invalid_setting", 400)
+            if session.busy or self.shared.lanes:
+                return error("session_busy", 409)
+            try:
+                result = await self.client.send(httpx.Request(
+                    "POST", f"http://127.0.0.1:{endpoint.port}/_vcc/predict",
+                    headers={**endpoint.headers(), "x-vcc-control": "predict", "x-vcc-preset": hints[0],
+                             "x-vcc-writer": str(session.writer_generation)}))
+            except httpx.HTTPError:
+                return error("worker_transport", 502)
+            return JSONResponse({"accepted": result.status_code == 202 and self.worker.endpoint is endpoint})
         if request.method == "GET" and path.startswith("/api/v1/cover/"):
             match = COVER_ROUTE.fullmatch(path)
             if (not self.hybrid or not match or request.scope["query_string"]
@@ -406,6 +453,12 @@ class Gateway:
         except httpx.HTTPError:
             return await error("worker_transport", 502)(scope, request.receive, send)
         try:
+            remote_catalog = None
+            if "lan" in scope and url.path in ("/info", "/update_settings"):
+                try:
+                    remote_catalog = await remote_info(response, scope["lan"]["server_device_control"])
+                except (ValueError, TypeError, RecursionError, httpx.HTTPError):
+                    return await error("invalid_catalog_response", 502)(scope, request.receive, send)
             # A reset can happen between the response headers and the
             # final PCM bytes. Buffer only the bounded audio response.
             audio = None
@@ -424,6 +477,10 @@ class Gateway:
                 session.expire()
                 if not session.token or session.closing:
                     return await error("session_expired", 409)(scope, request.receive, send)
+            if "lan" in scope and not scope["paired"]():
+                return await error("unauthorized", 401)(scope, request.receive, send)
+            if remote_catalog is not None:
+                return await remote_catalog(scope, request.receive, send)
             if url.path == "/test" and binding is not session.binding:
                 return await error("stale_session", 409)(scope, request.receive, send)
             if (not session.token and response.status_code == 200

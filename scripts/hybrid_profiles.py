@@ -19,6 +19,7 @@ VARIANTS = {
     "torch-ov": ("cuda-all", "cpu"),
     "torch-all": ("cuda-all",) + BASE + ("cuda", "cuda-vec"),
 }
+VARIANTS.update({key: VARIANTS[base] for key, base in offline.HYBRID_RTX_VARIANTS.items()})
 
 
 def _path(data, variant):
