@@ -9,10 +9,11 @@ import shutil
 import subprocess
 
 if __package__:
-    from . import alpha, build_desktop as desktop
+    from . import alpha, build_desktop as desktop, source_manifest as sources
 else:
     import alpha
     import build_desktop as desktop
+    import source_manifest as sources
 
 
 PUBLIC = Path(__file__).with_name("release-public.pem")
@@ -49,6 +50,7 @@ class Plan:
     hybrid: str
     inherited: dict
     engine_only: bool = False
+    vcc_v3: bool = False
 
     @property
     def channel(self):
@@ -76,12 +78,16 @@ class Plan:
                    VC_DESKTOP_SEPARATE_HYBRID="0" if self.version == BETA1 and not self.engine_only else "1",
                    VC_BOOTSTRAP_ALPHA1="1" if self.version == BETA1 and not self.engine_only else "0",
                    VC_BUILD_HYBRID="0" if "rvc-hybrid" in self.inherited else "1")
+        if self.vcc_v3:
+            env["VC_VCC_RELEASE"] = "v3"
         return env
 
 
-def plan(version, previous, hybrid=None, sequence=None):
+def plan(version, previous, hybrid=None, sequence=None, *, vcc_v3=False):
     engine_only = version == "hybrid"
     version = version.removeprefix("v")
+    if vcc_v3 and (engine_only or version == BETA1):
+        raise ValueError("--vcc-v3 requires a desktop release after Beta 1")
     previous = previous.resolve(strict=True)
     prior = desktop.bootstrap_alpha(previous) if version == BETA1 else read_signed(previous)
     items = prior["components"]
@@ -101,6 +107,10 @@ def plan(version, previous, hybrid=None, sequence=None):
     if version_order(hybrid) < version_order(old_hybrid):
         raise ValueError("Hybrid downgrade")
     inherited = {k: items[k] for k in ("vcc", "rvc-official")}
+    if vcc_v3:
+        if not inherited["vcc"]["version"].startswith("1."):
+            raise ValueError("--vcc-v3 requires a previous VCC 1.x release")
+        del inherited["vcc"]
     if engine_only:
         if old_hybrid == hybrid:
             raise ValueError("Hybrid is already published. Increment hybrid/VERSION first.")
@@ -111,7 +121,7 @@ def plan(version, previous, hybrid=None, sequence=None):
         raise ValueError("A stable desktop needs a stable Hybrid")
     if old_hybrid == hybrid:
         inherited["rvc-hybrid"] = items["rvc-hybrid"]
-    return Plan(version, previous, sequence, hybrid, inherited, engine_only)
+    return Plan(version, previous, sequence, hybrid, inherited, engine_only, vcc_v3)
 
 
 def verify(folder, release):
@@ -120,14 +130,41 @@ def verify(folder, release):
     alpha.require(catalog["sequence"] == release.sequence and "expires" not in catalog
                   and type(date) is int and 0 < date <= 32535215999, "Unexpected release metadata")
     alpha.require(catalog["components"]["rvc-hybrid"]["version"] == release.hybrid, "Unexpected Hybrid")
+    if release.vcc_v3:
+        alpha.require(catalog["components"]["vcc"]["version"] == desktop.VCC_V3, "Unexpected VCC version")
     alpha.verify_archives(folder, catalog, release.version, release.assets, release.feed,
                           public_key(), release.inherited, engine_only=release.engine_only,
                           separate_hybrid=release.engine_only or release.version != BETA1)
 
 
+def source_receipt(folder, refs=None):
+    # Keep provenance outside the updater's strictly enumerated archive directory.
+    receipt = folder.with_name(folder.name + ".sources.json")
+    catalog = folder / desktop.INDEX
+    payload = read_signed(catalog)
+    digest = desktop.sha(catalog.read_bytes())
+    if refs is None:
+        if not receipt.is_file():
+            # Published packages from before build receipts can use an exact archived manifest.
+            version = payload["components"]["server"]["version"]
+            version_order(version)
+            receipt = sources.HISTORY / f"v{version}.json"
+        saved = json.loads(receipt.read_bytes())
+        refs = sources.validate(saved)
+    data = sources.record(refs, payload, digest)
+    sources.check(data, allow_missing=True)
+    if receipt.is_file():
+        if json.loads(receipt.read_bytes()) != data:
+            raise ValueError("Build receipt does not match the signed catalog and source revisions")
+    else:
+        sources.write(receipt, data)
+    return data
+
+
 def stage(folder, release, destination):
     """Only verified artifacts. Separate uploads from the final feed switch."""
     verify(folder, release)
+    snapshot = None if release.engine_only else source_receipt(folder)
     destination.mkdir(parents=True, exist_ok=False)
     index = folder / desktop.INDEX
     channels = ["preview"] if release.channel == "preview" else ["stable", "preview"]
@@ -150,6 +187,10 @@ def stage(folder, release, destination):
             target = out / file.name
             shutil.copyfile(file, target)
             sums.append(f"{desktop.sha(target.read_bytes())}  {file.name}\n")
+        if snapshot and repo == "voice-changer":
+            target = out / "source-manifest.json"
+            sources.write(target, snapshot)
+            sums.append(f"{desktop.sha(target.read_bytes())}  {target.name}\n")
         (out / "SHA256SUMS").write_text("".join(sums), encoding="ascii", newline="\n")
         print("Upload", out)
     print("Update feeds after checking public downloads:", ", ".join(channels))
@@ -163,20 +204,30 @@ def main():
     mode.add_argument("--verify", type=Path, metavar="DIR")
     mode.add_argument("--build", action="store_true")
     parser.add_argument("--notes", default="")
+    parser.add_argument("--vcc-v3", action="store_true", help="Upgrade VCC 1.x to 3.0.0 with the desktop release")
     parser.add_argument("--sequence", type=int, help="Override the next catalog number when maintaining multiple channels")
     parser.add_argument("--stage", type=Path, help="Group verified assets by GitHub repository in a new folder")
     args = parser.parse_args()
     if args.stage and not args.verify:
         parser.error("--stage requires --verify DIR")
-    release = plan(args.version, args.previous, sequence=args.sequence)
+    release = plan(args.version, args.previous, sequence=args.sequence, vcc_v3=args.vcc_v3)
     print(f"v{release.version} / {release.channel} / #{release.sequence} / Hybrid {release.hybrid}", flush=True)
+    if release.vcc_v3:
+        print("Upgrading VCC to", desktop.VCC_V3, flush=True)
     print("Reusing:", ", ".join(sorted(release.inherited)), flush=True)
     if args.stage:
         stage(args.verify.resolve(), release, args.stage.resolve())
     elif args.verify:
         verify(args.verify.resolve(), release)
+        if not release.engine_only and os.environ.get("VC_DESKTOP_SOURCE_REFS"):
+            refs = json.loads(os.environ["VC_DESKTOP_SOURCE_REFS"])
+            if refs != sources.freeze():
+                raise ValueError("Sources changed during the build")
+            source_receipt(args.verify.resolve(), refs)
     elif args.build:
         env = release.environment(args.notes)
+        if not release.engine_only:
+            env["VC_DESKTOP_SOURCE_REFS"] = json.dumps(sources.freeze())
         subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                         str(desktop.ROOT / "scripts/desktop.ps1"), "-Action", "Build",
                         "-HybridOnly" if release.engine_only else "-Desktop"],

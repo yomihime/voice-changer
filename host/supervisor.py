@@ -140,6 +140,7 @@ class Supervisor:
         self.generation = 0
         self.pid = self.endpoint = self.exit_code = self.task = None
         self.telemetry = {}
+        self.preparation = None
         self.updated = None
         self.lock = asyncio.Lock()
 
@@ -173,6 +174,7 @@ class Supervisor:
                 "declared_capabilities": self.manifest["capabilities"] if available else [],
             }],
             "worker": {
+                "preparation": self.preparation,
                 "state": self.state, "generation": self.generation, "pid": self.pid,
                 "ipc_version": 1, "error": self.error, "exit_code": self.exit_code,
                 "telemetry_age_ms": int(age * 1000) if age is not None else None,
@@ -206,6 +208,28 @@ class Supervisor:
                 self.state = "starting"
                 self.task = asyncio.create_task(self._run())
 
+    def _progress(self, event):
+        phase, stage = event.get("preparation"), event.get("stage", "")
+        done, total = event.get("done", 0), event.get("total", 0)
+        if (phase not in ("runtime", "load", "stage", "convert", "cache", "compile", "transfer",
+                          "warm", "predict", "idle") or stage not in ("", "vec", "rvc", "f0")
+                or type(done) is not int or type(total) is not int or not 0 <= done <= total <= 3):
+            return
+        self.preparation = None if phase == "idle" else dict(phase=phase, stage=stage, done=done, total=total)
+
+    async def _read_progress(self, pipe):
+        # This pipe stays responsive while the engine is holding the model lock.
+        try:
+            while line := await pipe.readline():
+                try:
+                    event = json.loads(line)
+                    if isinstance(event, dict):
+                        self._progress(event)
+                except ValueError:
+                    continue
+        finally:
+            self.preparation = None
+
     async def _run(self):
         job = process = None
         stage = "worker_launch"
@@ -226,7 +250,9 @@ class Supervisor:
             )
             token = secrets.token_hex(32)
             stage = "worker_startup"
+            progress = self.manifest["engine_id"] == "rvc-hybrid"
             process.stdin.write(json.dumps({
+                **({"preparation_v1": True} if progress else {}),
                 "engine_id": self.manifest["engine_id"],
                 "ipc_version": 1, "job": job.name if job else None, "token": token,
                 "public_port": cfg.port, "pretrain_dir": str(cfg.pretrain_dir),
@@ -234,6 +260,10 @@ class Supervisor:
             await process.stdin.drain()
             async with asyncio.timeout(120):
                 reply = json.loads(await process.stdout.readline())
+                while progress and isinstance(reply, dict) and "preparation" in reply:
+                    self._progress(reply)
+                    reply = json.loads(await process.stdout.readline())
+                self.preparation = None
                 stage = "worker_protocol"
                 if (reply.get("engine_id", "vcc") != self.manifest["engine_id"]
                         or reply["ipc_version"] != 1 or type(reply["port"]) is not int
@@ -247,19 +277,23 @@ class Supervisor:
             self.endpoint = endpoint
             self.state = "ready"
             stage = "worker_exit"
-            polling = asyncio.create_task(self._poll(endpoint))
+            polling = [asyncio.create_task(self._poll(endpoint))]
+            if progress:
+                polling.append(asyncio.create_task(self._read_progress(process.stdout)))
             try:
                 await process.wait()
             finally:
                 self.endpoint = None
-                polling.cancel()
-                await asyncio.gather(polling, return_exceptions=True)
+                for task in polling:
+                    task.cancel()
+                await asyncio.gather(*polling, return_exceptions=True)
         except (TimeoutError, httpx.TimeoutException):
             stage = "worker_timeout"
         except Exception as exc:
             print(f"{stage}: {type(exc).__name__}", file=sys.stderr)
         finally:
             self.endpoint = None
+            self.preparation = None
             if self.state != "stopping":
                 self.state, self.error = "failed", stage
             if process is not None:

@@ -365,7 +365,12 @@ class VoiceChangerV2(VoiceChangerIF):
                 processing_sampling_rate = self.voiceChanger.get_processing_sampling_rate()
                 official = self._uses_official_stream()
 
-                if official:
+                prepare = getattr(type(self.voiceChanger), "prepare_native", None)
+                native = prepare and prepare(self.voiceChanger, len(receivedData), self.settings.crossFadeOverlapSize)
+                if native:
+                    # rvcn already owns resampling, SOLA and crossfade.
+                    result = self.voiceChanger.inference(receivedData, 0, 0)
+                elif official:
                     result = self._official_output(receivedData)
                 elif self.noCrossFade:  # Beatrice, LLVC
                     audio = self.voiceChanger.inference(
@@ -431,7 +436,7 @@ class VoiceChangerV2(VoiceChangerIF):
 
                 print_convert_processing(f" Output data size of {result.shape[0]}/{processing_sampling_rate}hz {result .shape[0]}/{self.settings.outputSampleRate}hz")
 
-                if official:
+                if official or native:
                     outputData = result
                 elif receivedData.shape[0] != result.shape[0]:
                     # print("TODO FIX:::::PADDING", receivedData.shape[0], result.shape[0])

@@ -25,15 +25,29 @@ Stop the service and open **Components → Storage**. Safe cleanup removes cache
 
 The native Windows app can also clear the GPU cache separately. The first inference may take longer afterward. Shared files count once.
 
-## LAN access
+## Prepare your favorite voices
 
-Use a trusted LAN. Stop the service, select the server’s private IP address on the LAN page, set the port and save. Restart the service and enter the pairing information in Client. For a single client, leave **Exclusive** selected.
+In the Windows **Inference** panel, select up to four extra RVC models by name and format. The current model loads automatically. The next manual service start saves your choices.
+
+Under **Preset cache**, TensorRT-RTX can keep compiled data in RAM. This is off by default. Select a limit from 256 MiB to 64 GiB (default 2 GiB). VRAM auto release ranges from 5 seconds to 60 minutes (default 30 seconds). Low VRAM can release the spare graph earlier, even in Keep mode.
+
+## Remote access
+
+Use remote access only with people you trust. Keep HTTPS and pairing enabled, and do not offer the server as a public service.
+
+Stop the service. In **Network**, choose the IPv4 address of the Ethernet or Wi-Fi adapter connected to your router and set the port. Open **HTTPS · Pairing · WAN**, save your choices and start the service.
+
+- **LAN** starts with HTTPS and pairing enabled. Without pairing, anyone on this LAN can see models and change inference settings. Some changes persist. HTTP sends audio in clear text and cannot use pairing codes.
+- **WAN** requires HTTPS and pairing. Enter a domain name or public IPv4 address. Configure DNS and any port forwarding separately. Share codes only with trusted clients.
+- **Certificates** can be generated automatically. Export the public certificate and verify its fingerprint before trusting it on the client PC. For your own certificate, select a matching PEM chain and unencrypted key on Server. Never share the private key.
+
+Copy the pairing code into Client, or just the address if pairing is off. Remote control of the server’s audio devices requires a paired LAN connection and explicit permission.
 
 ![The microphone and headphones stay on the client PC while Server converts audio on a second PC.](images/lan-en.svg)
 
 This setup uses the client’s audio devices. Controlling audio devices on the server requires a compatible engine and separate permission.
 
-Over LAN you can select an existing voice. To import, edit or remove models, open Client on the server PC and connect locally.
+Remote clients can select an existing voice. To import, edit or remove models, open Client on the server PC and connect locally.
 
 ## ROCm (experimental)
 

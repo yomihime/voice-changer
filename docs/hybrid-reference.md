@@ -34,7 +34,7 @@ vcctl.bat host run
 
 Hybrid 1.9、VCC 1.2、Official RVC 1.2 以降では、同じサーバーのモデル管理で RVC v2 を一度登録すると、エンジンを切り替えても同じスロットを使えます。名前、説明、カバー、索引も共通です。
 
-- **PTH**　Hybrid 1.18.0-rc.2 では、標準の RVC v2 PTH を PyTorch CUDA で直接使用できます。ONNX Runtime や OpenVINO で使うときは、必要に応じて同じスロットに `.hybrid.onnx` を作成します。元の PTH と index は残ります。変換環境がない場合は「構成」から [PTH 変換](windows-setup.md#pth)を追加し、サービスを再起動してください。
+- **PTH**　Hybrid 1.19.0-rc.1 では、標準の RVC v2 PTH を PyTorch CUDA で直接使用できます。ONNX Runtime や OpenVINO で使うときは、必要に応じて同じスロットに `.hybrid.onnx` を作成します。元の PTH と index は残ります。変換環境がない場合は「構成」から [PTH 変換](windows-setup.md#pth)を追加し、サービスを再起動してください。
 - **ONNX**　VC_CLIENT のメタデータ 2.1 / 2.2 を含む、対応する単一ファイルを使います。Official は特徴抽出と音高処理に上流の実装を使い、デコーダーを ONNX Runtime で実行します。PTH への逆変換は行いません。Hybrid は対応する 48 kHz の F0 付き FP32 モデルから、ノイズと位相を制御できるグラフを同じスロットに作成します。その他の対応グラフは直接読み込みます。
 
 変換や検証に失敗した場合、新しいスロットは作成されません。「下载权重」は登録した元ファイルを保存します。削除すると生成ファイルも含めてスロット全体がごみ箱に移動するため、読み込み元は保管してください。共有推論や一部の CUDA 精度設定には、音源入力を分離した 48 kHz の F0 付きグラフが必要です。
@@ -88,7 +88,7 @@ Windows ネイティブ版では、導入後も「構成」→「依存関係を
 | PyTorch CUDA + OpenVINO | `torch-ov` | OpenVINO のデバイスを追加 |
 | PyTorch CUDA + ORT GPU + OpenVINO | `torch-all` | 上記のすべて |
 
-表の最後の 4 構成はHybrid 1.18.0-rc.2 と対応する Server で利用できます。CUDA Graph を有効にし、同じ GPU で全段を実行する場合、標準の PTH は PyTorch を優先します。PyTorch 単体では ONNX 形式の音声モデル、埋め込みモデルの変更、Beatrice は使用できません。PyTorch でも前処理の重みを読むために `onnx` が必要です。
+Hybrid 1.19.0-rc.1 と対応する Server では、上記の PyTorch CUDA 4 構成に TensorRT-RTX を追加できます。対応する名前は順に `torch-rtx-cuda`、`torch-rtx-ort`、`torch-rtx-ov`、`torch-rtx-all` です。[対象の PTH と設定](hybrid.md#runtime)では「自動」で TensorRT-RTX を優先します。元の PTH を直接使う場合は PyTorch CUDA を指定します。PyTorch 単体では ONNX 形式の音声モデル、埋め込みモデルの変更、Beatrice は使用できません。PyTorch でも前処理の重みを読むために `onnx` が必要です。
 
 ダウンロード量を最小にするには ORT CPU のみを選びます。対応する NVIDIA GPU では標準 PTH に PyTorch CUDA、ONNX モデルに ORT GPU を推奨します。ORT の GPU 版でも CPU での実行が可能です。特徴抽出とデコードに CUDA、音高抽出に OpenVINO を使用する場合は CUDA + OpenVINO を選んでください。
 

@@ -48,6 +48,20 @@ class SharedGatewayTest(unittest.IsolatedAsyncioTestCase):
         self.cover = b"fixture-image"
         self.requests = []
 
+    async def test_prediction_is_local_idle_and_does_not_grant_a_lease(self):
+        route = "/api/v1/hybrid/predict"
+        headers = {**ADMIN, "x-vcc-generation": "0", "x-vcc-preset": "8:"+"a"*32+":cuda-all:60:240000:4080"}
+        self.assertGreaterEqual((await self.remote.post(route, headers=headers)).status_code, 400)
+        for key, value, status in (("x-vcc-generation", "9", 409), ("x-vcc-preset", "cpu", 400),
+                                   ("x-vcc-session", "not-a-session", 409)):
+            self.assertEqual((await self.local.post(route, headers={**headers, key: value})).status_code, status)
+        self.assertFalse(self.requests)
+        self.assertTrue((await self.local.post(route, headers=headers)).json()["accepted"])
+        self.assertFalse(self.gateway.session.busy)
+        self.gateway.session.acquire()
+        self.assertEqual((await self.local.post(route, headers=headers)).status_code, 409)
+        self.assertEqual(len(self.requests), 1)
+
     async def reply(self, request):
         self.requests.append(request)
         headers = request.headers
@@ -55,6 +69,10 @@ class SharedGatewayTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(key, headers)
         self.assertEqual(headers["x-vcc-token"], "private")
         path = request.url.path
+        if path == "/_vcc/predict":
+            self.assertEqual(headers["x-vcc-control"], "predict")
+            self.assertNotIn("x-vcc-lease", headers)
+            return httpx.Response(202)
         if path != "/_vcc/session/open":
             self.assertNotIn("x-vcc-profile", headers)
         if path.startswith("/_vcc/cover/"):

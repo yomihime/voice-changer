@@ -9,8 +9,10 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import subprocess
 import sys
 import sysconfig
+import tempfile
 import zipfile
 
 if __package__:
@@ -22,7 +24,7 @@ else:
 
 
 ROOT = manage.ROOT
-VERSION = "1.2.0"
+VERSION = "3.0.0"
 RUNTIME_VERSION = "1.0.0"
 RUNTIME_REVISION = "1"
 LOCK = offline.LOCK_FILE
@@ -170,13 +172,25 @@ def wheel_files(directory, lock):
     return wheels
 
 
-def plugin_files(wheel_dir=None, lock=None, lock_digest=None, *, official=False):
+NATIVE_RVC = "server/voice_changer/RVC/backend"
+
+
+def build_vcc(output, wheel_dir, lock, lock_digest):
+    # Build outside the source tree. Never reuse a DLL found in a working installation.
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix="build-rvcn-") as directory:
+        subprocess.run([str(ROOT / "scripts/rvcn/build.cmd")], cwd=directory, check=True)
+        sources = plugin_files(wheel_dir, lock, lock_digest, native=Path(directory) / "rvcn.dll")
+        return build(output / PLUGIN, sources, kind="engine")
+
+
+def plugin_files(wheel_dir=None, lock=None, lock_digest=None, *, official=False, native=None):
     lock = lock or manage.LOCK
     if wheel_dir:
         yield from wheel_files(wheel_dir, lock)
     for path in manage.application_files():
         relative = path.relative_to(ROOT)
         if official and relative.as_posix() in {
+            f"{NATIVE_RVC}/rvcn.py", f"{NATIVE_RVC}/native.py",
             "server/voice_changer/RVC/backend/legacy.py", "server/voice_changer/RVC/backend/hybrid.py",
             "server/voice_changer/Beatrice/open_stream.py", "server/voice_changer/Beatrice/open_network.py",
             "server/model_converter/beatrice/network.py",
@@ -189,6 +203,10 @@ def plugin_files(wheel_dir=None, lock=None, lock_digest=None, *, official=False)
         yield "server/worker.json", ROOT / "server/official_worker.json", None
     else:
         yield "server/worker.json", ROOT / "server/worker.json", None
+        if native:
+            yield f"{NATIVE_RVC}/rvcn.dll", native, manage.file_hash(native)
+            for name in ("LICENSE", "third_party/DirectX-Headers/LICENSE", "UPSTREAM.md"):
+                yield f"third_party/rvcn/{name}", ROOT / "third_party/rvcn" / name, None
     for name in LICENSES:
         yield name, ROOT / name, None
     yield LOCK, lock, lock_digest
@@ -204,6 +222,8 @@ def hybrid_files(wheel_dir=None, *, cuda=False, source=HYBRID_ROOT):
     for name in (*LICENSES, *offline.HYBRID_FILES):
         if name.startswith("hybrid/"):
             path = source / name.removeprefix("hybrid/")
+            if name == "hybrid/rtx.py" and "torch-rtx-cuda" not in offline.hybrid_variants(hybrid_version(source)):
+                continue
             if path.resolve() != path or not path.is_file():
                 raise ValueError(f"Missing or linked Hybrid source: {name}")
             yield name, path, manage.file_hash(path)
@@ -398,12 +418,12 @@ def main():
     lock, lock_digest = select_lock(args.wheel_lock)
     args.output.mkdir(parents=True)
     with (args.output / "SHA256SUMS").open("x", encoding="ascii", newline="\n") as sums:
-        # Public desktop builds only contain the Legacy asset on its initial release.
-        include_vcc = not os.environ.get("VC_DESKTOP_FEED") or os.environ.get("VC_VCC_RELEASE") == "first"
-        # Subsequent desktop builds reuse all published engines. Release changed ones separately.
+        # Reuse the previous catalog unless this build explicitly upgrades VCC.
+        include_vcc = not os.environ.get("VC_DESKTOP_FEED") or os.environ.get("VC_VCC_RELEASE") in {"first", "v3"}
+        # With a previous catalog, only build explicitly selected engine updates.
         include_engines = args.target == "lightweight" and not os.environ.get("VC_DESKTOP_PREVIOUS")
         if args.target in {"plugin", "all"} or (args.target == "lightweight" and include_vcc):
-            sums.write(build(args.output / PLUGIN, plugin_files(args.wheel_dir, lock, lock_digest), kind="engine"))
+            sums.write(build_vcc(args.output, args.wheel_dir, lock, lock_digest))
         if args.target in {"official", "all"} or include_engines:
             sources = plugin_files(args.wheel_dir, lock, lock_digest, official=True)
             sums.write(build(args.output / OFFICIAL, sources, kind="engine", official=True))

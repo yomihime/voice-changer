@@ -36,6 +36,9 @@ HYBRID_RUNTIMES = {
     "torch-cuda": ("torch",), "torch-ort": ("torch", "ort"),
     "torch-ov": ("torch", "ov"), "torch-all": ("torch", "ort", "ov"),
 }
+HYBRID_RTX_VARIANTS = {key.replace("torch-", "torch-rtx-"): key
+                       for key in HYBRID_RUNTIMES if key.startswith("torch-")}
+HYBRID_RUNTIMES.update({key: HYBRID_RUNTIMES[base] for key, base in HYBRID_RTX_VARIANTS.items()})
 HYBRID_VARIANTS = tuple(HYBRID_RUNTIMES)
 HYBRID_TORCH_VARIANTS = tuple(v for v, runtimes in HYBRID_RUNTIMES.items() if "torch" in runtimes)
 HYBRID_CUDA_VARIANTS = ("cuda", "cuda-only", *HYBRID_TORCH_VARIANTS)
@@ -75,7 +78,7 @@ HYBRID_FILES = (
     "hybrid/__init__.py", "hybrid/worker.json", "hybrid/hybrid_worker.py", "hybrid/catalog.py",
     "hybrid/engine.py", "hybrid/runtime.py", "hybrid/stream.py", "hybrid/transport.py", "hybrid/library.py",
     "hybrid/scheduling.py", "hybrid/policy.py", "hybrid/cuda_binding.py", "hybrid/precision.py",
-    "hybrid/torch_backend.py", "hybrid/torch_front.py",
+    "hybrid/torch_backend.py", "hybrid/torch_front.py", "hybrid/rtx.py",
     "hybrid/rocm.py", "hybrid/ov_gpu.py", "hybrid/prepare.py", "server/voice_changer/RVC/stream_graph.py",
     "server/const.py", "server/data/ModelSlot.py", "server/voice_changer/model_library.py",
     "server/voice_changer/model_families.py", "server/voice_changer/beatrice_library.py",
@@ -150,8 +153,10 @@ def hybrid_variants(version):
         return ()
     release, _, prerelease = version.partition("+")[0].partition("-")
     number = tuple(map(int, release.split(".")))
-    if number > (1, 16, 0) or (number == (1, 16, 0) and not prerelease):
+    if number >= (1, 19, 0):
         return HYBRID_VARIANTS
+    if number > (1, 16, 0) or (number == (1, 16, 0) and not prerelease):
+        return tuple(v for v in HYBRID_VARIANTS if v not in HYBRID_RTX_VARIANTS)
     if number > (1, 3, 0) or (number == (1, 3, 0) and not prerelease):
         return tuple(v for v in HYBRID_VARIANTS if v not in HYBRID_TORCH_VARIANTS)
     return ()
@@ -212,6 +217,8 @@ def _index(raw, manifest):
         required = (REQUIRED - {"runtime/python.exe"}) | {LOCK_FILE}
         if hybrid:
             required = {*HYBRID_FILES, lock}
+            if "torch-rtx-cuda" not in hybrid_variants(manifest["version"]):
+                required.discard("hybrid/rtx.py")
             version = manifest["version"].split("+")[0]
             if (tuple(map(int, version.split("-")[0].split("."))) < (1, 15, 0)
                     or version in ("1.15.0-rc.1", "1.15.0-rc.2", "1.15.0-rc.3")):
@@ -241,6 +248,10 @@ def _index(raw, manifest):
                 required.discard("hybrid/cuda_binding.py")
             if manifest["version"] == "1.0.0":
                 required.discard("hybrid/scheduling.py")  # Earlier single-client packages.
+        if manifest["engine"] == "vcc" and manifest["version"].startswith("3."):
+            required.update({"server/voice_changer/RVC/backend/" + name
+                             for name in ("native.py", "rvcn.py", "rvcn.dll")})
+            required.update({"third_party/rvcn/LICENSE", "third_party/rvcn/third_party/DirectX-Headers/LICENSE"})
         if manifest["engine"] == "rvc-official":
             required.update({"server/official_worker.py", "third_party/rvc/UPSTREAM.md",
                              "third_party/rvc/LICENSE", "third_party/rvc/vendor-manifest.json",
@@ -255,6 +266,9 @@ def _index(raw, manifest):
             profile = manifest["profile"]
             packages = [n.split("/")[1].split("-")[0].casefold() for n in wheels]
             runtimes = HYBRID_RUNTIMES[profile]
+            rtx = ["tensorrt_rtx_cu13_bindings", "tensorrt_rtx_cu13_libs"] if profile in HYBRID_RTX_VARIANTS else []
+            if sorted(n for n in packages if n.startswith("tensorrt")) != rtx:
+                raise ValueError("Hybrid TensorRT-RTX wheels do not match the profile")
             ort = "onnxruntime_gpu" if profile in HYBRID_CUDA_VARIANTS else "onnxruntime"
             if [n for n in packages if n.startswith("onnxruntime")] != ([ort] if "ort" in runtimes else []):
                 raise ValueError("Hybrid ONNX Runtime wheel does not match the profile")

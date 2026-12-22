@@ -31,7 +31,10 @@ struct Popup {
     int allDeps() const {return minDeps()+1;}
     bool fixed() const {return selection==L"fixed";}
     bool torchOption() const {return !fixed() && includes(L"torch",L"torch-cuda");}
-    Text fullVariant() const {return torchOption()?L"torch-all":L"cuda";}
+    Text fullVariant() const {
+        if (includes(L"tensorrt-rtx-cu13-libs",L"torch-rtx-all")) return L"torch-rtx-all";
+        return torchOption()?L"torch-all":L"cuda";
+    }
     void setDependencies(const Json& packages,const Text& preset,bool existing) {
         selection=preset;
         if (existing) installed=preset;
@@ -48,6 +51,7 @@ struct Popup {
         add(L"onnxruntime",L"ONNX Runtime  ·  CPU");
         add(L"onnxruntime-gpu",L"ONNX Runtime  ·  CUDA");
         add(L"openvino",L"OpenVINO");
+        if (!fixed()) add(L"tensorrt-rtx-cu13-libs",L"TensorRT-RTX  ·  PyTorch CUDA");
         if (fixed()) {
             add(L"torchcrepe",L"CREPE");
             add(L"torchfcpe",L"FCPE");
@@ -122,6 +126,7 @@ struct Popup {
         else {
             auto& name=mainDeps[i-depStart].name;
             bool torch=includes(L"torch",selection);
+            bool rtx=includes(L"tensorrt-rtx-cu13-libs",selection);
             bool ov=includes(L"openvino",selection);
             bool gpu=includes(L"onnxruntime-gpu",selection);
             bool cpu=includes(L"onnxruntime",selection);
@@ -133,9 +138,14 @@ struct Popup {
                 if (torch && cpu) {gpu=true;cpu=false;}
             }
             if (name==L"onnxruntime") {cpu=!cpu;gpu=false;torch=false;}
+            if (name==L"tensorrt-rtx-cu13-libs") {
+                rtx=!rtx;
+                if (rtx) {torch=true;gpu=gpu||cpu;cpu=false;}
+            }
             if (!torch && !ov && !gpu && !cpu) return; // At least one runtime must remain.
             if (torch) selection=gpu?(ov?L"torch-all":L"torch-ort"):(ov?L"torch-ov":L"torch-cuda");
             else selection=gpu?(ov?L"cuda":L"cuda-only"):cpu?(ov?L"cpu":L"ort-only"):L"ov-only";
+            if (torch && rtx) selection.insert(6,L"rtx-");
         }
         for (int k=0;k<count;++k) {
             auto b=depRow(k);
@@ -220,7 +230,7 @@ struct Popup {
             count=minDeps()+(fixed()?0:2);
         } else if (menu()) {
             count=std::min(int(items.size()),std::clamp((limit-94)/40,1,10));
-            width=274;
+            width=std::any_of(items.begin(),items.end(),[](const Text& text){return text.size()>27;})?438:274;
             height=16+40*count+(count<int(items.size())?26:0);
             auto match=std::find(items.begin(),items.end(),current);
             if (match!=items.end()) offset=std::max(0,int(match-items.begin())-count+1);

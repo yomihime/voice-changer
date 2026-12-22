@@ -120,6 +120,8 @@ def load_vcc(config, engine_id="vcc"):
     elif os.environ.get("VC_CHECK_RVC_IMPORTS") == "1":
         # An empty library otherwise skips native dependencies used on first load.
         importlib.import_module("voice_changer.RVC.backend.legacy")
+        if (Path(__file__).parent / "voice_changer/RVC/backend/rvcn.dll").is_file():
+            importlib.import_module("voice_changer.RVC.backend.rvcn")._library()
     elif sys.platform == "win32" and any(
         slot.voiceChangerType == "RVC" for slot in manager.modelSlotManager.getAllSlotInfo()
     ):

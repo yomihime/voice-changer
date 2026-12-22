@@ -21,7 +21,7 @@ Extract the Windows x64 desktop ZIP to a writable folder and open `Start.bat`. C
 
 | Model | What to prepare before starting the service |
 | --- | --- |
-| Standard RVC v2 PTH | On a compatible NVIDIA GPU, choose PyTorch CUDA to open the file directly. No separate converter needed. |
+| Standard RVC v2 PTH | On a compatible NVIDIA GPU, choose PyTorch CUDA to open the file directly. No separate converter needed. For supported RTX cards, add [TensorRT-RTX](hybrid.en.md#runtime). |
 | Compatible RVC v2 ONNX | Choose ONNX Runtime or OpenVINO. Skip the converter. |
 | [Beatrice V2 rc.0 ZIP](hybrid.en.md#beatrice) | Install OpenVINO and try the CPU first. |
 

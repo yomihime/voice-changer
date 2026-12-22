@@ -140,6 +140,9 @@ struct HybridLaunch {
     bool npu=false,rocm=false;
     Text policy=L"333", slots, ovGpu; // Empty on pre-1.6 settings. Independent OpenVINO GPU permissions.
     bool metrics=false, warmCpu=false, warmCuda=false, warmAll=false, graph=false, pitchBatch=false;
+    bool cacheDisk=true, cacheRam=false, predict=true;
+    Text cacheVram=L"auto";
+    int cacheRamMiB=2048, cacheVramSeconds=30;
     bool ortCpu=false; // Installed runtime, never a persisted preference.
     bool valid() const {
         return policy.size()==3 && policy.find_first_not_of(L"123")==Text::npos &&
@@ -187,6 +190,12 @@ struct HybridLaunch {
         Json result={{"policy",utf8(policy)},{"metrics",metrics},{"warmCpu",warmCpu},
                 {"warmCuda",warmCuda},{"warmAll",warmAll},{"graph",graph},{"warmSlots",utf8(slots)}};
         if (pitchBatch) result["pitchBatch"]=true;
+        if (!cacheDisk) result["cacheDisk"]=false;
+        if (cacheRam) result["cacheRam"]=true;
+        if (cacheRamMiB!=2048) result["cacheRamMiB"]=cacheRamMiB;
+        if (cacheVramSeconds!=30) result["cacheVramSeconds"]=cacheVramSeconds;
+        if (!predict) result["predict"]=false;
+        if (cacheVram!=L"auto") result["cacheVram"]=utf8(cacheVram);
         if (rocm) result["rocm"]=true;
         if (npu) result["npu"]=true;
         if (!ovGpu.empty()) result["ovGpu"]=utf8(ovGpu);
@@ -220,6 +229,8 @@ struct HybridLaunch {
         vars.erase(std::remove_if(vars.begin(),vars.end(),[](const Text& v){
             for (auto key:{L"VC_HYBRID_PROFILE=",L"VC_HYBRID_PARALLEL=",L"VC_HYBRID_WARM_SLOTS=",
                            L"VC_HYBRID_WARM_PROFILES=",L"VC_HYBRID_METRICS=",L"VC_HYBRID_POLICY=",L"VC_HYBRID_OV_GPU=",L"VC_HYBRID_NPU=",L"VC_HYBRID_ROCM=",
+                           L"VC_HYBRID_RTX_RAM_MIB=",L"VC_HYBRID_RTX_VRAM_SECONDS=",
+                           L"VC_HYBRID_RTX_DISK=",L"VC_HYBRID_RTX_RAM=",L"VC_HYBRID_RTX_VRAM=",L"VC_HYBRID_PREDICT=",
                            L"VC_HYBRID_ACCEL=",L"VC_HYBRID_RUNTIMES=",L"VC_HYBRID_PITCH_BATCH="})
                 if (!_wcsnicmp(v.c_str(),key,wcslen(key))) return true;
             return false;
@@ -236,6 +247,15 @@ struct HybridLaunch {
         vars.push_back(metrics?L"VC_HYBRID_METRICS=1":L"VC_HYBRID_METRICS=0");
         vars.push_back(graph && canGraph()?L"VC_HYBRID_ACCEL=graph":L"VC_HYBRID_ACCEL=off");
         if (pitchBatch && canBatch()) vars.push_back(L"VC_HYBRID_PITCH_BATCH=1");
+        if (!cacheDisk) vars.push_back(L"VC_HYBRID_RTX_DISK=0");
+        if (cacheRam) {
+            vars.push_back(L"VC_HYBRID_RTX_RAM=1");
+            vars.push_back(L"VC_HYBRID_RTX_RAM_MIB="+std::to_wstring(cacheRamMiB));
+        }
+        if (cacheVram==L"auto" && cacheVramSeconds!=30)
+            vars.push_back(L"VC_HYBRID_RTX_VRAM_SECONDS="+std::to_wstring(cacheVramSeconds));
+        if (!predict) vars.push_back(L"VC_HYBRID_PREDICT=0");
+        if (cacheVram==L"off" || cacheVram==L"keep") vars.push_back(L"VC_HYBRID_RTX_VRAM="+cacheVram);
         Text warm;
         if (warmCpu && canWarmCpu()) warm=ortCpu?L"ort":L"cpu";
         if (warmCuda && canWarmCuda()) warm+=warm.empty()?L"cuda-vec":L",cuda-vec";

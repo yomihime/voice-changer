@@ -21,7 +21,7 @@ import uvicorn
 
 from host.__main__ import parse_args, serve
 from host.gateway import Gateway
-from host.lan import FORM, SESSION, LanGateway, allowed_setting, private_ipv4, tls_context
+from host.lan import FORM, SESSION, LanGateway, allowed_setting, make_server, private_ipv4, tls_context, wan_address
 from host.supervisor import Endpoint, Supervisor
 
 
@@ -29,6 +29,7 @@ IP = "192.168.2.3"
 TOKEN = "f" * 64
 AUTH = {"Authorization": "Bearer " + TOKEN}
 PORT = 18888
+DNS = "voice.example.org"
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -89,6 +90,153 @@ class LanTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(args.lan_ip, IP)
             self.assertTrue(args.lan_server_device)
 
+    def test_remote_flags(self):
+        managed = ["--managed-lan", "--watch-stdin", "--lan-ip"]
+        wan = ["--wan-host", DNS.upper()]
+        public = "8.8.8.8"
+        anonymous = ["--lan-no-pairing"]
+        plain = ["--lan-http", *anonymous]
+        for options in ([*managed, IP, *wan], [*managed, public, *wan], [*managed, IP, *anonymous],
+                        [*managed, IP, *plain], [*managed, IP, "--wan-host", public]):
+            with patch.object(sys, "argv", ["host", *options]):
+                _, args = parse_args()
+                self.assertEqual(args.wan_host, options[-1].lower() if "--wan-host" in options else "")
+                self.assertEqual(args.lan_http, "--lan-http" in options)
+                self.assertEqual(args.lan_no_pairing, "--lan-no-pairing" in options)
+        for options in (wan, anonymous, plain, [*managed, public], [*managed, "0.0.0.0", *wan],
+                        [*managed, "127.0.0.1", *wan], [*managed, "224.0.0.1", *wan],
+                        [*managed, IP, "--wan-host", ""], [*managed, IP, *wan, *anonymous],
+                        [*managed, IP, *wan, "--lan-server-device"], [*managed, IP, *wan, *plain],
+                        [*managed, IP, *anonymous, "--lan-server-device"], [*managed, IP, "--lan-http"],
+                        [*managed, IP, *plain, "--tls-cert", "a", "--tls-key", "b"]):
+            with self.subTest(options=options), patch.object(sys, "argv", ["host", *options]), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parse_args()
+        for value in ("", IP, "100.64.0.1", "localhost", "a.localhost", "127.0.0.1", "0.0.0.0",
+                      "224.0.0.1", "169.254.0.1", "127.1", "127.0.0.0001", "bad..test", "bad-.test",
+                      "a.test:123", "a.test/path", "https://a.test", "a@b.org", "*.example.org",
+                      "x" * 64 + ".test", "x.test\n", "::1"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                wan_address(value)
+
+    async def test_anonymous_lan(self):
+        for https, scheme, port in ((False, "http", 80), (True, "https", 443)):
+            app = LanGateway(self.gateway, IP, port, None, False, https=https, pairing=False)
+            address = f"{scheme}://{IP}:{port}"
+            self.assertEqual(app.manage("pair"), {"pairing_code": address})
+            self.assertEqual(app.status(), dict(ip=IP, port=port, https=https, pairing=False, paired=True,
+                                                server_device=False, wan_host=""))
+            spoof = {"x-forwarded-for": "192.168.1.1", "x-forwarded-proto": "https"}
+            async with httpx.AsyncClient(base_url=address, headers=spoof,
+                                         transport=httpx.ASGITransport(app=app, client=("8.8.8.8", 123))) as outside:
+                self.assertEqual((await outside.get("/info")).status_code, 403)
+            async with httpx.AsyncClient(base_url=address, headers=spoof,
+                                         transport=httpx.ASGITransport(app=app, client=(IP, 123))) as client:
+                self.assertEqual((await client.get("/info")).status_code, 200)
+                self.assertNotIn("x-forwarded-for", self.calls[-1][1])
+                self.assertEqual((await client.get("/info", headers=AUTH)).status_code, 401)
+                self.assertEqual((await client.get("/info", headers={"origin": address})).status_code, 400)
+                self.assertEqual((await client.get("/info", headers={"host": IP + ":99"})).status_code, 400)
+                self.assertEqual((await client.post("/api/v1/worker/start", json={})).status_code, 404)
+                self.worker.updated = time.monotonic()
+                lease = await client.post(SESSION + "acquire", json={}, headers={
+                    "x-vcc-instance": "fixture", "x-vcc-generation": "0"})
+                owner = {"x-vcc-session": lease.raise_for_status().json()["token"]}
+                denied = await client.post(SESSION + "update_settings", headers=owner,
+                                           data={"key": "serverAudioStated", "val": "1"})
+                self.assertEqual(denied.status_code, 403)
+                self.assertEqual((await client.post(SESSION + "test", headers=owner, json={})).status_code, 200)
+                self.assertEqual(self.calls[-1][1]["x-vcc-client-only"], "1")
+                app.manage("disconnect")
+                self.assertFalse(app.status()["paired"])
+                self.assertEqual((await client.get("/info")).status_code, 401)
+                self.assertEqual(app.manage("pair"), {"pairing_code": address})
+                self.assertEqual((await client.post(SESSION + "test", headers=owner, json={})).status_code, 409)
+
+                async def partial_body():
+                    yield b"{"
+                    app.manage("disconnect")
+                    app.manage("pair")
+                    yield b"}"
+
+                stale = await client.post(SESSION + "acquire", content=partial_body(), headers={
+                    "content-length": "2", "content-type": "application/json",
+                    "x-vcc-instance": "fixture", "x-vcc-generation": "0"})
+                self.assertEqual(stale.status_code, 401)
+                self.assertFalse(self.gateway.current_session().busy)
+
+    async def test_wan_requires_advertised_authority_and_pairing(self):
+        app = LanGateway(self.gateway, IP, 443, TOKEN, False, wan_host=DNS)
+        self.gateway.lan = app
+        app.certificate.update(certificate_path="private.cer", certificate_sha256="fixture-digest")
+        local = await self.local.get("/api/v1/status")
+        self.assertEqual(local.json()["lan"]["wan_host"], DNS)
+        self.assertNotIn(TOKEN, local.text)
+        self.assertEqual(app.manage("pair"), {"pairing_code": f"https://{DNS}:443 {TOKEN}"})
+        async with httpx.AsyncClient(base_url=f"https://{DNS}",
+                                     transport=httpx.ASGITransport(app=app, client=("8.8.8.8", 123))) as client:
+            self.assertEqual((await client.get("/info")).status_code, 401)
+            client.headers.update(AUTH)
+            response = await client.get("/api/v1/status", headers={"host": DNS.upper() + ":443"})
+            self.assertEqual(response.raise_for_status().json()["lan"], {"server_device_control": False})
+            for hidden in ("private.cer", "fixture-digest", TOKEN):
+                self.assertNotIn(hidden, response.text)
+            self.assertEqual((await client.get("/info")).status_code, 200)
+            self.assertEqual((await client.get(f"http://{DNS}/info")).status_code, 400)
+            for bad in (IP, DNS + ".invalid", DNS + ":444"):
+                self.assertEqual((await client.get("/info", headers={"host": bad, "x-forwarded-host": DNS})).status_code, 400)
+            self.assertEqual((await client.post("/api/v1/lan/control", json={})).status_code, 404)
+            app.manage("rotate")
+            self.assertEqual((await client.get("/info")).status_code, 401)
+
+    @unittest.skipUnless(sys.platform == "win32", "Uses automatic certificate generation")
+    async def test_wan_https_and_private_http_listeners_on_loopback(self):
+        self.gateway.lan_control = object()
+        for wan in (True, False):
+            with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, LOCALAPPDATA=temp), \
+                    socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                sock.listen()
+                port = sock.getsockname()[1]
+                flags = ["--wan-host", DNS] if wan else ["--lan-http", "--lan-no-pairing"]
+                with patch.object(sys, "argv", ["host", "--managed-lan", "--watch-stdin", "--lan-ip", IP,
+                                                "--port", str(port), *flags]):
+                    _, args = parse_args()
+                server = make_server(self.gateway, args)
+                task = asyncio.create_task(server.serve(sockets=[sock]))
+                try:
+                    async with asyncio.timeout(5):
+                        while not server.started:
+                            if task.done():
+                                await task
+                                self.fail("Listener exited before startup")
+                            await asyncio.sleep(.01)
+                    app = self.gateway.lan
+                    scheme = app.scheme
+                    authority = f"{app.host}:{port}"
+                    url = f"{scheme}://127.0.0.1:{port}/api/v1/status"
+                    headers = {"host": authority}
+                    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    if wan:
+                        public = Path(app.status()["certificate_path"])
+                        context.load_verify_locations(cadata=public.read_bytes())
+                        headers["authorization"] = "Bearer " + app.manage("pair")["pairing_code"].split()[1]
+                    else:
+                        self.assertNotIn("certificate_path", app.status())
+                        self.assertFalse(list(Path(temp).iterdir()))
+                    async with httpx.AsyncClient(verify=context, trust_env=False, headers=headers) as client:
+                        if wan:
+                            status = await client.get(url, extensions={"sni_hostname": DNS})
+                        else:
+                            rejected = await client.get(url, headers={"x-forwarded-for": IP})
+                            self.assertEqual(rejected.status_code, 403)
+                            with patch("host.lan.private_ipv4", return_value=IP):
+                                status = await client.get(url)
+                        self.assertEqual(status.raise_for_status().json()["lan"], {"server_device_control": False})
+                finally:
+                    server.should_exit = True
+                    await asyncio.wait_for(task, timeout=5)
+
     async def test_only_native_https(self):
         for headers, expected in (
             ({"Authorization": "wrong"}, 401), ({"Host": "localhost:18888"}, 400),
@@ -145,6 +293,23 @@ class LanTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await acquire(self.local)).status_code, 200)
         self.assertEqual((await acquire(self.remote)).status_code, 409)
 
+    async def test_remote_catalog_keeps_local_paths_and_device_names_private(self):
+        catalog = dict(status="OK", voiceChangerParams={"model_dir": "private"}, python="private",
+                       serverAudioInputDevices=["private"], serverAudioOutputDevices=["private"],
+                       modelSlots=[{"modelFile": r"C:\private\voice.pth", "name": "voice"}])
+        app = LanGateway(self.gateway, IP, PORT, None, False, pairing=False)
+        async with httpx.AsyncClient(base_url=f"https://{IP}:{PORT}",
+                                     transport=httpx.ASGITransport(app=app, client=(IP, 1234))) as client:
+            with patch.object(self.gateway.client, "send", side_effect=lambda *a, **kw: httpx.Response(200, json=catalog)):
+                self.gateway.session.acquire()
+                owner = {"x-vcc-session": self.gateway.session.token, "content-type": FORM}
+                for response in (await client.get("/info"),
+                                 await client.post(SESSION+"update_settings", headers=owner, content="key=tran&val=1")):
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn("private", response.text)
+                    self.assertEqual(response.json()["modelSlots"][0]["modelFile"], "voice.pth")
+                self.assertIn("serverAudioInputDevices", (await self.client(device=True).get("/info")).json())
+
     async def test_device_opt_in_and_bounds(self):
         privileged = self.client(device=True)
         self.assertTrue((await privileged.get("/api/v1/status")).json()["lan"]["server_device_control"])
@@ -161,11 +326,13 @@ class LanTest(unittest.IsolatedAsyncioTestCase):
                      "key=beatriceSelection&val=10:beatrice-open", "key=indexRatio&val=0.9"):
             self.assertEqual((await self.remote.post(route, headers=owner, content=text)).status_code, 200)
         for text in (b"key=volumeMode&val=sqrt", b"key=rmvpeThreshold&val=0.03",
+                     b"key=indexScope&val=short", b"key=indexScope&val=full",
                      b"key=hybridProfile&val=torch:cuda-all-e", b"key=hybridRuntime&val=auto",
                      b"key=modelSlotIndex&val=ov:cpu:1"):
             self.assertTrue(allowed_setting(text, False, hybrid=True))
             self.assertFalse(allowed_setting(text, False))
         for text in (b"key=hybridProfile&val=bad:cpu", b"key=hybridRuntime&val=untrusted",
+                     b"key=indexScope&val=bad",
                      b"key=volumeMode&val=invalid", b"key=rmvpeThreshold&val=nan", b"key=rmvpeThreshold&val=1.1"):
             self.assertFalse(allowed_setting(text, False, hybrid=True))
         for text in (b"key=recordIO&val=1", b"key=serverAudioStated&val=2", b"key=tran&val=25",
@@ -211,6 +378,45 @@ class LanTest(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(sys.platform == "win32", "DPAPI is available on Windows only")
 class TlsTest(unittest.IsolatedAsyncioTestCase):
+    def test_domain_chain(self):
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from host.lan import _dpapi
+
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, LOCALAPPDATA=temp):
+            details = {}
+            tls_context(DNS.upper(), None, None, details=details)
+            folder = Path(details["certificate_path"]).parent
+            pem = folder / "server.pem"
+            cert = x509.load_pem_x509_certificate(pem.read_bytes())
+            names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            self.assertEqual(names.get_values_for_type(x509.DNSName), [DNS])
+            password = _dpapi((folder / "password.dpapi").read_bytes(), encrypt=False)
+            key = serialization.load_pem_private_key((folder / "server.key").read_bytes(), password)
+            private = folder / "fixture.key"
+            private.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                  serialization.NoEncryption()))
+            manual = {}
+            tls_context(DNS, pem, private, details=manual)
+            self.assertEqual(manual, {"certificate_sha256": details["certificate_sha256"]})
+            with self.assertRaises(ssl.SSLError):
+                tls_context(DNS, pem, folder / "server.key", details=manual)
+            with self.assertRaisesRegex(ValueError, "DNS SAN"):
+                tls_context("another.example.org", pem, private)
+            with self.assertRaisesRegex(ValueError, "IP SAN"):
+                tls_context(IP, pem, private)
+            leaf = (x509.CertificateBuilder().subject_name(cert.subject).issuer_name(cert.issuer)
+                    .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                    .not_valid_before(cert.not_valid_before_utc).not_valid_after(cert.not_valid_after_utc)
+                    .add_extension(x509.SubjectAlternativeName([x509.DNSName("*.example.org")]), critical=False)
+                    .sign(key, hashes.SHA256()))
+            chain = folder / "chain.pem"
+            chain.write_bytes(leaf.public_bytes(serialization.Encoding.PEM) + pem.read_bytes())
+            tls_context(DNS, chain, private, details=manual)
+            self.assertEqual(manual["certificate_sha256"], leaf.fingerprint(hashes.SHA256()).hex())
+            with self.assertRaisesRegex(ValueError, "DNS SAN"):
+                tls_context("nested." + DNS, chain, private)
+
     def test_own_certificate(self):
         from cryptography import x509
         from cryptography.hazmat.primitives import serialization

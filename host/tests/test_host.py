@@ -29,6 +29,23 @@ from host.supervisor import Supervisor, engine_version, server_version
 
 
 class WorkerShutdown(unittest.IsolatedAsyncioTestCase):
+    async def test_preparation_filters_events_and_clears_on_disconnect(self):
+        worker = Supervisor.__new__(Supervisor)
+        pipe = asyncio.StreamReader()
+        worker.preparation = None
+        reading = asyncio.create_task(worker._read_progress(pipe))
+        pipe.feed_data(b'{"preparation":"compile","stage":"rvc","done":2,"total":3,"file":"private"}\n')
+        pipe.feed_data(b'not-json\n{"preparation":"warm","done":5,"total":3}\n')
+        await asyncio.sleep(0)
+        self.assertEqual(worker.preparation, dict(phase="compile", stage="rvc", done=2, total=3))
+        pipe.feed_data(b'{"preparation":"idle"}\n')
+        await asyncio.sleep(0)
+        self.assertIsNone(worker.preparation)
+        pipe.feed_data(b'{"preparation":"warm"}\n')
+        pipe.feed_eof()
+        await asyncio.wait_for(reading, 1)
+        self.assertIsNone(worker.preparation)
+
     async def test_sample_finishes_during_shutdown(self):
         endpoint = object()
         worker = Supervisor.__new__(Supervisor)

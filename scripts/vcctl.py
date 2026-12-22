@@ -101,7 +101,7 @@ def _hybrid_policy(data, plugin, prefs, variant, runtime_policy, *, checking=Fal
     installed = offline.HYBRID_RUNTIMES[variant]
     if checking and runtime_policy:
         # Verify all selected extensions independently of the current server policy.
-        return "333", "graph", "000", "0", "0", installed, False
+        return "333", "graph", "000", "0", "0", installed, False, {}
     policy = os.environ.get("VC_HYBRID_POLICY")
     rocm = npu = False
     ov_mask = "000"
@@ -145,7 +145,7 @@ def _hybrid_policy(data, plugin, prefs, variant, runtime_policy, *, checking=Fal
     pitch_batch = os.environ.get("VC_HYBRID_PITCH_BATCH", "1" if native.get("pitchBatch") is True else "0")
     return (policy, accel, os.environ.get("VC_HYBRID_OV_GPU", ov_mask),
             os.environ.get("VC_HYBRID_NPU", "1" if npu else "0"),
-            os.environ.get("VC_HYBRID_ROCM", "1" if rocm else "0"), allowed, pitch_batch == "1")
+            os.environ.get("VC_HYBRID_ROCM", "1" if rocm else "0"), allowed, pitch_batch == "1", native)
 
 
 def _hybrid_exporter(data):
@@ -185,10 +185,29 @@ def _env(data, plugin=None, *, checking=False):
         variant, runtime_policy = offline.hybrid_distribution(plugin)
         env["VC_HYBRID_VARIANT"] = variant
         prefs = hybrid_profiles.details(data, variant=variant)
-        policy, accel, ov_mask, npu, rocm, allowed, pitch_batch = _hybrid_policy(
+        policy, accel, ov_mask, npu, rocm, allowed, pitch_batch, native = _hybrid_policy(
             data, plugin, prefs, variant, runtime_policy, checking=checking)
         if runtime_policy:
             env["VC_HYBRID_RUNTIMES"] = ",".join(allowed)
+        if variant in offline.HYBRID_RTX_VARIANTS and "torch" in allowed:
+            env["VC_HYBRID_RTX_CACHE"] = str(data.resolve() / "cache" / "tensorrt-rtx")
+            if not checking:
+                saved = {"RTX_DISK": "0" if native.get("cacheDisk") is False else None,
+                         "RTX_RAM": "1" if native.get("cacheRam") is True else None,
+                         "RTX_VRAM": native.get("cacheVram"),
+                         "PREDICT": "0" if native.get("predict") is False else None}
+                for flag, choices in (("RTX_DISK", ("0", "1")), ("RTX_RAM", ("0", "1")),
+                                      ("RTX_VRAM", ("auto", "off", "keep")), ("PREDICT", ("0", "1"))):
+                    key = "VC_HYBRID_" + flag
+                    value = os.environ.get(key, saved[flag])
+                    if value in choices:
+                        env[key] = value
+                for flag, pref, low, high in (("RAM_MIB", "cacheRamMiB", 256, 65536),
+                                               ("VRAM_SECONDS", "cacheVramSeconds", 5, 3600)):
+                    key = "VC_HYBRID_RTX_" + flag
+                    value = str(os.environ.get(key, native.get(pref, "")))
+                    if value.isascii() and value.isdecimal() and len(value) <= 5 and low <= int(value) <= high:
+                        env[key] = str(int(value))
         if not checking:
             for flag in ("VC_HYBRID_PARALLEL_FRONT", "VC_HYBRID_IDLE_SKIP",
                          "VC_HYBRID_OCTAVE_GUARD", "VC_HYBRID_ADAPTIVE_INDEX",
@@ -351,6 +370,14 @@ def _host(root, data, plugin, port, instance, log, *, checking=False, lan=None):
         cmd += ["--managed-lan", "--lan-ip", lan["ip"]]
         if lan["server_device"]:
             cmd.append("--lan-server-device")
+        if not lan.get("https", True):
+            cmd.append("--lan-http")
+        if not lan.get("pairing", True):
+            cmd.append("--lan-no-pairing")
+        if lan.get("wan_host"):
+            cmd.extend(["--wan-host", lan["wan_host"]])
+        if lan.get("tls_cert"):
+            cmd.extend(["--tls-cert", lan["tls_cert"], "--tls-key", lan["tls_key"]])
     env = _env(data, plugin, checking=checking)
     env["VC_CHECK_RVC_IMPORTS"] = "1" if checking else "0"
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -488,12 +515,14 @@ def _run(data, args):
         if not args.local_only:
             lan = lan_control.read(data)
             if lan["ip"]:
-                if lan["ip"] not in lan_control.addresses():
+                if lan["ip"] not in (lan_control.interfaces() if lan.get("wan_host") else lan_control.addresses()):
                     raise RuntimeError("Saved LAN address unavailable. Choose another address or local only.")
                 if not plugin or offline.engine_id(plugin) not in ("vcc", "rvc-official"):
                     lan["server_device"] = False
             if args.expect_listener:
                 saved = f'{lan["port"]},{lan["ip"] or "off"},{int(lan["server_device"])}'
+                if extra := lan_control.revision(lan):
+                    saved += "," + extra
                 if saved != args.expect_listener:
                     raise RuntimeError("Network settings changed. Refresh the panel and review before starting.")
         log = data / ".runtime/launcher" / f"host-{args.port}.log"
@@ -536,7 +565,8 @@ def _start(data, port, *, local_only=False):
     # This first hop is another vcctl. Validate only after it has locked and identified the plugin.
     env = _env(data)
     for name in ("POLICY", "RUNTIMES", "OV_GPU", "NPU", "ROCM", "HIP_GRAPH", "ACCEL", "PARALLEL",
-                 "PITCH_BATCH", "PARALLEL_FRONT", "WARM_PROFILES", "WARM_SLOTS", "METRICS"):
+                 "PITCH_BATCH", "PARALLEL_FRONT", "WARM_PROFILES", "WARM_SLOTS", "METRICS",
+                 "RTX_DISK", "RTX_RAM", "RTX_VRAM", "RTX_RAM_MIB", "RTX_VRAM_SECONDS", "PREDICT"):
         key = "VC_HYBRID_" + name
         if key in os.environ:
             env[key] = os.environ[key]
@@ -607,12 +637,16 @@ def _parser():
         sub.add_argument("--ip", "--lan-ip", dest="ip")
         sub.add_argument("--lan", choices=("enabled", "disabled"))
         sub.add_argument("--server-device", choices=("on", "off"))
+        sub.add_argument("--https", choices=("on", "off"))
+        sub.add_argument("--pairing", choices=("on", "off"))
+        for opt in ("--wan-host", "--tls-cert", "--tls-key"):
+            sub.add_argument(opt, help="Use off to clear")
     for sub in actions:
         sub.add_argument("--port", type=int)
         sub.add_argument("--instance", type=UUID)
     for option in ("mode", "proxy", "python", "uv", "pypi"):
         settings.add_argument("--" + option)
-    _, select, uninstall, profile, dependencies = command("engines", "list select uninstall profile dependencies")
+    _, select, uninstall, profile, dependencies, _ = command("engines", "list select uninstall profile dependencies slots")
     dependencies.add_argument("engine", choices=offline.ENGINES)
     dependencies.add_argument("--expected", required=True)
     dependencies.add_argument("--progress-file", type=Path)
@@ -765,7 +799,43 @@ def _configure_lan(data, args):
     if args.server_device is not None:
         device = args.server_device == "on"
     port = args.port if args.port is not None else old["port"]
-    return lan_control.set_config(data, port, ip, device)
+    options = {k: old[k] for k in lan_control.OPTIONS if k in old and ip and ip == old["ip"]}
+    for key in lan_control.OPTIONS:
+        value = getattr(args, key)
+        if value is not None:
+            options[key] = value == "on" if key in ("https", "pairing") else "" if value == "off" else value
+    return lan_control.set_config(data, port, ip, device, **options)
+
+
+def _warm_slots(data):
+    """Read bounded local metadata without starting a Worker or loading weights."""
+    root = data / "server/model_dir"
+    if not offline._plain(data / "server", optional=True) or not offline._plain(root, optional=True):
+        return []
+    rows = []
+    for folder in root.iterdir():
+        key = folder.name
+        if not key.isascii() or not key.isdecimal() or len(key) > 3 or str(int(key)) != key or int(key) >= 500:
+            continue
+        try:
+            offline._plain(folder)
+            path = folder / "params.json"
+            if offline._plain(path).st_size > 1024 * 1024:
+                continue
+            info = json.loads(path.read_bytes())
+            if not isinstance(info, dict) or info.get("voiceChangerType") != "RVC":
+                continue
+            model = info.get("modelFile")
+            if not isinstance(model, str) or Path(model).name != model or ":" in model:
+                continue
+            kind = Path(model).suffix.lower()
+            if kind not in (".pth", ".onnx") or not offline._plain(folder / model).st_size or not (folder / model).is_file():
+                continue
+            name = " ".join(str(info.get("name") or Path(model).stem).split())[:80]
+            rows.append(dict(slot=int(key), name=name, format=kind[1:].upper()))
+        except (OSError, ValueError, RecursionError):
+            continue
+    return sorted(rows, key=lambda row: row["slot"])
 
 
 def _execute(args):
@@ -790,6 +860,8 @@ def _execute(args):
                 report=_ProgressLog(args.progress_file).update if args.progress_file else None))
         if args.action == "profile":
             return _result(True, "OK", **hybrid_profiles.set_profile(data, args.profile))
+        if args.action == "slots":
+            return _result(True, "OK", slots=_warm_slots(data))
         if args.action == "list":
             return _result(True, "OK", engines=engines.list_engines(data))
         if args.action == "uninstall":
@@ -824,7 +896,7 @@ def _execute(args):
         else:
             changes = {key: getattr(args, key) for key in ("mode", "proxy", "uv", "python", "pypi")
                        if getattr(args, key) is not None}
-            if any(getattr(args, key) is not None for key in ("ip", "port", "lan", "server_device")):
+            if any(getattr(args, key) is not None for key in ("ip", "port", "lan", "server_device", *lan_control.OPTIONS)):
                 if changes:
                     raise ValueError("Update download and listener settings separately")
                 return _result(True, "OK", lan=_configure_lan(data, args))

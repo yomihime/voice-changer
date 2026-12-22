@@ -21,7 +21,7 @@ Desktop 包含两端应用。引擎和依赖在 Server「组件」中按需安�
 | 引擎 | 适用场景 |
 | --- | --- |
 | **Hybrid** | 首次使用推荐。支持 RVC v2、Beatrice V2 rc.0 和跨电脑共享 RVC 推理。 |
-| **VCC Legacy** | 沿用传统 VCC 的音色表现与 RVC 设置。 |
+| **VCC v3** | 标准 RVC v2 PTH 搭配 RMVPE 可走 VCC v3，不兼容的组合沿用旧版处理。 |
 | **RVC Official** | 用上游 RVC 实现对比同一个音色。 |
 
 [准备模型](windows-setup.zh-CN.md) · [音质与性能](development/voice-score.zh-CN.md) · [备份](faq.zh-CN.md)
@@ -30,10 +30,14 @@ Desktop 包含两端应用。引擎和依赖在 Server「组件」中按需安�
 
 先停止变声和录音，按[备份清单](faq.zh-CN.md#backup)保存设置、模型和录音。
 
-- **Beta 或 RC**　分别更新 Client 和 Server。应用 Server 更新前先停止服务，再到「组件」单独更新 Hybrid。
+- **Beta 或 RC**　分别更新 Client 和 Server。应用 Server 更新前先停止服务，再到「组件」单独更新使用中的引擎。RC 3 提供 Hybrid 1.19.0-rc.1 和 VCC 3.0.0，RVC Official 沿用 1.2.0。
 - **Alpha**　解压到新目录，在首次启动前迁移旧版设置和模型。
 
 ## 引擎更新和回滚
+
+Hybrid 可以单独更新。组件中心会在所选通道里找出当前 Client 能使用的最新版本。下载前可以看到最低 Client 版本。独立部署 Server 时，如果没有检测到本机 Client，请对照连接它的电脑确认版本。只有点击并确认下载后才会传输安装包。
+
+第一次用新档位，Server 可能需要一些时间。Client 底部会显示编译、载入设备和预热进度。比如「RVC 2/3」表示前两个阶段已经载入，正在处理第三个阶段。看到后台准备提示时可以继续操作。
 
 在 Server 的组件页选择获取引擎，确认来源和版本后下载。停止服务，再安装选中的 ZIP。更新其他已安装引擎不会改变当前选择。使用「回退」选择引擎，可恢复其上一次安装和对应设置，模型保留。
 

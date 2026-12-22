@@ -18,7 +18,7 @@ Inside the VCC engine, the runtime selector is `rvcBackend=legacy|official`, def
 `legacy`, is persisted as an application setting, and is deliberately not part
 of `RVCModelSlot`.
 
-The compatibility UI in `client/demo` and `client/lib` follows upstream. The server exposes Legacy and Official through `rvcBackend`.
+The browser uses the prebuilt upstream UI in `client/demo/dist/`. The server exposes Legacy and Official through `rvcBackend`.
 
 ## Current VCClient call paths
 

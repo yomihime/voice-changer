@@ -388,9 +388,43 @@ namespace VoiceChanger {
                 };
             if(action=="check" && check.Enabled) Shown+=delegate{BeginInvoke((Action)Check);};
         }
+        string clientRelease, compatibilityIssue;
+        string ClientRelease() {
+            var dir=Destination("client");
+            if(SourcePath(dir,"client"))return null;
+            if(!File.Exists(Path.Combine(dir,Install.Exe("client")))) {
+                if(app=="server" && !File.Exists(Remember))return null;
+                throw new InvalidDataException("Missing Client");
+            }
+            var version=Install.Read(dir,"client",false).version;
+            Catalog.Compare(version,version);
+            return version;
+        }
         Item Available(string target) {
-            Item value;
-            return catalog!=null && catalog.components.TryGetValue(target,out value)?value:null;
+            compatibilityIssue=null;
+            if(catalog==null)return null;
+            bool match=target=="rvc-hybrid" && catalog.hybridReleases!=null;
+            if(match) {
+                try {clientRelease=ClientRelease();}
+                catch(Exception) {
+                    compatibilityIssue=T("无法确认 Client 版本，请检查程序位置。","Client の場所とバージョンを確認してください。","Cannot verify Client version. Check its location.");
+                    return null;
+                }
+            }
+            var item=Catalog.Resolve(catalog,target,clientRelease,onlineCatalog && Catalog.HasChannels && Feed==Catalog.Stable);
+            if(match && item==null)compatibilityIssue=T("没有兼容的 Hybrid，请先更新 Client。","対応する Hybrid がありません。先に Client を更新してください。","No compatible Hybrid. Update Client first.");
+            return item;
+        }
+        string ReleaseNotes(Item item) {
+            if(catalog==null)return "";
+            if(Target=="rvc-hybrid" && catalog.hybridReleases!=null) {
+                if(item==null)return compatibilityIssue??"";
+                var head=catalog.components["rvc-hybrid"];
+                if(item.version!=head.version)
+                    return T("已选择当前通道中兼容的最新版本。","このチャンネルで使える最新のバージョンを選びました。","Selected the newest compatible version on this channel.")+
+                        "\r\nHybrid "+item.version+"    /    Client ≥ "+item.minClient;
+            }
+            return (catalog.notes??"").Replace("\r\n","\n").Replace("\n","\r\n");
         }
         string DowngradeMessage() {
             return T("已安装的版本更新，已阻止降级。","導入済みの版の方が新しいため、変更しません。","Installed version is newer. Downgrade blocked.");
@@ -403,6 +437,7 @@ namespace VoiceChanger {
             check.Enabled=!busy && Feed!="";
             var id=Target;
             var item=Available(id);
+            notes.Text=ReleaseNotes(item);
             download.Enabled=check.Enabled && (!onlineCatalog || (item!=null && item.url!=""));
             save.Enabled=!busy && readyId==id && ready!=null;
             apply.Enabled=save.Enabled && readyDir!=null;
@@ -422,11 +457,21 @@ namespace VoiceChanger {
                         }
                     }
                     else if(File.Exists(Path.Combine(dir,Install.Exe(id)))) installed=T("需要确认","要確認","Unverified");
-                } else installed=InstalledEngine(id)??installed;
+                } else {
+                    var engine=InstalledEngine(id);
+                    installed=engine??installed;
+                    if(id=="rvc-hybrid" && engine!=null && item!=null && item.minClient!=null &&
+                       Catalog.Compare(engine,item.version)>0) {
+                        newerInstalled=true;
+                        download.Enabled=false;
+                    }
+                }
                 info.Text=T("当前  ","現在  ","Current  ")+installed+"\n"+
                     (catalog!=null && !onlineCatalog?T("离线包  ","オフライン  ","Offline  "):T("发布版  ","配布版  ","Available  "))+
                     (item==null?"—":item.version+"  ·  "+(item.size/1048576d).ToString("0.00")+" MiB");
-                detail.Text=dir;
+                detail.Text=compatibilityIssue??(item!=null && id=="rvc-hybrid" && item.minClient!=null?
+                    (clientRelease==null?T("未核实本机 Client","Client 未確認","Client unverified"):"Client "+clientRelease)+
+                    "    ·    Hybrid "+item.version+"    /    Client ≥ "+item.minClient:dir);
             } catch(Exception ex){
                 detail.Text=ErrorMessage(ex);info.Text=T("需要修复","修復が必要","Repair required");
                 if(ex is AlphaMigrationException)apply.Enabled=false;
@@ -478,6 +523,15 @@ namespace VoiceChanger {
                 if(previous.sequence>index.sequence)
                     throw new InvalidDataException(T("更新清单早于上次检查的版本，已阻止降级。","以前の一覧より古いため、ダウングレードを中止しました。","This catalog is older than the last verified one. Downgrade blocked."));
                 if(previous.schema==2) {
+                    if(previous.hybridReleases!=null) {
+                        if(index.hybridReleases==null)throw new InvalidDataException("Missing compatibility history");
+                        foreach(var row in previous.hybridReleases) {
+                            var same=index.hybridReleases.FirstOrDefault(x=>x.version==row.version || x.sequence==row.sequence);
+                            if(same==null || same.sequence!=row.sequence || same.version!=row.version ||
+                               same.sha256!=row.sha256 || same.minClient!=row.minClient)
+                                throw new InvalidDataException("Conflicting Hybrid compatibility history");
+                        }
+                    }
                     foreach(var pair in previous.components) {
                         Item next;
                         if(!index.components.TryGetValue(pair.Key,out next))continue;
@@ -491,7 +545,6 @@ namespace VoiceChanger {
             Install.Write(file,bytes);
             ready=null;
             catalog=index;raw=bytes;onlineCatalog=online;
-            notes.Text=(index.notes??"").Replace("\r\n","\n").Replace("\n","\r\n");
             RefreshState();
         }
         async Task Inspect() {
@@ -522,7 +575,7 @@ namespace VoiceChanger {
                 if(item!=null && Target!=app && Target!=peer)
                     current=InstalledEngine(Target)==item.version;
             } catch(Exception ex) {Status(ErrorMessage(ex),true);return;}
-            Status(item==null?T("此组件尚未发布","配布なし","Component unavailable"):
+            Status(item==null?(compatibilityIssue??T("此组件尚未发布","配布なし","Component unavailable")):
                 current?T("当前已是最新版本","最新バージョンです","Already up to date"):
                 !onlineCatalog || item.url==""?T("请选择对应的离线 ZIP。","対応するオフライン ZIP を選んでください。","Select the matching offline ZIP."):
                 T("可以下载，应用前请先正常关闭目标程序。","取得できます。適用前に対象のアプリを終了してください。","Available. Close the target normally before applying."));
@@ -535,11 +588,14 @@ namespace VoiceChanger {
             if(!onlineCatalog || Available(Target)==null)await Inspect();
             if(newerInstalled)throw new IOException(DowngradeMessage());
             var item=Available(Target);
+            if(compatibilityIssue!=null)throw new IOException(compatibilityIssue);
             if(item==null || item.url=="")throw new IOException(T("没有可下载的版本","取得できるバージョンがありません","No downloadable version"));
             progress.Value=0;
             var warning=Catalog.Key.unsignedAlpha ? T("Alpha 未签名，请确认来源。","Alpha は未署名です。配布元を確認してください。","Unsigned Alpha. Verify the source.")+"\n" : "";
+            if(Target=="rvc-hybrid" && item.minClient!=null)
+                warning+=(clientRelease==null?T("未核实本机 Client","Client 未確認","Client unverified"):"Client "+clientRelease)+"    /    Client ≥ "+item.minClient+"\n";
             if(!Confirm(warning+item.name+"   "+item.version+"\n"+item.url+"\n"+item.size+" bytes\nSHA-256  "+item.sha256+
-               "\n"+catalog.notes+"\n"+T("下载后需手动应用。更新程序前请先退出目标应用。","取得後、対象のアプリを終了して手動で適用してください。","Apply separately after closing the target app."))) {
+               "\n"+ReleaseNotes(item)+"\n"+T("下载后需手动应用。更新程序前请先退出目标应用。","取得後、対象のアプリを終了して手動で適用してください。","Apply separately after closing the target app."))) {
                 Status(T("未下载","取得しませんでした","Download skipped"));return;
             }
             var path=Install.Child(root,".desktop/cache/"+item.sha256+".zip");
@@ -584,9 +640,9 @@ namespace VoiceChanger {
                 var file=Program.Local(dialog.FileName);
                 var bytes=Catalog.Manifest(Path.Combine(Path.GetDirectoryName(file),"desktop.json"));
                 var index=Catalog.Parse(bytes);
-                Item it;
-                if(!index.components.TryGetValue(Target,out it))throw new InvalidDataException("Component unavailable");
                 Run(async delegate {
+                    var it=Catalog.Resolve(index,Target,Target=="rvc-hybrid" && index.hybridReleases!=null?ClientRelease():null,false);
+                    if(it==null)throw new InvalidDataException("No compatible package");
                     var token=cancel.Token;
                     Verifying();
                     await Task.Run(()=>Catalog.Verify(file,it),token);
@@ -629,6 +685,7 @@ namespace VoiceChanger {
         async Task Prepare(string file) {
             if(newerInstalled)throw new IOException(DowngradeMessage());
             var item=Available(Target);
+            if(item==null)throw new IOException(compatibilityIssue??"Component unavailable");
             Verifying();
             var token=cancel.Token;
             await Task.Run(()=>Catalog.Verify(file,item),token);

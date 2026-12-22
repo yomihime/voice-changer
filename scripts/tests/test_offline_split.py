@@ -121,7 +121,8 @@ class SplitTest(unittest.TestCase):
         self.assertFalse(self.apply()["can_rollback"])
 
     def apply_next(self):
-        archive(self.engine, split(version="3.0.0"))
+        # This fixture exercises corrupt runtime reuse without the V3 native payload.
+        archive(self.engine, split(version="2.0.1"))
         self.apply()
 
     def test_explicit_runtime_repairs_invalid_files_without_republishing_damage(self):

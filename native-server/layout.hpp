@@ -79,12 +79,22 @@ inline void App::draw(Surface s, int width, int height) {
         tr(L"外部实例 · 只读",L"外部 · 読み取り専用",L"External · read only")) :
         host.alive() ? (host.input.h ? tr(L"启动中",L"起動中",L"Starting") :
         tr(L"停止中",L"停止中",L"Stopping")) : tr(L"未连接",L"未接続",L"Disconnected");
+    const auto workerState=field(get(state,"worker"),"state");
+    const bool pending=live && own && workerState==L"starting";
+    const bool unavailable=live && own && !pending && !workerState.empty() && workerState!=L"ready";
+    const bool noModel=live && own && workerState==L"ready" && get(get(state,"model"),"ready")==false;
+    if (pending) status=tr(L"引擎启动中",L"エンジン起動中",L"Starting engine");
+    if (unavailable) status=workerState==L"failed"?tr(L"引擎启动失败",L"起動エラー",L"Engine failed"):
+        tr(L"引擎未运行",L"エンジン停止中",L"Engine offline");
+    if (noModel) status=tr(L"模型未就绪",L"モデル未準備",L"Model not ready");
     s.box(18,height-96,148,1,0x304a60);
-    s.box(22,height-70,10,10,live ? 0x67e6bc : 0x97acbc,5);
+    s.box(22,height-70,10,10,unavailable?0xff8196:pending || noModel?0xfac677:live ? 0x67e6bc : 0x97acbc,5);
     s.label(41,height-80,140,29,status,0xe5f5fc,14,600);
     s.label(22,height-54,155,29,address,0xa6c5d7,14);
     s.label(x,20,w-490,48,name(page),p.ink,27,650);
-    s.label(x+w-490,27,124,36,get(state,"lan").is_object()?L"HTTPS   /   LAN":
+    s.label(x+w-490,27,124,36,get(state,"lan").is_object()?
+        (get(state["lan"],"https")==false?L"HTTP   /   LAN":field(state["lan"],"wan_host").empty()?L"HTTPS   /   LAN":L"HTTPS   /   WAN"):
+        !live && !field(lan,"wan_host").empty()?L"HTTPS   /   WAN":
         !live && !field(lan,"ip").empty()?tr(L"下次启动 · LAN",L"次回起動 · LAN",L"Next start · LAN"):
         tr(L"本机服务",L"ローカル",L"Local server"),p.muted,14,500,DT_RIGHT);
     button(QuickLanguage,x+w-352,24,38,HeaderAction,true,language==0?L"中":language==1?L"JA":L"EN");
@@ -130,13 +140,15 @@ inline void App::draw(Surface s, int width, int height) {
         } else {
             s.box(x+21,178,w-42,1,p.line);
             desc(190,live && !own ? tr(L"此窗口无法控制外部实例。",L"外部のサーバーは操作できません。",L"This window can only observe an external server.") :
+             unavailable?tr(L"请检查日志和引擎组件，然后重新启动服务。",L"ログと構成を確認し、再起動してください。",L"Check logs and components, then restart the service."):
+             noModel?tr(L"请在客户端导入或选择可用的模型。",L"クライアントでモデルを追加または選択してください。",L"Import or select a compatible model in Client."):
              !ready ? tr(L"在组件页配置 Python 环境。",L"「構成」で Python を設定してください。",L"Set up Python in Components.") :
              !hostReady ? tr(L"服务检查失败，请在组件页修复引擎。",L"「構成」でエンジンを修復してください。",L"Server check failed. Repair the engine in Components.") :
              field(comp,"version").empty() ? tr(L"首次使用请在「组件」中安装 RVC Hybrid，也可以选择其他引擎。",
                  L"初回は「構成」で RVC Hybrid などのエンジンを導入してください。",
                  L"Install RVC Hybrid or another engine in Components to get started.") :
-             !live && !field(lan,"ip").empty() ? tr(L"启动时允许局域网连接",L"次回起動時の LAN 接続先",L"LAN address on start")+
-                 L"   ·   https://"+field(lan,"ip")+L":"+std::to_wstring(port) +
+             !live && !field(lan,"ip").empty() ? tr(L"下次启动时监听",L"次回の接続先",L"Remote address on start")+
+                 L"   ·   "+addressOf(lan) +
                  (get(lan,"server_device")==true ? L"   /   Server Device" : L"") :
              hybrid ? hybridNote() :
              tr(L"在客户端选择模型、设备和音频路由。",L"モデルと音声デバイスはクライアントで選択します。",L"Choose models and audio devices in the client."));
@@ -304,8 +316,43 @@ inline void App::draw(Surface s, int width, int height) {
         const bool device=live ? get(running,"server_device")==true : remoteDevice;
         const bool changed=lanChanged();
         const auto on=tr(L"已开启",L"オン",L"On"), off=tr(L"已关闭",L"オフ",L"Off");
+        const bool pairing=active?get(running,"pairing")!=false:requirePair;
+        const bool secure=active?get(running,"https")!=false:useHttps;
+        const bool external=active?!field(running,"wan_host").empty():wan;
+        if (securityPage && !live) {
+            card(84,255);
+            heading(97,tr(L"连接与访问",L"通信とアクセス",L"Connection & access"));
+            button(LanSecurity,x+w-152,96,130,Soft,true,tr(L"返回",L"戻る",L"Back"),35);
+            int span=(w-64)/3;
+            auto opt=[&](int id,int col,const Text& caption,bool checked,bool allow) {
+                button(id,x+22+col*(span+10),146,span,checked?ToggleOn:ToggleOff,edit && allow,caption);
+            };
+            opt(WanMode,0,tr(L"外网推理",L"外部公開",L"WAN inference"),wan,wan || !choices.empty() || !get(lan,"public_addresses").empty());
+            opt(LanHttps,1,L"HTTPS",useHttps,enabled && !wan);
+            opt(LanPairing,2,tr(L"配对码",L"ペアコード",L"Pairing code"),requirePair,enabled && !wan && useHttps);
+            desc(193,wan?tr(L"外网必须使用 HTTPS 和配对码。这里只开放推理。",L"外部接続は HTTPS とペアリングが必須です。推論のみ利用できます。",
+                L"WAN requires HTTPS and pairing. Inference only."):
+                !enabled?tr(L"请先在上一页开启局域网，或选择外网推理。",L"前の画面で LAN を有効にするか、外部公開を選択してください。",L"Enable LAN on the previous page or select WAN inference."):
+                !useHttps?tr(L"明文传输 · 仅限可信内网，不使用配对码。",L"平文通信です。信頼できる LAN でのみ使用してください。",L"Unencrypted. Trusted LAN only, without a pairing code."):
+                tr(L"关闭配对后，内网设备可直接使用推理。",L"ペアリングをオフにすると LAN から直接利用できます。",L"Without pairing, anyone on this LAN can use inference."));
+            desc(228,tr(L"外网域名或公网 IPv4",L"ドメイン名またはグローバル IPv4",L"Public domain or IPv4"));
+            s.box(x+22,260,w-44,40,wan?p.paper:p.line,9,GetFocus()==wanBox?p.accent:p.line);
+            desc(304,tr(L"不含协议和端口。请自行设置 DNS 和端口映射。",L"ポートは不要です。DNS・ポート転送は別途設定してください。",L"No scheme or port. Configure DNS and port forwarding separately."));
+            card(350,bottom-350);
+            heading(359,tr(L"HTTPS 证书",L"HTTPS 証明書",L"HTTPS certificate"));
+            button(TlsAuto,x+w-238,359,216,Soft,edit && enabled && useHttps && (!tlsCert.empty() || !tlsKey.empty()),
+                tr(L"自动自签名",L"自動・自己署名",L"Auto self-signed"),34);
+            const int half=(w-56)/2;
+            button(TlsCert,x+22,401,half,Outline,edit && enabled && useHttps,
+                tlsCert.empty()?tr(L"选择证书链",L"証明書を選択",L"Select certificate chain"):fs::path(tlsCert).filename().native());
+            button(TlsKey,x+34+half,401,half,Outline,edit && enabled && useHttps,
+                tlsKey.empty()?tr(L"选择私钥",L"秘密鍵を選択",L"Select private key"):fs::path(tlsKey).filename().native());
+            desc(444,tr(L"留空自动生成。自备证书请使用 PEM 证书链和无密码私钥。",L"空欄なら自動生成。持ち込みは PEM と暗号化されていない秘密鍵です。",L"Leave blank for automatic TLS or choose a PEM chain and unencrypted key."));
+            button(RevertLan,x+w-297,481,116,Outline,changed && edit);
+            button(SaveLan,x+w-171,481,149,Primary,edit);
+        } else {
         card(84,232);
-        heading(99,tr(L"允许局域网连接",L"LAN 接続を許可",L"Allow LAN connections"));
+        heading(99,external?tr(L"允许外网推理",L"外部公開",L"WAN inference"):tr(L"允许局域网连接",L"LAN 接続を許可",L"Allow LAN connections"));
         button(LanMode,x+w-204,97,182,enabled?ToggleOn:ToggleOff,edit && (enabled || !choices.empty()),
                enabled?on:tr(L"仅本机",L"ローカルのみ",L"Local only"));
         desc(141,live && !own ? tr(L"外部实例，仅可查看状态。",L"外部サーバーは読み取り専用です。",L"External server. Read only.") :
@@ -313,35 +360,42 @@ inline void App::draw(Surface s, int width, int height) {
             !lan.is_object() ? tr(L"请在组件页检查 Python 与服务环境。",L"「構成」で Python とサーバーを確認してください。",L"Check Python and server setup in Components.") :
             get(lan,"invalid")==true ? tr(L"网络配置损坏。请核对并重新保存。",L"ネットワーク設定が破損しています。確認して保存してください。",L"Network settings are invalid. Review and save them again.") :
             choices.empty() ? tr(L"没有可用的私网地址。联网后请刷新。",L"プライベート IP がありません。接続後に更新してください。",L"No private addresses found. Refresh after connecting.") :
-            tr(L"仅在可信网络上开启。更改将在下次启动服务时生效。",L"信頼できるネットワークでのみ有効にしてください。次回起動時に反映されます。",L"Only enable on trusted networks. Changes apply at next start."));
+            tr(L"选择连接路由器的网卡地址，通常是以太网或 Wi-Fi。",L"ルーターに接続するアダプターの IP を選んでください。",L"Choose the adapter connected to your router, usually Ethernet or Wi-Fi."));
         desc(179,tr(L"端口",L"ポート",L"Port"),111);
         s.box(x+22,206,107,40,p.paper,9,GetFocus()==portBox?p.accent:p.line);
-        s.label(x+149,179,207,26,tr(L"私网 IPv4 地址",L"プライベート IPv4",L"Private IPv4"),p.muted);
+        s.label(x+149,179,207,26,tr(L"监听网卡 IPv4",L"待ち受け先 IPv4",L"Listen on IPv4"),p.muted);
         button(LanIp,x+148,206,208,Outline,edit && enabled && !choices.empty(),
                enabled ? (live?field(running,"ip"):lanIp) + L"    ▾" : L"127.0.0.1");
         s.label(x+376,179,w-398,26,tr(L"远程控制服务器音频",L"音声デバイスの遠隔操作",L"Remote server audio"),p.muted);
-        button(DeviceAccess,x+375,206,w-397,device?ToggleOn:ToggleOff,edit && enabled && supportsDevice(),
+        button(DeviceAccess,x+375,206,w-397,device?ToggleOn:ToggleOff,edit && enabled && supportsDevice() && !external && pairing,
                !live && lan.is_object() && !supportsDevice() ? tr(L"引擎不支持",L"エンジン非対応",L"Unsupported engine") :
                L"Server Device   ·   "+(device?on:off));
-        button(Refresh,x+21,261,132,Outline,!locked() && !changed,tr(L"刷新地址",L"再読み込み",L"Refresh"));
+        button(Refresh,x+21,261,109,Outline,!locked() && !changed,tr(L"刷新地址",L"再読み込み",L"Refresh"));
+        button(LanSecurity,x+139,261,w-447,Soft,edit,external?L"WAN · HTTPS  ›":
+               !secure?L"LAN · HTTP  ›":tr(L"HTTPS · 配对 · 外网  ›",L"HTTPS・接続・外部公開  ›",L"HTTPS · Pairing · WAN  ›"));
         button(RevertLan,x+w-297,261,116,Outline,changed && edit);
         button(SaveLan,x+w-171,261,149,Primary,edit);
         card(331,bottom-331);
-        heading(345,tr(L"客户端配对",L"ペアリング",L"Client pairing"),w-214);
-        s.label(x+w-210,345,188,32,active ? (get(running,"paired")==true ?
+        heading(345,pairing?tr(L"客户端配对",L"ペアリング",L"Client pairing"):tr(L"客户端连接",L"接続先",L"Client access"),w-214);
+        s.label(x+w-210,345,188,32,active ? (!pairing?
+            (get(running,"paired")==true?tr(L"无需配对",L"ペア不要",L"No code required"):tr(L"已暂停",L"一時停止",L"Paused")):get(running,"paired")==true ?
             tr(L"配对码有效",L"コード有効",L"Code active") : tr(L"未发放配对码",L"コード未発行",L"No active code")) :
             tr(L"未监听",L"待ち受け停止",L"Not listening"),active?p.green:p.muted,15,600,DT_RIGHT);
         s.label(x+22,383,w-209,38,active ? addressOf(running) :
             tr(L"开启局域网并启动服务后显示连接地址。",L"LAN を有効にして起動すると接続先が表示されます。",L"Enable LAN and start the server to see its address."),
             active?p.accent:p.muted,active?18:15,active?600:400);
         button(CopyAddress,x+w-171,382,149,Outline,canPair());
-        desc(427,tr(L"请核对证书指纹，并只与可信客户端分享配对码。",L"証明書の指紋を照合し、信頼できる端末にのみコードを渡してください。",
+        desc(427,!secure?tr(L"当前使用明文连接，请勿在不可信网络使用。",L"暗号化されていません。信頼できる LAN 限定です。",L"Unencrypted connection. Trusted LAN only."):
+             !pairing?tr(L"在客户端粘贴连接地址，使用自签名证书时请先核对指纹。",L"接続先を貼り付けてください。自己署名の場合は指紋を確認してください。",L"Paste the address in Client. Verify any self-signed certificate first."):
+             tr(L"请核对证书指纹，并只与可信客户端分享配对码。",L"証明書の指紋を照合し、信頼できる端末にのみコードを渡してください。",
                     L"Verify the certificate fingerprint. Share the code only with trusted clients."));
         int unit=(w-74)/4;
         button(Certificate,x+22,469,unit,Outline,canPair() && !field(running,"certificate_path").empty());
-        button(CopyPair,x+32+unit,469,unit,Primary,canPair());
-        button(RotatePair,x+42+2*unit,469,unit,Outline,canPair());
+        button(CopyPair,x+32+unit,469,unit,Primary,canPair(),pairing?name(CopyPair):
+            tr(L"启用并复制",L"有効化・コピー",L"Enable & copy"));
+        button(RotatePair,x+42+2*unit,469,unit,Outline,canPair() && pairing);
         button(DisconnectLan,x+52+3*unit,469,unit,Danger,canPair());
+        }
     }
     if (page == Settings) {
         card(84,145);
@@ -447,9 +501,9 @@ inline void App::layout(Surface s,int width,int height,bool capture) {
     draw(s,width,height);
     if (capture) {
         for (auto& item : buttons) s.button(item.second,false,false,false);
-        if (page == Lan) s.label(245,206,83,40,content(portBox),s.p.ink);
+        if (buttons.count(LanMode)) s.label(245,206,83,40,content(portBox),s.p.ink);
         if (page == Settings) s.label(415,386,width-475,40,content(proxyBox),s.p.ink);
-        if (buttons.count(WarmCpu)) s.label(width-258,353,197,40,content(warmBox),s.p.ink);
+        if (buttons.count(WanMode)) s.label(245,260,width-306,40,content(wanBox),s.p.ink);
         return;
     }
     scheduleMotion();
@@ -493,10 +547,10 @@ inline void App::layout(Surface s,int width,int height,bool capture) {
         // Physical bounds can change on a DPI transition even with the same logical layout.
         place(child,b.x,b.y,b.w,b.h,true);
     }
-    place(portBox,245,216,83,22,page==Lan);
+    place(portBox,245,216,83,22,buttons.count(LanMode)!=0);
     place(proxyBox,415,396,width-475,22,page==Settings);
-    place(warmBox,width-258,362,197,22,buttons.count(WarmCpu)!=0);
-    EnableWindow(warmBox,buttons.count(WarmCpu) && canEditPolicy());
+    place(wanBox,245,269,width-306,22,buttons.count(WanMode)!=0);
+    EnableWindow(wanBox,buttons.count(WanMode) && wan && !locked());
     EnableWindow(portBox,ready && !locked() && lan.is_object());
     EnableWindow(proxyBox,!busy() && get(scratch,"mode")=="proxy");
     int y = page==Logs ? 158 : 240;

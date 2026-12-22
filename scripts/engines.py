@@ -65,6 +65,9 @@ def list_engines(data):
             row["hybrid_beatrice"] = beatrice and ("ort" in runtimes or row["hybrid_beatrice_ov"])
             row["hybrid_precision"] = hybrid_profiles.supports_precision(plugin)
             row["hybrid_pitch_batch"] = "torch" in runtimes and hybrid_profiles.supports_pitch_batch(plugin)
+            if row["hybrid_variant"] in offline.HYBRID_RTX_VARIANTS:
+                worker = plugin / "hybrid/hybrid_worker.py"
+                row["hybrid_preset_cache"] = worker.is_file() and b"hybridPredict" in worker.read_bytes()
             row["hybrid_ov_gpu"] = ("ov" in runtimes and
                                    (plugin / "hybrid/ov_gpu.py").is_file())
             release, _, preview = row["version"].partition("+")[0].partition("-")

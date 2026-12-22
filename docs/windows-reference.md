@@ -3,7 +3,7 @@
 ## 動作環境
 
 - Windows x64。対応する ONNX モデルを [Hybrid CPU 版](hybrid.md) で使う場合、NVIDIA GPU は不要です。
-- VCC / Official RVC の CUDA 13.0 環境には対応する NVIDIA ドライバーが必要です。Hybrid 1.18.0-rc.2 の PyTorch CUDA も CUDA 13.0 対応ドライバーを使用します。ONNX Runtime CUDA だけを導入する場合は対応する CUDA と cuDNN を別途用意します。
+- VCC / Official RVC の CUDA 13.0 環境には対応する NVIDIA ドライバーが必要です。Hybrid 1.19.0-rc.1 の PyTorch CUDA も CUDA 13.0 対応ドライバーを使用します。ONNX Runtime CUDA だけを導入する場合は対応する CUDA と cuDNN を別途用意します。
 - オンラインで導入する場合はインターネット接続が必要です。[オフラインでの導入](#offline-launcher)には必要なファイルを事前に用意してください。
 - CUDA 環境の空き容量の目安は 15 GB 以上です。パッケージ作成には追加の作業領域が必要です。
 
@@ -109,7 +109,7 @@ scripts\windows\start-client-windows.bat -SkipDownloads -NoBrowser
 [voice-changer-client](https://github.com/yomihime/voice-changer-client) で管理します。
 このリポジトリでは `client/frontend` を Git submodule として参照します。
 Server のインストール、起動、パッケージ作成には子モジュールの取得もビルドも不要です。
-`client/demo` / `client/lib` は上流原版の参照・互換 UI です。配布済み dist をブラウザで使用します。
+ブラウザ用の[互換 UI](legacy-client-layout.md)は `client/demo/dist/` に収録しています。
 
 ```powershell
 git submodule update --init client/frontend hybrid
@@ -174,12 +174,12 @@ GPLv3 / 商用ライセンスの条件と構成の詳細は [Server GUI](server-
 <a id="native-lan"></a>
 ### C++ 版を別の PC から接続する
 
-同じ信頼できる LAN 内の 2 台を使用します。サーバーの Python 環境、モデルとウェイトは先に用意してください。既に同じポートで動作中のサービスがあれば、そちらの起動元で停止するか、別のポートを選びます。
+以下は信頼できる LAN 内の 2 台で HTTPS とペアリングを使う手順です。[外部からの接続](server-gui.md)には HTTPS とペアリングが必要です。不特定多数には公開しないでください。サーバーの Python 環境、モデルとウェイトは先に用意してください。既に同じポートで動作中のサービスがあれば、そちらの起動元で停止するか、別のポートを選びます。
 
 1. [StartServer.bat](../StartServer.bat) を開き、「ネットワーク」で「LAN 接続を許可」を有効にします。サーバー PC のプライベート IPv4 とポートを選び、保存します。Qt 版では「起動設定」で指定します。通常はクライアントのマイクと出力を使います。サーバー側の実機も操作する場合だけ Server Device の遠隔操作を許可します。
 2. 管理画面からサービスを開始し、接続先と証明書を確認します。選択した IP は HTTPS、同じ PC の `127.0.0.1` は HTTP です。保存した IP が使えない場合はアドレスを選び直してください。
 3. 自己署名の場合は、表示された `server.cer` **だけ**をクライアント PC に渡します。`Get-FileHash .\server.cer -Algorithm SHA256` の値とサーバー画面の指紋を別経路で照合し、発行元と用途を確認した場合だけ Windows の現在のユーザーの信頼済みルートに登録します。信頼設定は自動変更しません。秘密鍵と `password.dpapi` は渡さないでください。不要になった証明書は同じ指紋を確認して信頼を解除します。
-4. 「ペアコードをコピー」で `IP:ポート 接続コード` をコピーし、信頼できる経路で渡します。C++ 版の右上のポート番号または歯車 →「サーバー接続と音声デバイス」→「LAN 接続コードを貼り付け」を押し、接続先を確認します。コードはクライアント設定に保存されません。
+4. 「ペアコードをコピー」で `IP:ポート 接続コード` をコピーし、信頼できる経路で渡します。C++ 版の右上のポート番号または歯車 →「サーバー接続と音声デバイス」→「リモート接続コードを貼付」を押し、接続先を確認します。コードはクライアント設定に保存されません。
 5. 接続コードの再発行、ペアリングの解除、サービスの再起動で以前のコードは無効になります。サーバー側で実行中の音声処理は別途停止してください。次回からローカルだけに戻す場合はサービスを停止し、LAN を無効にして保存します。
 
 接続コードを持つユーザーは音声の変換、モデルの選択とパラメーターの変更ができ、モデル名・設定・パス情報・デバイス名を参照できます。コードをログやスクリーンショットで公開しないでください。モデルの登録・削除・ダウンロード、Worker の再起動は LAN から行えません。自動生成した証明書の有効期間は 365 日です。再発行時はサービスを停止し、`%LOCALAPPDATA%\VoiceChanger\LAN\<IP>` の対象フォルダーを退避してから再起動し、新しい指紋を照合してください。
@@ -204,7 +204,9 @@ Windows x64 では、次のどちらか一方を短い書き込み可能なパ�
 
 ネイティブ版は Python がなくても開けます。コンポーネント画面で CPython 3.12.14 x64 のダウンロード、指定の `install_only_stripped.tar.gz` の読み込み、または既存の `python.exe` の利用を選んでください。既存の Python を使う場合、専用の仮想環境がその場所を参照します。元の Python を移動しないでください。修復もこの画面から行えます。
 
-新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。Hybrid 1.18.0-rc.2 で標準の RVC v2 PTH を直接使う場合は [PyTorch CUDA](hybrid.md#runtime) を選びます。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
+新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。Hybrid 1.19.0-rc.1 で標準の RVC v2 PTH を直接使う場合は [PyTorch CUDA](hybrid.md#runtime) を選びます。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
+
+VCC 3.0.0 は従来の `vcc` と同じ枠に入ります。標準の RVC v2 PTH と RMVPE なら、まずは 200 ms で試してみてください。GPU では DirectML、CPU では CPU 版の処理を使います。ZIP 名の `cuda` は従来の処理と共有する実行環境を指します。更新前のバージョンが残っていれば、サービス停止後にコンポーネント画面で VCC だけを戻せます。
 
 1. 信頼できる `vcc-engine-…zip`、`rvc-official-engine-…zip`、`rvc-hybrid-engine-…zip` のいずれかを用意します。実行コードを含むため、配布元の `SHA256SUMS` と照合してください。
 2. 対応する実行環境 ZIP がある場合は、エンジン ZIP と一緒に `packages\` に置いてエンジンをインストールします。既に一致する環境があればそれを再利用します。
@@ -235,7 +237,7 @@ LAN を管理する場合は、サービスを停止してからアドレスを�
 ```powershell
 .\vcctl.bat doctor --offline --no-input --json
 .\vcctl.bat components scan --offline --json
-.\vcctl.bat install plan --package packages\vcc-engine-1.0.0-windows-x64-cuda.zip --out offline-plan.json --offline --no-input --json
+.\vcctl.bat install plan --package packages\vcc-engine-3.0.0-windows-x64-cuda.zip --out offline-plan.json --offline --no-input --json
 $job = .\vcctl.bat install apply --plan offline-plan.json --offline --no-input --json --background | ConvertFrom-Json
 .\vcctl.bat operations wait --id $job.operation_id --timeout 600 --no-input --json
 ```
@@ -253,7 +255,7 @@ $job = .\vcctl.bat install apply --plan offline-plan.json --offline --no-input -
 `recipes plan` はローカルで計画を作成します。内容を確認し、取得を開始する場合だけ `recipes fetch` を実行します。出力先には未使用のファイル名を指定します。
 
 ```powershell
-$engine = "packages\vcc-engine-1.0.0-windows-x64-cuda.zip"
+$engine = "packages\vcc-engine-3.0.0-windows-x64-cuda.zip"
 .\vcctl.bat recipes plan --package $engine --out dependencies.json --json
 .\vcctl.bat recipes fetch --package $engine --plan dependencies.json --out engine-with-wheels.zip --online
 ```
@@ -276,7 +278,7 @@ $engine = "packages\vcc-engine-1.0.0-windows-x64-cuda.zip"
 
 1.3.0 以降では、軽量 ZIP から[推論コンポーネント](hybrid.md#推論コンポーネントの選択)を選んで、必要な wheel だけを含む ZIP を作成できます。ダウンロードできる PC で準備し、導入先に ZIP をコピーしてください。Python、uv、モデルと共通ウェイトは別途用意します。
 
-以下は ONNX Runtime CUDA のみを使う例です。Hybrid 1.18.0-rc.2 で PyTorch CUDA のみを使うには、両方のコマンドで `cuda-only` を `torch-cuda` に変更します。[ランタイムの組み合わせ一覧](hybrid-reference.md#推論コンポーネントの選択)を参照してください。`plan` と `fetch` には同じ `--variant` を指定します。`plan` では通信しません。依存関係とダウンロード量を確認してから、必要な場合のみ `--online` を付けて取得します。
+以下は ONNX Runtime CUDA のみを使う例です。Hybrid 1.19.0-rc.1 で PyTorch CUDA のみを使うには、両方のコマンドで `cuda-only` を `torch-cuda` に変更します。[ランタイムの組み合わせ一覧](hybrid-reference.md#推論コンポーネントの選択)を参照してください。`plan` と `fetch` には同じ `--variant` を指定します。`plan` では通信しません。依存関係とダウンロード量を確認してから、必要な場合のみ `--online` を付けて取得します。
 
 ```powershell
 $engine = ".\rvc-hybrid-engine-1.6.0-windows-x64-cpu.zip"
@@ -320,7 +322,7 @@ ZIP と実行ファイルの SHA-256 を確認してからデータ保存先に�
 
 ### PTH 変換を追加する
 
-Alpha 1 で RVC v2 PTH を登録する場合や、ONNX への変換環境がない場合は、サービスを停止して「構成」→「PTH 変換」を選びます。準備済みなら既存の環境を使えます。Hybrid 1.18.0-rc.2 の PyTorch CUDA で直接読み込む場合、別の変換ツールは不要です。対応する ONNX や Beatrice ZIP の登録には不要です。
+PTH から ONNX への変換が必要で、変換環境がない場合は、サービスを停止して「構成」→「PTH 変換」を選びます。準備済みなら既存の環境を使えます。Hybrid 1.19.0-rc.1 の PyTorch CUDA で直接読み込む場合、別の変換ツールは不要です。対応する ONNX や Beatrice ZIP の登録には不要です。
 
 コマンドラインでは Python と uv の準備後に `vcctl.bat converter install --online` を実行します。確認済みの依存ファイルがすべてキャッシュにある場合は `--offline` を使えます。導入後はサービスを起動し、Server と同じ PC の Client で登録してください。[モデル形式別の準備](windows-setup.md#pth)
 
@@ -360,6 +362,8 @@ CLI では `resources plan` で配布元、サイズ、SHA-256、キャッシュ
 ## ポータブルパッケージを作成する
 
 ルートで **Build.bat** を実行します。ビルドごとに `dist/windows-日時/` を新規作成し、既存の配布物を保持します。
+
+各リポジトリの最新ブランチを試すときは `Build.bat -Latest`、以前の組み合わせでビルドするときは `Build.bat -Tag v1.0.0-rc.2` を使います。どちらも作業中のソースを切り替えず、`dist/snapshot-windows-日時/` にローカル版を作成します。[バージョン別のソース一覧と使い方](../releases/sources/README.md)
 
 | ファイル | 内容 |
 | --- | --- |
@@ -432,7 +436,7 @@ Python の全依存バージョンと SHA-256 は `server/requirements/windows-c
 
 Legacy HuBERT の読み込みでは、既知の fairseq Dictionary メタデータのみを局所的に許可します。Torch の weights-only 制限をプロセス全体で無効にしません。別形式の checkpoint が読み込めない場合は、その内容を確認して個別に対応してください。
 
-`client/demo` / `client/lib` の依存関係と配布済み dist は上流原版を保持します。互換 UI は `client/demo/dist` から `.runtime/frontend` にコピーし、以前の出力は `.runtime/frontend-backup-*` に残します。新 Client の依存・ロックファイルは独立リポジトリで管理します。
+互換 UI は `client/demo/dist` から `.runtime/frontend` にコピーし、以前の出力は `.runtime/frontend-backup-*` に残します。新 Client の依存・ロックファイルは独立リポジトリで管理します。
 
 ## 更新・トラブルシューティング
 

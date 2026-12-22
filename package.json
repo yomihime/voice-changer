@@ -1,16 +1,10 @@
 {
   "name": "voice-changer",
   "version": "1.0.0",
-  "description": "Windows Voice Changer Host and Tauri Client",
+  "description": "VCClient for Windows, native Client and Server",
   "scripts": {
     "start": "Start.bat",
     "build": "Build.bat",
-    "build:docker": "cd legacy && date +%Y%m%d%H%M%S > docker/dummy && DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile docker/ -t voice-changer",
-    "build:docker:trainer": "cd legacy && date +%Y%m%d%H%M%S > docker_trainer/dummy && DOCKER_BUILDKIT=1 docker build -f docker_trainer/Dockerfile docker_trainer/ -t trainer",
-    "build:docker:vcclient": "cd legacy && date +%Y%m%d%H%M%S > docker_vcclient/dummy && DOCKER_BUILDKIT=1 docker build -f docker_vcclient/Dockerfile docker_vcclient/ -t vcclient",
-    "push:docker": "cd legacy && bash script/001_pushDocker.sh",
-    "push:docker:trainer": "cd legacy && bash script/002_pushDockerTrainer.sh",
-    "push:docker:vcclient": "cd legacy && bash script/003_pushDockerVCClient.sh",
     "test": ".venv\\Scripts\\python.exe -m unittest discover -s scripts/tests",
     "frontend:build": "npm --prefix client/frontend run build",
     "frontend:dev": "npm --prefix client/frontend run dev --",

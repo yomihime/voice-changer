@@ -169,6 +169,7 @@ class PackageTests(unittest.TestCase):
         output = self.root / "offline"
         wheels = self.root / "hybrid wheels"
         with patch.object(builder, "build", return_value=""), patch.object(builder, "plugin_files") as cuda, \
+                patch.object(builder.subprocess, "run") as compile_native, \
                 patch.object(builder, "hybrid_files") as hybrid, patch.object(native, "archive", return_value="") as app, \
                 patch.object(sys, "prefix", str(builder.ROOT / ".venv")), \
                 patch.object(sys, "base_prefix", str(builder.ROOT / ".runtime/python/local")), \
@@ -178,6 +179,8 @@ class PackageTests(unittest.TestCase):
                                            "--hybrid-wheel-dir", str(wheels)]):
             builder.main()
         self.assertEqual([call.args[0] for call in cuda.call_args_list], [None, None])
+        compile_native.assert_called_once()
+        self.assertEqual(cuda.call_args_list[0].kwargs["native"].name, "rvcn.dll")
         hybrid.assert_called_once_with(wheels, cuda=False, source=builder.HYBRID_ROOT)
         app.assert_called_once_with(native.BINARY_DIR, output, offline=True, include_uv=True)
         with patch.object(builder, "runtime_files", return_value=[]):

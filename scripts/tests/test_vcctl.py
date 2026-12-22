@@ -51,6 +51,41 @@ class PortableControl(unittest.TestCase):
             self.assertFalse(settings["server_device"])
             self.command("lan", "pair", "--instance", "00000000-0000-0000-0000-000000000000", ok=False)
 
+    def test_remote_options_and_stale_launcher(self):
+        ip = "192.168.4.6"
+        with patch.object(vcctl.lan_control, "addresses", return_value=[ip]), \
+                patch.object(vcctl.lan_control, "interfaces", return_value={ip: "Ethernet", "8.8.8.8": "Public"}):
+            self.command("lan", "set", "--ip", ip, "--https", "off", ok=False)
+            self.command("lan", "set", "--ip", "8.8.8.8", ok=False)
+            anon = self.command("lan", "set", "--ip", ip, "--https", "off", "--pairing", "off")["lan"]
+            self.assertFalse(anon["https"])
+            self.assertFalse(anon["pairing"])
+            self.command("lan", "set", "--wan-host", "voice.example.com", ok=False)
+            self.command("lan", "set", "--server-device", "on", ok=False)
+            self.command("lan", "set", "--https", "on", "--pairing", "on", "--wan-host", "http://a.org", ok=False)
+            secure = self.command("lan", "set", "--https", "on", "--pairing", "on",
+                                  "--wan-host", "Voice.example.com")["lan"]
+            self.assertEqual(secure["wan_host"], "voice.example.com")
+            self.assertNotEqual(secure["revision"], anon["revision"])
+            self.assertEqual(secure["interfaces"][ip], "Ethernet")
+            self.command("lan", "set", "--tls-key", str(self.data/"key.pem"), ok=False)
+            args = vcctl._parser().parse_args(["host", "run", "--port", "18888", "--expect-listener",
+                                               "18888," + ip + ",0," + anon["revision"]])
+            with patch.object(vcctl, "_host") as start, self.assertRaisesRegex(RuntimeError, "settings changed"):
+                vcctl._run(self.data, args)
+            start.assert_not_called()
+            self.command("lan", "set", "--ip", "off")
+            self.assertNotIn("wan_host", vcctl.lan_control.read(self.data))
+
+    def test_warm_slot_labels_only_read_local_metadata(self):
+        for index, model in ((5, "Voice.pth"), (3, "Voice.onnx"), (7, "../Voice.pth"), (500, "old.pth")):
+            folder = self.data / "server/model_dir" / str(index)
+            folder.mkdir(parents=True)
+            (folder / "params.json").write_text(json.dumps(dict(name="Voice", modelFile=model, voiceChangerType="RVC")))
+            (folder / model).write_bytes(b"test")
+        slots = self.command("engines", "slots")["slots"]
+        self.assertEqual(slots, [dict(slot=3, name="Voice", format="ONNX"), dict(slot=5, name="Voice", format="PTH")])
+
     def test_changed_panel_settings_block_start_before_host_launch(self):
         self.command("lan", "set", "--ip", "off", "--port", "19000")
         args = vcctl._parser().parse_args(["host", "run", "--port", "18888",

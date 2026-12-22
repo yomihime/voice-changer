@@ -16,10 +16,14 @@ enum Action {
     ShowActions, ProjectLicense, Notices, Cancel, Repair, Hide, Quit, Restore,
     OpenClient, ManageApps, CheckUpdates, GetEngine, GoPolicy,
     MinimizeWindow, MaximizeWindow, ClosePanel, LanMode, LanIp, DeviceAccess,
+    LanSecurity, LanHttps, LanPairing, WanMode, TlsCert, TlsKey, TlsAuto,
     SaveLan, RevertLan, CopyAddress, CopyPair, RotatePair, DisconnectLan, GoLan, Certificate,
     QuickLanguage, SharedLimit, SharedLan, SharedStop, SharedLast=SharedStop+4,
     VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm,
-    PermitTorch, PermitOrt, PermitOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, PitchBatch, ShareLoad, AccentChoice, AccentLast=AccentChoice+accentCount-1,
+    PermitTorch, PermitOrt, PermitOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, PitchBatch,
+    CachePage, CacheDisk, CacheRam, CachePredict, CacheOff, CacheAuto, CacheKeep, CacheSize, CacheTime,
+    WarmPicker, WarmPrev, WarmNext, WarmClear, WarmFirst, WarmLast=WarmFirst+5, ShareLoad,
+    AccentChoice, AccentLast=AccentChoice+accentCount-1,
     Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue, Converter,
     ScanStorage, CleanSafe, CleanDownloads, CleanUnused, CleanGpu, RetrySetup, GoPanel
 };
@@ -39,7 +43,10 @@ inline Text engineLabel(const Text& id) {
     return id;
 }
 inline Text engineTitle(const Json& engine) {
-    return engineLabel(field(engine,"engine_id",field(engine,"engine",L"vcc")))+L"  "+field(engine,"version");
+    const auto id=field(engine,"engine_id",field(engine,"engine",L"vcc"));
+    const auto version=field(engine,"version");
+    const auto name=product::engineName(utf8(id),utf8(version));
+    return (name.empty()?id:wide(name))+L"  "+version;
 }
 inline Text rows(const Json& values) {
     Text result;
@@ -72,7 +79,7 @@ struct App {
     desktop::Peer client=desktop::Peer::Missing;
     ULONGLONG nextProbe=0;
     fs::path bin, prefs, work;
-    HWND win{}, portBox{}, proxyBox{}, warmBox{}, memo{};
+    HWND win{}, portBox{}, proxyBox{}, wanBox{}, memo{};
     HBRUSH brush{};
     HFONT face{};
     HICON smallIcon{}, largeIcon{};
@@ -91,8 +98,8 @@ struct App {
         auto& list=get(state,"engines");
         const auto& row=online() && list.is_array() && !list.empty()?list.front():component();
         if (get(row,"installed")==false) return L"—";
-        auto name=product::engineName(utf8(field(row,"engine_id",field(row,"engine"))));
         auto rawVersion=utf8(field(row,"version"));
+        auto name=product::engineName(utf8(field(row,"engine_id",field(row,"engine"))),rawVersion);
         auto v=report?product::reportVersion(rawVersion):product::version(rawVersion);
         return name.empty()?L"—":wide(name+(v.empty()?"":"  "+v));
     }
@@ -161,6 +168,20 @@ struct App {
         if (checking && busy()) return tr(L"检查运行环境",L"環境を確認中",L"Checking components");
         if (host.alive() && host.input.h && !online())
             return tr(L"正在启动服务",L"サービスを起動中",L"Starting server");
+        const auto& step=get(get(state,"worker"),"preparation");
+        if (host.owns(state) && step.is_object()) {
+            auto phase=field(step,"phase"), stage=field(step,"stage");
+            Text label=phase==L"compile"?tr(L"编译计算图",L"グラフをコンパイル中",L"Compiling graph"):
+                phase==L"transfer"?tr(L"载入设备",L"デバイスに転送中",L"Transferring weights"):
+                phase==L"convert"?tr(L"转换模型",L"モデルを変換中",L"Converting model"):
+                phase==L"cache"?tr(L"读取编译缓存",L"キャッシュを読込中",L"Reading cache"):
+                phase==L"predict" || phase==L"warm"?tr(L"预热模型",L"モデルの準備中",L"Warming up"):
+                phase==L"runtime"?tr(L"准备运行环境",L"実行環境を準備中",L"Preparing runtime"):
+                tr(L"加载模型",L"モデルを読込中",L"Loading model");
+            if (!stage.empty()) label+=stage==L"vec"?L"  ·  HuBERT":stage==L"f0"?L"  ·  RMVPE":L"  ·  RVC";
+            if (get(step,"total")>0) label+=L"   "+field(step,"done")+L"/"+field(step,"total");
+            return label;
+        }
         if (host.owns(state) && field(get(state,"worker"),"state")==L"starting")
             return tr(L"正在加载推理引擎",L"エンジンを読込中",L"Loading engine");
         return {};
@@ -178,6 +199,11 @@ struct App {
     Json lan;
     Text lanIp;
     HybridLaunch inference;
+    bool cachePage=false, slotPage=false;
+    int slotOffset=0;
+    Json slotRows;
+    bool securityPage=false, useHttps=true, requirePair=true, wan=false;
+    Text tlsCert,tlsKey;
     Json savedPolicy;
     bool damagedPreferences=false;
     bool remoteDevice = false, overrideActive = false;
@@ -222,7 +248,7 @@ struct App {
         case CopyReport: return tr(L"复制诊断信息",L"診断情報をコピー",L"Copy diagnostics");
         case UserGuide: return tr(L"使用指南",L"使い方",L"User guide");
         case ReportIssue: return tr(L"反馈问题",L"問題を報告",L"Report issue");
-        case Lan: return tr(L"局域网",L"ネットワーク",L"Network");
+        case Lan: return tr(L"远程连接",L"ネットワーク",L"Network");
         case Sharing: return tr(L"共享会话",L"共有セッション",L"Sessions");
         case Policy: return tr(L"推理策略",L"推論ポリシー",L"Inference");
         case PitchBatch: return tr(L"音高微批处理",L"ピッチ一括処理",L"Pitch batching");
@@ -286,15 +312,26 @@ struct App {
     bool supportsDevice() const { return get(lan,"device_supported") == true; }
     bool lanChanged() const {
         return content(portBox) != std::to_wstring(port) || lanIp != field(lan,"ip") ||
-               remoteDevice != (get(lan,"server_device") == true);
+               remoteDevice != (get(lan,"server_device") == true) ||
+               useHttps != (get(lan,"https")!=false) || requirePair != (get(lan,"pairing")!=false) ||
+               wan != !field(lan,"wan_host").empty() || (wan && content(wanBox)!=field(lan,"wan_host")) ||
+               tlsCert!=field(lan,"tls_cert") || tlsKey!=field(lan,"tls_key");
     }
     void resetLan() {
         lanIp = field(lan,"ip");
+        useHttps=get(lan,"https")!=false;
+        requirePair=get(lan,"pairing")!=false;
+        wan=!field(lan,"wan_host").empty();
+        change(wanBox,field(lan,"wan_host"));
+        tlsCert=field(lan,"tls_cert");
+        tlsKey=field(lan,"tls_key");
         remoteDevice = !lanIp.empty() && supportsDevice() && get(lan,"server_device") == true;
         change(portBox,std::to_wstring(port));
     }
     Args addresses() const {
         Args values;
+        if (wan) for (const auto& item : get(lan,"public_addresses"))
+            if (item.is_string()) values.push_back(wide(item.get<std::string>()));
         for (const auto& item : get(lan,"addresses"))
             if (item.is_string()) values.push_back(wide(item.get<std::string>()));
         return values;
@@ -311,13 +348,16 @@ struct App {
     }
     bool canPair() const { return !busy() && online() && host.owns(state) && get(state,"lan").is_object(); }
     Text addressOf(const Json& config) const {
-        return L"https://" + field(config,"ip") + L":" + field(config,"port");
+        auto endpoint=field(config,"wan_host");
+        return (get(config,"https")==false?L"http://":L"https://") +
+               (endpoint.empty()?field(config,"ip"):endpoint) + L":" + field(config,"port");
     }
     void lanAction(int id);
     bool isHybrid() const {return get(component(),"engine_id")=="rvc-hybrid";}
     bool hasPolicy() const {return isHybrid() && get(component(),"hybrid_policy_version")==1;}
     bool hasCuda() const {return get(component(),"hybrid_cuda")==true;}
     bool hasPitchBatch() const {return hasPolicy() && get(component(),"hybrid_pitch_batch")==true;}
+    bool hasCache() const {return hasPolicy() && get(component(),"hybrid_preset_cache")==true;}
     bool hasPrecision() const {return hasPolicy() && hasCuda() && get(component(),"hybrid_precision")==true;}
     bool hasRocm() const {return hasPolicy() && get(component(),"hybrid_rocm")==true;}
     bool hasNpu() const {return hasPolicy() && get(component(),"hybrid_npu")==true;}
@@ -462,6 +502,17 @@ struct App {
             inference.warmAll=get(savedPolicy,"warmAll")==true;
             inference.graph=get(savedPolicy,"graph")==true;
             inference.pitchBatch=get(savedPolicy,"pitchBatch")==true;
+            inference.cacheDisk=get(savedPolicy,"cacheDisk")!=false;
+            inference.cacheRam=get(savedPolicy,"cacheRam")==true;
+            auto setting=[&](const char* key,int low,int high,int fallback){
+                auto& v=get(savedPolicy,key);
+                return v.is_number_integer() && v>=low && v<=high?v.get<int>():fallback;
+            };
+            inference.cacheRamMiB=setting("cacheRamMiB",256,65536,2048);
+            inference.cacheVramSeconds=setting("cacheVramSeconds",5,3600,30);
+            inference.predict=get(savedPolicy,"predict")!=false;
+            auto retention=field(savedPolicy,"cacheVram");
+            inference.cacheVram=retention==L"keep" || retention==L"off"?retention:L"auto";
             if (!get(savedPolicy,"policy").is_string() || !inference.valid() ||
                 !inference.setSlots(field(savedPolicy,"warmSlots"))) {
                 // Invalid persisted permissions must never expand to the defaults.
@@ -473,7 +524,6 @@ struct App {
             if (policy.contains("runtimes"))
                 inference.runtimes=HybridLaunch::runtimeMask(field(policy,"runtimes"));
         }
-        change(warmBox,inference.slots);
         const auto& choice=get(saved,"language");
         languageChoice=choice.is_number_unsigned() && choice<=desktop::systemLanguage ?
                        choice.get<int>() : desktop::systemLanguage;
@@ -558,7 +608,7 @@ struct App {
         brush = CreateSolidBrush(rgb(Palette{dark}.paper));
         HFONT old = face;
         face = font(MulDiv(15, dpi, 96), 400, language);
-        for (auto box : {memo, portBox, proxyBox, warmBox}) {
+        for (auto box : {memo, portBox, proxyBox, wanBox}) {
             SendMessageW(box, WM_SETFONT, WPARAM(face), TRUE);
             SetWindowSubclass(box,Popup::editMenu,1,language+(dark?4:0));
         }
@@ -584,9 +634,9 @@ struct App {
         };
         portBox = edit(ES_NUMBER, L"");
         proxyBox = edit(ES_AUTOHSCROLL, L"");
-        warmBox = edit(ES_AUTOHSCROLL, L"");
-        SendMessageW(warmBox, EM_SETLIMITTEXT, 64, 0);
-        SendMessageW(warmBox, EM_SETCUEBANNER, TRUE, LPARAM(L"10, 12, 15"));
+        wanBox = edit(ES_AUTOHSCROLL, L"");
+        SendMessageW(wanBox, EM_SETLIMITTEXT, 253, 0);
+        SendMessageW(wanBox, EM_SETCUEBANNER, TRUE, LPARAM(L"voice.example.com"));
         memo = edit(ES_READONLY | ES_MULTILINE | WS_VSCROLL | ES_AUTOVSCROLL, L"");
         SendMessageW(portBox, EM_SETLIMITTEXT, 5, 0);
         SendMessageW(proxyBox, EM_SETLIMITTEXT, 512, 0);

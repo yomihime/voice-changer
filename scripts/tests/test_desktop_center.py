@@ -404,6 +404,37 @@ class Stub {
         index.write_bytes(desktop.signed(catalog | {"schema": 1}, self.key))
         self.apply(2, index=index)
 
+    def test_latest_compatible_hybrid_is_selected_from_verified_history(self):
+        rows = []
+        for i, (v, client) in enumerate([("1.16.0","0.2.0-beta"), ("1.18.0","1.0.0-rc.2"),
+                                         ("1.19.0-rc.2","1.0.0-rc.2"), ("1.19.0-rc.10","1.0.0")], 3):
+            name = f"rvc-hybrid-engine-{v}-windows-x64-cpu.zip"
+            rows.append(dict(sequence=i, version=v, minClient=client, protocol=1, name=name, size=12,
+                             url="https://desktop.invalid/"+name, sha256=str(i)*64))
+        head = {k:v for k,v in rows[-1].items() if k!="minClient"}
+        index = dict(schema=2, sequence=6, platform="windows-x64", components={"rvc-hybrid":head},
+                     hybridReleases=rows)
+        desktop.check_catalog(index)
+        path = self.root / "desktop.json"
+        def resolve(client, channel="preview", success=True):
+            proc = subprocess.run([self.transfer,"--resolve",client,channel],cwd=self.root,
+                                  capture_output=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(proc.returncode==0,success,proc.stderr)
+            return proc.stdout.decode().strip()
+        path.write_bytes(desktop.signed(index,self.key))
+        self.assertEqual(resolve("0.1.0-alpha.1"),"none")
+        self.assertEqual(resolve("1.0.0-rc.1"),"1.16.0")
+        self.assertEqual(resolve("1.0.0-rc.2"),"1.19.0-rc.2")
+        self.assertEqual(resolve("1.0.0-rc.10","stable"),"1.18.0")
+        self.assertEqual(resolve("1.0.0"),"1.19.0-rc.10")
+        self.assertEqual(resolve("standalone"),"1.19.0-rc.10")
+        for bad in ([], rows[::-1], [rows[0],rows[0],*rows[1:]], [rows[0]|dict(minClient="*"),*rows[1:]]):
+            invalid = index|dict(hybridReleases=bad)
+            with self.assertRaises(ValueError):
+                desktop.check_catalog(invalid)
+            path.write_bytes(desktop.signed(invalid,self.key))
+            resolve("1.0.0",success=False)
+
     def test_alpha_independent_engine_release(self):
         feed = "https://desktop.invalid/alpha/desktop.json"
         assets = "https://desktop.invalid/first/"
@@ -436,6 +467,16 @@ class Stub {
                     desktop.assemble(update, catalog_only=True, config=(None, feed, assets, version, 2))
         index = update / desktop.INDEX
         after = json.loads(index.read_bytes())
+        vcc = self.root / "vcc3"
+        vcc.mkdir()
+        engine(vcc, "vcc", "3.0.0")
+        with patch.dict(os.environ, VC_DESKTOP_NOTES="VCC", VC_DESKTOP_PREVIOUS=str(index),
+                        VC_VCC_RELEASE="v3"):
+            desktop.assemble(vcc, catalog_only=True, config=(None, feed, assets+"v3/", version, 4))
+        upgraded = json.loads((vcc / desktop.INDEX).read_bytes())["components"]
+        self.assertEqual(upgraded["vcc"]["version"], "3.0.0")
+        for app in ("client", "server", "rvc-hybrid", "rvc-official"):
+            self.assertEqual(upgraded[app], after["components"][app])
         for key in ("client", "server", "rvc-official", "vcc"):
             self.assertEqual(before["components"][key], after["components"][key])
         self.assertEqual(after["components"]["rvc-hybrid"]["sequence"], 3)

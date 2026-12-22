@@ -218,10 +218,13 @@ class LanStatus:
     paired: bool
     certificate_path: str = ""
     certificate_sha256: str = ""
+    https: bool = True
+    pairing: bool = True
+    wan_host: str = ""
 
     @property
     def url(self):
-        return f"https://{self.ip}:{self.port}"
+        return f"{'https' if self.https else 'http'}://{self.wan_host or self.ip}:{self.port}"
 
     @classmethod
     def parse(cls, value):
@@ -234,12 +237,22 @@ class LanStatus:
             address = IPv4Address(ip)
         except ValueError:
             return None
-        if not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
+        wan = value.get("wan_host", "")
+        https, pairing = value.get("https", True), value.get("pairing", True)
+        if not isinstance(wan, str) or type(https) is not bool or type(pairing) is not bool:
+            return None
+        if wan:
+            try:
+                launcher_module("lan_control")._validated(port, ip, value.get("server_device") is True,
+                                                          https=https, pairing=pairing, wan_host=wan)
+            except (ValueError, ImportError):
+                return None
+        elif not address.is_private or address.is_loopback or address.is_unspecified or address.is_link_local:
             return None
         path, digest = value.get("certificate_path"), value.get("certificate_sha256")
         return cls(ip, port, value.get("server_device") is True, value.get("paired") is True,
                    path if isinstance(path, str) and path.lower().endswith(".cer") else "",
-                   digest if isinstance(digest, str) else "")
+                   digest if isinstance(digest, str) else "", https, pairing, wan)
 
 
 @dataclass(frozen=True)
@@ -525,6 +538,8 @@ class ServerController:
                                str(script), "host", "run", "--port", str(settings.port)]
                     if listener:
                         expected = f'{listener["port"]},{listener["ip"] or "off"},{int(listener["server_device"])}'
+                        if listener.get("revision"):
+                            expected += "," + listener["revision"]
                         command.extend(["--expect-listener", expected])
                 else:
                     command = [sys.executable, str(script), "--port", str(settings.port)]

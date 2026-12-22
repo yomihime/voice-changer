@@ -212,7 +212,7 @@ LRESULT App::receive(UINT msg, WPARAM w, LPARAM l) {
         break;
     case WM_COMMAND:
         if (HIWORD(w)==BN_CLICKED && l && IsWindowVisible(HWND(l))) action(LOWORD(w));
-        if (l && (HWND(l)==portBox || HWND(l)==proxyBox || HWND(l)==warmBox) &&
+        if (l && (HWND(l)==portBox || HWND(l)==proxyBox || HWND(l)==wanBox) &&
             (HIWORD(w)==EN_SETFOCUS || HIWORD(w)==EN_KILLFOCUS || HIWORD(w)==EN_CHANGE))
             InvalidateRect(win,nullptr,FALSE);
         return 0;
@@ -312,16 +312,16 @@ bool checkPreferences(App& app) {
         app.loadPreferences(existing);
         app.inference.warmCpu=app.inference.warmCuda=app.inference.metrics=true;
         app.inference.warmAll=app.inference.graph=app.inference.pitchBatch=true;
-        change(app.warmBox,L"3,3");
+        app.inference.slots=L"3,3";
         if (app.preparePolicy(launch) || read(app.prefs)!=existing) return false;
         app.page=Panel;
-        change(app.warmBox,L"3, 4");
+        app.inference.slots=L"3, 4";
         if (!app.preparePolicy(launch)) return false;
         existing["hybridPolicy"]={{"policy","333"},{"metrics",true},{"warmCpu",true},{"warmAll",true},
                                   {"warmCuda",true},{"graph",true},{"pitchBatch",true},{"warmSlots","3,4"}};
         app.inference={};
         app.loadPreferences(read(app.prefs));
-        if (app.inference.settings()!=existing["hybridPolicy"] || content(app.warmBox)!=L"3,4") return false;
+        if (app.inference.settings()!=existing["hybridPolicy"] || app.inference.slots!=L"3,4") return false;
         app.engines[0]["hybrid_policy_version"]=0;
         if (app.preparePolicy(launch)) return false;
         app.page=Panel;
@@ -493,6 +493,29 @@ bool checkVariants(App& app,HDC dc) {
     app.layout({dc,96,2,{false}},900,600);
     if (!app.buttons.at(PermitTorch).enabled || !app.packagePolicy().launchable() ||
         app.buttons.count(PitchBatch)) return false;
+    engine["hybrid_preset_cache"]=true;
+    app.layout({dc,96,2,{false}},900,600);
+    app.action(CachePage);
+    app.layout({dc,96,2,{false}},900,600);
+    if (!app.cachePage || app.buttons.count(WarmCpu) || !app.buttons.at(CachePredict).enabled) return false;
+    if (!app.buttons.at(CacheTime).enabled || app.buttons.at(CacheSize).enabled) return false;
+    app.action(CacheDisk); app.action(CacheRam); app.action(CachePredict);
+    app.inference.cacheRamMiB=8192;
+    app.inference.cacheVramSeconds=120;
+    app.packagePolicy().apply(variables);
+    if (std::count(variables.begin(),variables.end(),L"VC_HYBRID_RTX_RAM_MIB=8192")!=1 ||
+        std::count(variables.begin(),variables.end(),L"VC_HYBRID_RTX_VRAM_SECONDS=120")!=1) return false;
+    app.action(CacheKeep);
+    app.packagePolicy().apply(variables);
+    for (auto key:{L"VC_HYBRID_RTX_DISK=0",L"VC_HYBRID_RTX_RAM=1",L"VC_HYBRID_RTX_VRAM=keep",L"VC_HYBRID_PREDICT=0"})
+        if (std::count(variables.begin(),variables.end(),key)!=1) return false;
+    if (app.inference.settings()["cacheVram"]!="keep") return false;
+    app.action(CacheOff);
+    app.layout({dc,96,2,{false}},900,600);
+    if (app.buttons.at(CachePredict).enabled || app.buttons.at(CacheTime).enabled || !app.buttons.at(CacheSize).enabled) return false;
+    app.action(CachePage);
+    engine.erase("hybrid_preset_cache");
+    app.inference=app.defaultPolicy();
     engine["hybrid_pitch_batch"]=true;
     app.layout({dc,96,2,{false}},900,600);
     if (!app.buttons.at(PitchBatch).enabled || app.packagePolicy().pitchBatch) return false;
@@ -868,10 +891,10 @@ int exercise(App& app, const fs::path& output) {
     app.action(GoPolicy);
     auto drawPolicy=[&](){app.layout({dc,96,2,{false}},900,600);};
     drawPolicy();
-    if (app.page!=Policy || app.buttons.count(VecCpu) || app.buttons.count(CudaGraph) || IsWindowEnabled(app.warmBox)) return 49;
+    if (app.page!=Policy || app.buttons.count(VecCpu) || app.buttons.count(CudaGraph) || app.buttons.count(WarmPicker)) return 49;
     app.engines[1]["hybrid_policy_version"]=1;
     drawPolicy();
-    if (!IsWindowEnabled(app.warmBox) || app.buttons.at(VecCuda).enabled ||
+    if (!app.buttons.at(WarmPicker).enabled || app.buttons.at(VecCuda).enabled ||
         app.buttons.at(WarmCuda).enabled || app.buttons.at(CudaGraph).enabled ||
         app.buttons.at(WarmAll).enabled || !app.buttons.at(WarmCpu).enabled) return 55;
     app.action(VecCpu);
@@ -915,13 +938,29 @@ int exercise(App& app, const fs::path& output) {
     drawPolicy();
     app.action(WarmAll);
     app.action(CudaGraph);
-    change(app.warmBox,L"10,23");
+    app.slotRows=Json::array();
+    for (int i=0;i<7;i++) app.slotRows.push_back({{"slot",i},{"name","Voice "+std::to_string(i+1)},{"format",i%2?"ONNX":"PTH"}});
+    app.slotPage=true;
+    drawPolicy();
+    for(int i=0;i<4;i++) app.action(WarmFirst+i);
+    drawPolicy();
+    if (app.buttons.at(WarmFirst+4).enabled || app.inference.slots!=L"0,1,2,3") return 117;
+    app.action(WarmFirst+1);
+    app.action(WarmNext);
+    drawPolicy();
+    app.action(WarmFirst);
+    if (app.inference.slots!=L"0,2,3,6") return 118;
+    app.action(WarmClear);
+    app.action(WarmPicker);
+    drawPolicy();
+    if (app.slotPage || !app.inference.slots.empty()) return 119;
+    app.inference.setSlots(L"10,23");
     if (!checkVariants(app,dc)) return 70;
     app.state={{"service_id","voice-changer-host"},{"api_version",1},{"instance_id","external"},
                {"worker",{{"state","ready"}}}};
     app.layout({dc,96,2,{false}},900,600);
     if (IsWindowEnabled(app.controls.at(VecCpu)) || IsWindowEnabled(app.controls.at(ShareLoad)) ||
-        IsWindowEnabled(app.controls.at(CudaGraph)) || IsWindowEnabled(app.warmBox)) return 27;
+        IsWindowEnabled(app.controls.at(CudaGraph)) || app.buttons.at(WarmPicker).enabled) return 27;
     app.page=Lan;
     app.state["lan"]={{"ip","192.168.1.23"},{"port",19000},{"paired",true},{"server_device",true},
                       {"certificate_path","server.cer"}};
@@ -945,6 +984,15 @@ int exercise(App& app, const fs::path& output) {
     app.lanAction(LanMode);
     app.lanAction(DeviceAccess);
     if (app.port!=19000 || app.lanIp!=L"192.168.1.23" || app.remoteDevice || !app.lanChanged()) return 32;
+    app.lanAction(LanSecurity);
+    app.lanAction(WanMode);
+    app.layout({dc,96,2,{false}},900,600);
+    if (!app.wan || !app.useHttps || !app.requirePair || app.buttons.at(LanHttps).enabled ||
+        app.buttons.at(LanPairing).enabled || !IsWindowEnabled(app.wanBox)) return 120;
+    if (app.addressOf({{"wan_host","voice.example.org"},{"port",443}})!=L"https://voice.example.org:443" ||
+        app.addressOf({{"ip","192.168.2.2"},{"port",19},{"https",false}})!=L"http://192.168.2.2:19") return 121;
+    app.lanAction(WanMode);
+    app.lanAction(LanSecurity);
     app.lan["device_supported"]=true;
     app.lanAction(DeviceAccess);
     if (!app.remoteDevice) return 33;
@@ -1026,6 +1074,26 @@ int exercise(App& app, const fs::path& output) {
         app.state={};
         SetEvent(app.host.process.h); // Simulate a stopped Host for the startup policy.
         auto policyRender=[&](Surface s){app.layout(s,900,600,true);};
+        app.page=Lan;
+        app.securityPage=app.wan=true;
+        change(app.wanBox,L"voice.example.org");
+        if (!render(L"wan",900,600,policyRender)) return 122;
+        app.securityPage=app.wan=false;
+        change(app.wanBox,L"");
+        app.page=Policy;
+        app.engines[1]["hybrid_preset_cache"]=true;
+        app.cachePage=true;
+        app.inference.cacheRam=true;
+        if (!render(L"cache",900,600,policyRender)) return 123;
+        app.cachePage=app.inference.cacheRam=false;
+        app.engines[1].erase("hybrid_preset_cache");
+        app.slotOffset=0;
+        app.slotPage=true;
+        auto currentSlots=app.inference.slots;
+        app.inference.setSlots(L"1,4");
+        if (!render(L"picker",900,600,policyRender)) return 124;
+        app.slotPage=false;
+        app.inference.setSlots(currentSlots);
         app.engines[1]["hybrid_rocm"]=true;
         app.engines[1]["hybrid_npu"]=true;
         app.engines[1]["hybrid_ov_gpu"]=true;

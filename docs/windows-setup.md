@@ -28,7 +28,7 @@ Client と Server はシステムの言語に合わせて起動します。日�
 
 | モデル | 最初に用意するもの |
 | --- | --- |
-| 標準の RVC v2 PTH | 対応する NVIDIA GPU なら PyTorch CUDA。直接読めるので、別の変換ツールは不要です。 |
+| 標準の RVC v2 PTH | 対応する NVIDIA GPU なら PyTorch CUDA。直接読めるので、別の変換ツールは不要です。対応する RTX では [TensorRT-RTX](hybrid.md#runtime) も追加できます。 |
 | 対応する RVC v2 ONNX | ONNX Runtime または OpenVINO。PTH 変換は不要です。 |
 | [Beatrice V2 rc.0 ZIP](hybrid.md#beatrice) | OpenVINO を導入して、まずは CPU で試してみてください。 |
 

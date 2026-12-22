@@ -21,6 +21,14 @@ class CenterTransfer {
         catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
     static int Run(string[] args) {
+        if(args[0]=="--resolve") {
+            var type=typeof(Network).Assembly.GetType("VoiceChanger.Catalog");
+            var data=type.GetMethod("Parse").Invoke(null,new object[]{File.ReadAllBytes("desktop.json")});
+            var resolved=(Item)type.GetMethod("Resolve").Invoke(null,new object[]{data,"rvc-hybrid",
+                args[1]=="standalone"?null:args[1],args[2]=="stable"});
+            Console.WriteLine(resolved==null?"none":resolved.version);
+            return 0;
+        }
         if(args[0]=="--layout" || args[0]=="--channel") {
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException+=(sender,e)=>{Console.Error.WriteLine(e.Exception);Environment.Exit(2);};

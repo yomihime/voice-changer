@@ -267,9 +267,11 @@ class AboutDialog(MessageBoxBase):
         summary.addWidget(detail)
         self.viewLayout.addWidget(banner)
         state = parent._endpoint
-        engine = {"rvc-hybrid": "Hybrid", "rvc-official": "RVC Official", "vcc": "VCC Legacy"}.get(
+        engine = {"rvc-hybrid": "Hybrid", "rvc-official": "RVC Official", "vcc": "VCC"}.get(
             state.engine if state else "", "—")
         if state and state.engine and state.engine_version:
+            if state.engine == "vcc":
+                engine = {"3": "VCC v3", "1": "VCC Legacy"}.get(state.engine_version.partition(".")[0], "VCC")
             engine += " " + state.engine_version
         server = state.server_version if state and state.server_version else "—"
         network = ("LAN" if state.lan else "local") if state and state.instance else "offline"

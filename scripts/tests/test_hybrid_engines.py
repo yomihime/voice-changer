@@ -197,7 +197,8 @@ class HybridLifecycle(unittest.TestCase):
             self.assertEqual(actual, expected)
             totals[variant] = sum(row[2] for row in actual)
         self.assertEqual(min(totals, key=totals.get), "ort-only")
-        self.assertEqual(max(totals, key=totals.get), "torch-all")
+        self.assertEqual(max(totals, key=totals.get), "torch-rtx-all")
+        self.assertEqual(totals["torch-rtx-all"] - totals["torch-all"], 86_254_099)
         torch = next(row for row in options if row["name"] == "torch")
         self.assertEqual(torch["variants"], list(offline.HYBRID_TORCH_VARIANTS))
 
@@ -256,7 +257,8 @@ class HybridLifecycle(unittest.TestCase):
         cpu = self.root / build_offline.HYBRID
         build_offline.build(cpu, build_offline.hybrid_files(), kind="engine", hybrid="cpu")
         variants = ["cpu", "ov-only", "ort-only", "cuda-only", "cuda",
-                    "torch-cuda", "torch-ort", "torch-ov", "torch-all"]
+                    "torch-cuda", "torch-ort", "torch-ov", "torch-all",
+                    "torch-rtx-cuda", "torch-rtx-ort", "torch-rtx-ov", "torch-rtx-all"]
         self.enterContext(patch.object(downloads.httpx, "Client", side_effect=AssertionError("unexpected network")))
         with patch.object(recipes, "_recommend_hybrid", return_value="ov-only"):
             self.assertEqual(recipes.plan(self.data, cpu)["variant"], "ov-only")
@@ -280,11 +282,14 @@ class HybridLifecycle(unittest.TestCase):
                 plan = recipes.plan(self.data, cpu, variant=variant)
                 names = {w["name"] for w in plan["wheels"]}
                 self.assertEqual("torch" in names, variant.startswith("torch-"))
-                self.assertEqual("openvino" in names, variant in ("cpu", "ov-only", "cuda", "torch-ov", "torch-all"))
+                base = variant.replace("torch-rtx-", "torch-")
+                self.assertEqual("tensorrt-rtx-cu13-bindings" in names, base != variant)
+                self.assertEqual("tensorrt-rtx-cu13-libs" in names, base != variant)
+                self.assertEqual("openvino" in names, base in ("cpu", "ov-only", "cuda", "torch-ov", "torch-all"))
                 self.assertEqual("openvino-telemetry" in names, "openvino" in names)
                 self.assertEqual("onnxruntime" in names, variant in ("cpu", "ort-only"))
-                self.assertEqual("onnxruntime-gpu" in names, variant in ("cuda", "cuda-only", "torch-ort", "torch-all"))
-                self.assertEqual("flatbuffers" in names, variant not in ("ov-only", "torch-cuda", "torch-ov"))
+                self.assertEqual("onnxruntime-gpu" in names, base in ("cuda", "cuda-only", "torch-ort", "torch-all"))
+                self.assertEqual("flatbuffers" in names, base not in ("ov-only", "torch-cuda", "torch-ov"))
                 # Exercise actual acquisition and ZIP assembly with a local test wheel lock.
                 folder = self.root / variant
                 folder.mkdir()
@@ -325,11 +330,11 @@ class HybridLifecycle(unittest.TestCase):
                 self.assertEqual(engine["hybrid_ov"], "openvino" in names)
                 self.assertEqual(engine["hybrid_torch"], "torch" in names)
                 self.assertEqual(engine["hybrid_pitch_batch"], "torch" in names)
-                self.assertEqual(engine["hybrid_beatrice"], variant != "torch-cuda")
+                self.assertEqual(engine["hybrid_beatrice"], base != "torch-cuda")
                 self.assertEqual(engine["hybrid_beatrice_ov"], "openvino" in names)
                 self.assertEqual(engine["hybrid_npu"], "openvino" in names)
         self.assertEqual(len(locks), len(variants))
-        self.assertEqual(offline.rollback(self.data, Mock())["hybrid_variant"], "torch-ov")
+        self.assertEqual(offline.rollback(self.data, Mock())["hybrid_variant"], "torch-rtx-ov")
 
     def test_variant_selection_requires_a_new_lightweight_hybrid_package(self):
         for version in ("1.2.0", "1.3.0-rc.1"):

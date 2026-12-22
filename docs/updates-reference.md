@@ -37,6 +37,10 @@ Hybrid に対応していない旧版で更新一覧を読み込めない場合�
 
 ## ビルドと配布設定
 
+Hybrid は `hybrid/worker.json` の `min_client_version` で必要な Client の下限を宣言します。署名付き `desktop.json` の `hybridReleases` には各 ZIP の検証情報と `minClient` を古い順に保存し、`components.rvc-hybrid` は最新の配布物を指します。旧形式の署名済みリリースは `releases/hybrid-compatibility.json` と各リリースの記録を照合して引き継ぎます。既存のエントリは変更せず、新しい版を追加します。
+
+Stable は正式版のみ、Preview はプレリリースも対象です。版の数字は数値として比較し、同じ番号なら alpha、beta、rc、正式版の順になります。ソース版や Server 単体で Client の版を確認できない場合は、必要な版を明示して選択中のチャンネルの最新候補を提示します。
+
 ソース版では [Windows のビルド環境](windows-reference.md) に加えて、プロジェクトの `.venv` と Windows の .NET Framework 4.8 を使用します。`Build.bat -Desktop` は C++ の両アプリ、コンポーネント管理ツール、単体 ZIP、軽量エンジン、一覧と `SHA256SUMS` を生成します。ソース版のプログラムはビルドスクリプトで更新してください。
 
 ローカルビルドでは Windows の現在のユーザーで保護した開発用の鍵を `.runtime/desktop-local/` に保持します。オンライン配布先は空です。同じ鍵で作成した単体 ZIP と一覧を使ってください。この鍵を配布に使用しないでください。

@@ -266,6 +266,11 @@ class RVCr2(VoiceChangerModel):
     def uses_official_stream(self) -> bool:
         return self.settings.rvcBackend == "official"
 
+    def prepare_native(self, frames, overlap):
+        with self._lifecycle_lock:
+            prepare = getattr(type(self.backend), "prepare_native", None)
+            return bool(prepare and prepare(self.backend, frames, overlap))
+
     def get_info(self):
         with self._lifecycle_lock:
             data = asdict(self.settings)

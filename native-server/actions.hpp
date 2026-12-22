@@ -70,6 +70,7 @@ inline void App::action(int id) {
         return;
     }
     if (id >= Panel && id <= Policy) {
+        cachePage=false; slotPage=false; securityPage=false;
         if(id==About) aboutTab=Overview;
         page = id;
         tick();
@@ -83,6 +84,7 @@ inline void App::action(int id) {
     case MinimizeWindow: ShowWindow(win,SW_MINIMIZE); break;
     case MaximizeWindow: ShowWindow(win,IsZoomed(win) ? SW_RESTORE : SW_MAXIMIZE); break;
     case ClosePanel: PostMessageW(win,WM_CLOSE,0,0); return;
+    case LanSecurity: case LanHttps: case LanPairing: case WanMode: case TlsCert: case TlsKey: case TlsAuto:
     case LanMode: case LanIp: case DeviceAccess: case RevertLan: case SaveLan:
     case CopyAddress: case CopyPair: case RotatePair: case DisconnectLan: case Certificate:
         lanAction(id);
@@ -129,7 +131,9 @@ inline void App::action(int id) {
                 HybridLaunch launch;
                 if (isHybrid() && !preparePolicy(launch)) break;
                 progressStart=GetTickCount64();
-                cli.start(host,port,saved+L","+(lanIp.empty()?L"off":lanIp)+(remoteDevice?L",1":L",0"),
+                const Text revision=field(lan,"revision");
+                cli.start(host,port,saved+L","+(lanIp.empty()?L"off":lanIp)+(remoteDevice?L",1":L",0")+
+                          (revision.empty()?Text{}:L","+revision),
                           hasPolicy() ? &launch : nullptr);
             }
         }
@@ -367,7 +371,7 @@ inline void App::tick() {
     // that appear on the current panel, and leave idle edit controls alone.
     auto& worker = get(state,"worker");
     auto& model = get(state,"model");
-    Text view = stateKey + field(worker,"error") + field(model,"slot") +
+    Text view = stateKey + field(worker,"error") + startupStage() + field(model,"slot") +
         field(model,"device") + summary(get(model,"ready")) + summary(get(state,"lan")) + progress +
         std::to_wstring(events + 2*host.alive() + 4*!!host.input.h + 8*audio() + 16*busy());
     if (page==Sharing) view+=summary(get(state,"audio_session"));
