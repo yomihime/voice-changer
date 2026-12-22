@@ -4,6 +4,7 @@
 
 | Desktop / Server | Client | Hybrid | 配布時の更新一覧 |
 | --- | --- | --- | --- |
+| [v1.0.0-rc.3](v1.0.0-rc.3.json) | v1.0.0-rc.3 | v1.19.0-rc.1 | 8 |
 | [v1.0.0-rc.2](v1.0.0-rc.2.json) | v1.0.0-rc.2 | v1.18.0-rc.2 | 7 |
 | [v1.0.0-rc.1](v1.0.0-rc.1.json) | v1.0.0-rc.1 | v1.18.0-rc.1 | 6 |
 | [v0.4.0-beta](v0.4.0-beta.json) | v0.4.0-beta | v1.17.0 | 5 |
