@@ -282,7 +282,7 @@ class AboutDialog(MessageBoxBase):
         connection = {"local": tr("本机连接"), "offline": tr("未连接"), "LAN": "LAN HTTPS"}[network]
         self.viewLayout.addWidget(label(f"Server  {server}    ·    {engine}    ·    {device}    ·    {connection}"))
         credit = layout(row=True, gap=6)
-        credit.addWidget(label("yomihime   ·   Based on VCClient by w-okada", "muted"), 1)
+        credit.addWidget(label("如月怜 (yomihime)   ·   Based on VCClient by w-okada", "muted"), 1)
         self.releases = PushButton(tr("版本发布页"))
         self.releases.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/yomihime/voice-changer/releases")))
         credit.addWidget(self.releases)

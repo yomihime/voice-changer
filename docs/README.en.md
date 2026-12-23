@@ -18,6 +18,9 @@ Try a line you say every day. I find it much easier to hear the little differenc
 
 [Where your voice goes](architecture.en.md)
 
+- [Engine sources and copyright](engine-sources.en.md)
+- [What changes across the five presets?](hybrid.en.md#presets)
+
 <a id="development"></a>
 ## Sound and performance
 

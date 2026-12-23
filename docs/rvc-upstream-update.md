@@ -1,5 +1,7 @@
 # RVC Official の再構築
 
+[収録範囲と著作権](engine-sources.md)・[上流のファイル一覧](../third_party/rvc/vendor-manifest.json)・[適合用パッチ](../third_party/rvc/patches/0001-vcclient-runtime-adapter.patch) を一緒に確認してください。上流のライセンス原文と著作権表示は配布物にも残します。
+
 リポジトリのルートでプロジェクトの Python を使います。通信は `--fetch` を明示したときだけ行います。利用者の起動時に上流を追跡しません。
 
 ```powershell

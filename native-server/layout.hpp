@@ -459,7 +459,7 @@ inline void App::draw(Surface s, int width, int height) {
                 item(2,live?tr(L"当前引擎",L"実行中のエンジン",L"Active engine"):
                     tr(L"已选引擎",L"選択中のエンジン",L"Selected engine"),productEngine());
                 item(3,tr(L"推理设备",L"推論デバイス",L"Device"),deviceName());
-                desc(343,L"yomihime   ·   Based on VCClient by w-okada");
+                desc(343,L"如月怜 (yomihime)   ·   Based on VCClient by w-okada");
                 const int part=(w-68)/5;
                 int xx=x+18;
                 for (int id=ProjectHome;id<=ReportIssue;++id) {

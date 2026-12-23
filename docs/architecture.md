@@ -19,4 +19,4 @@
 
 ![別の PC や友だちと使う](images/shared-ja.svg)
 
-[別の PC や友だちと使う](server-gui.md) · [ゲーム中の音切れや遅れを減らす](hybrid.md) · [どこを軽くしたの？](development/hybrid-optimizations.md)
+[別の PC や友だちと使う](server-gui.md) · [ゲーム中の音切れや遅れを減らす](hybrid.md) · [どこを軽くしたの？](development/hybrid-optimizations.md) · [推論エンジンの出典と権利表記](engine-sources.md)

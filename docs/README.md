@@ -18,6 +18,9 @@
 
 [声が届くまで](architecture.md)
 
+- [推論エンジンの出典と権利表示](engine-sources.md)
+- [声に合わせて選ぶ 5 段階](hybrid.md#presets)
+
 <a id="development"></a>
 ## 比べてみる
 

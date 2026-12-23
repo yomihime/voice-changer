@@ -19,4 +19,4 @@ With a virtual cable, select its playback end for Client’s main output and its
 
 ![Connect another PC or share with friends](images/shared-en.svg)
 
-[Connect another PC or share with friends](server-gui.en.md) · [Tune latency while gaming](hybrid.en.md) · [What made Hybrid faster?](development/hybrid-optimizations.en.md)
+[Connect another PC or share with friends](server-gui.en.md) · [Tune latency while gaming](hybrid.en.md) · [What made Hybrid faster?](development/hybrid-optimizations.en.md) · [Engine sources and credits](engine-sources.en.md)

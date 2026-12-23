@@ -2,7 +2,7 @@
 
 日本語 · [简体中文](voice-score.zh-CN.md) · [English](voice-score.en.md)
 
-[RVC v2 のエンジン比較](#rvc-benchmarks) · [Hybrid の 5 段階（TensorRT-RTX）](#hybrid-presets)
+[RVC v2 のエンジン比較](#rvc-benchmarks) · [Hybrid の 5 段階（TensorRT-RTX）](#hybrid-presets) · [声に合わせて選ぶ](../hybrid.md#presets) · [推論エンジンの出典と権利表示](../engine-sources.md)
 
 **対応する CUDA 環境では「高品質 E」が初期設定です。** 普段は E を使い、負荷が高ければ「バランス D」、さらに軽くするなら「高速 F」を選びます。保存した選択は維持されます。
 
@@ -18,33 +18,33 @@
 
 | エンジン | 音声 | 性能 | T (TFLOP) | VRAM (MiB) | P50 | P95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Hybrid 高品質 E · TensorRT-RTX | 89.39 | 197.58 | 0.50612 | 1334 | 7.58 ms | 9.68 ms |
-| Hybrid バランス D · TensorRT-RTX | 88.44 | 207.80 | 0.48124 | 1296 | 6.37 ms | 8.84 ms |
-| Hybrid 高速 F · TensorRT-RTX | 87.30 | 210.72 | 0.47456 | 1138 | 5.39 ms | 7.28 ms |
-| VCClient v3 · DirectML | 84.89 | 229.46 | 0.43581 | 1251 | 14.54 ms | 17.50 ms |
-| RVC Official | 84.79 | 222.92 | 0.44860 | 1344 | 17.98 ms | 21.66 ms |
+| Hybrid 高品質 E · TensorRT-RTX | 89.20 | 210.77 | 0.47446 | 1330 | 5.89 ms | 9.60 ms |
+| Hybrid バランス D · TensorRT-RTX | 88.73 | 219.05 | 0.45652 | 1342 | 4.92 ms | 7.88 ms |
+| Hybrid 高速 F · TensorRT-RTX | 86.90 | 233.87 | 0.42759 | 1182 | 4.21 ms | 6.46 ms |
+| VCClient v3 · DirectML | 84.89 | 229.46 | 0.43581 | 1251 | 11.00 ms | 15.87 ms |
+| RVC Official | 84.55 | 222.92 | 0.44860 | 1342 | 13.69 ms | 18.18 ms |
 
 | エンジン | 音色の変化 | スペクトル | 音高 | 強弱 |
 | --- | ---: | ---: | ---: | ---: |
-| Hybrid 高品質 E · TensorRT-RTX | 92.21 | 91.23 | 81.43 | 90.41 |
-| Hybrid バランス D · TensorRT-RTX | 90.57 | 90.79 | 80.29 | 90.33 |
-| Hybrid 高速 F · TensorRT-RTX | 88.64 | 89.35 | 80.20 | 90.09 |
-| VCClient v3 · DirectML | 91.18 | 90.51 | 75.96 | 73.32 |
-| RVC Official | 91.69 | 90.53 | 75.11 | 72.88 |
+| Hybrid 高品質 E · TensorRT-RTX | 91.97 | 91.07 | 80.50 | 91.33 |
+| Hybrid バランス D · TensorRT-RTX | 90.59 | 90.81 | 80.83 | 91.42 |
+| Hybrid 高速 F · TensorRT-RTX | 88.01 | 88.72 | 80.41 | 89.76 |
+| VCClient v3 · DirectML | 91.20 | 90.51 | 75.86 | 73.40 |
+| RVC Official | 91.65 | 90.36 | 74.27 | 72.93 |
 
 
 - Windows 11 x64 (26300) · i7-12700K · RTX 5090 D v2 (621.47) · Python 3.12.14 · PyTorch 2.11.0+cu130
 - JVNV · `F2_happy_regular_38` + `M1_happy_regular_26` · 48 kHz mono PCM16 · 165 × 9,600 samples (33 s) · 無音 1 s + F2 + 0.5 s + M1 + 3.5 s + 末尾のゼロ埋め
 - RVC v2 · HuBERT Base L12 · RMVPE 0.03 · speaker 0 · pitch ±0 · index 0 · 200 ms / 履歴 3 s / クロスフェード 80 ms
-- Hybrid RMVPE · E 630 ms / D, F 310 ms
-- Hybrid [1.19.0-rc.1](https://github.com/yomihime/voice-changer-hybrid/commit/02a3d516d5cb042630a0e2037287ada7db7f717d) · CUDA Graph · RMS 0.5 · SOLA 12 ms
+- Hybrid RMVPE · E / D / F 310 ms · ContentVec 500 · L12
+- Hybrid 1.19.0-rc.2.local · CUDA Graph · RMS 0.5 · SOLA 12 ms
   - E / D / F (Auto) · TensorRT-RTX 1.8.2.18 · FP16 HuBERT weights · D, F mixed FP16 decoder convolutions · F mixed RMVPE
 - [VCClient v.3.0.0](https://github.com/w-okada/voice-changer/tree/ed1be2409e24347e5aa2a73d48a14d807c99c306/src/engines/rvc) · [rvcn / MSVC](../../third_party/rvcn/UPSTREAM.md) · DirectML FP32 · single graph · rolling F0 · SOLA 10 ms
 - [RVC Official](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/tree/81eed5e8f68b6bed1789f682fe78cdd324495afc) · 1.2.0 · PyTorch CUDA FP16 · CUDA Graph · SOLA 12 ms
 
-測定前の GPU 使用率は約 10〜40% でした。ほかのアプリの負荷も処理時間に影響します。7 経路を各 9 ブロックずつウォームアップし、順番を変えて 7 周、毎周ストリームをリセットしました。各 1,155 ブロックの中央値（P50）と 95 パーセンタイル（P95）を示します。専用 VRAM はウォームアップ後、変換中の各推論プロセスと子プロセスの使用量を Windows で約 100 ms ごとに測った中央値です。起動時のピークや必要な最低容量とは異なります。
+5 経路でそれぞれ 9 ブロックをウォームアップし、順番を変えて 5 周、毎周ストリームをリセットしました。各 825 ブロックの中央値（P50）と 95 パーセンタイル（P95）です。専用 VRAM は変換中の各推論プロセスと子プロセスの使用量を Windows で約 100 ms ごとに測った中央値です。起動時のピークや最低動作要件は含みません。
 
-先頭 30 秒を時間合わせし、音色とスペクトルは同じモデルの一括 FP32 変換、音高と強弱は原音と比べます。4 項目の重み付き幾何平均（表の順に 35 / 30 / 20 / 15%）を取り、7 周で平均しました。
+先頭 30 秒を時間合わせし、音色とスペクトルは同じモデルの一括 FP32 変換、音高と強弱は原音と比べます。4 項目の重み付き幾何平均（表の順に 35 / 30 / 20 / 15%）を取り、5 周で平均しました。
 
 主要な積和演算を 1 回あたり 2 演算として、`T = 2 × MAC / 0.2 / 10¹²`。共通の L12 と RMVPE を使い、V3 のデコーダは同じ範囲に切り出した Official で近似しました。E は 316 フレームの内容特徴を受け取り、D は 180、F は 100 フレームです。波形の生成範囲は Hybrid が 600 ms、v3 が 290 ms、Official が 310 ms です。TensorRT-RTX ではフローの計算を末尾 84 フレームに絞っています。精度や並列度、メモリ転送は点数に含まれません。
 
@@ -54,15 +54,15 @@
 
 ## Hybrid の 5 段階（TensorRT-RTX）
 
-RTX 5090 D v2 で TensorRT-RTX を使用。48 kHz の RVC v2、200 ms、履歴 3 秒、フェード 85 ms、RMS 50%、移調・索引なし。会話、高音、感情表現を各 30 秒ずつ採点し、3 区間を等しく重み付けしました。各区間の最初のブロックを除く 480 ブロックの処理時間です。上の 80 ms の測定とは音源も異なります。
+同じ GPU と Hybrid で 48 kHz の RVC v2 を使用。200 ms、履歴 3 秒、フェード 85 ms、RMS 50%、移調・索引なし。会話、高音、感情表現の各 30 秒を等しく重み付けしました。設定ごとに 10 ブロックをウォームアップし、順番を変えて 5 周。各区間の先頭を除く計 2,400 ブロックを測りました。上の表とは音源も異なるので、同じ表の中で比べてください。
 
 | 設定 | 音声 | 性能 | P50 (ms) | P95 (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| A | 90.33 | 205.78 | 6.49 | 9.05 |
-| E | 89.33 | 205.78 | 6.37 | 8.46 |
-| D | 88.38 | 216.89 | 5.17 | 7.19 |
-| F | 87.50 | 220.07 | 4.44 | 6.85 |
-| G | 86.65 | 243.82 | 4.12 | 6.21 |
+| A | 90.33 | 205.78 | 6.66 | 9.46 |
+| E | 89.17 | 210.77 | 6.19 | 8.56 |
+| D | 88.38 | 219.05 | 5.28 | 7.29 |
+| F | 87.40 | 233.87 | 4.53 | 6.71 |
+| G | 86.65 | 243.82 | 4.06 | 6.26 |
 
 [最適化のしくみ](hybrid-optimizations.md)
 

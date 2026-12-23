@@ -52,7 +52,7 @@ def graphs(pretrain, decoder, *, comparison=False):
         if decoder:
             from hybrid import rtx, runtime
             for tier in "AEDFG":
-                win = comparison_window(tier)
+                win = comparison_window(tier, rtx=True)
                 frames = win.decoder_graph_frames
                 # Count the actual trimmed decoder. The precision casts
                 # don't change MACs, but history and RMVPE windows do.
@@ -60,9 +60,13 @@ def graphs(pretrain, decoder, *, comparison=False):
                 source = rtx.stage_source(runtime, "rvc", decoder, frames, win.waveform, level)
                 model, _, _ = runtime.read_model(core, "rvc", source, frames)
                 count = dict(result["torch-" + tier.lower()], rvc=graph_mac(model))
+                if win.pitch_window != comparison_window(tier).pitch_window:
+                    f0.reshape({"waveform": [1, win.pitch_window * 160], "threshold": [1]})
+                    count["f0"] = graph_mac(f0)
                 path = pretrain / "content_vec_500.onnx"
-                if tier == "G" and rtx.g_queries_enabled(path, win.graph_frames, frames, win.waveform):
-                    source = rtx.stage_source(runtime, "vec", path, win.graph_frames, None, "g-query")
+                query = rtx.query_level("cuda-all-" + tier.lower(), path, win.graph_frames, frames, win.waveform)
+                if query:
+                    source = rtx.stage_source(runtime, "vec", path, win.graph_frames, None, query)
                     model, _, _ = runtime.read_model(core, "vec", source, win.graph_frames)
                     count["vec"] = graph_mac(model)
                 result["rtx-" + tier.lower()] = count
@@ -74,12 +78,12 @@ def graphs(pretrain, decoder, *, comparison=False):
     return result
 
 
-def comparison_window(tier):
+def comparison_window(tier, *, rtx=False):
     from hybrid.runtime import short_pitch_enabled
     from hybrid.stream import TIER_HISTORY_MS, Window
 
     win = Window(9600, 144000, 3840, TIER_HISTORY_MS[tier] * 48, fast_waveform=tier == "G",
-                 short_pitch_tier=tier if short_pitch_enabled(tier) else None)
+                 short_pitch_tier=tier if short_pitch_enabled(tier, rtx=rtx) else None)
     if win.full != 331 or win.pitch_window not in (31, 63):
         raise ValueError("Recheck the comparison front-end geometry.")
     return win

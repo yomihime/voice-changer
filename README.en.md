@@ -1,8 +1,8 @@
-# <img src="scripts/server_gui/voice-changer.png" width="46" alt=""> VCClient · yomihime
+# <img src="scripts/server_gui/voice-changer.png" width="46" alt=""> Voice Changer · yomihime
 
 [日本語](README.md) · [简体中文](README.zh-CN.md) · English
 
-**A real-time voice changer for Windows, built for games, calls and streaming.** Use RVC v2 or Beatrice V2 rc.0 with your microphone, or try several voices on the same WAV clip.
+**Try a new voice on your next call or stream.** Voice Changer is a real-time voice changer for Windows with RVC v2 and Beatrice V2 rc.0 support. Listen as you adjust your voice in the native C++ client, or run inference on another PC on your LAN to leave more room for a game.
 
 **[Download Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.4/voice-changer-desktop-1.0.0-rc.4-windows-x64.zip)**　Windows x64 · [v1.0.0-rc.4 prerelease](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.4)
 
@@ -30,20 +30,20 @@
 
 ## One recording, three engines
 
-Median processing time per 200 ms block was **7.58 ms for Hybrid Quality E**, 14.54 ms for VCClient v3 and 17.98 ms for RVC Official. The v3 engine needed less estimated computation and used 83 MiB less dedicated VRAM than E.
+Median processing time per 200 ms block was **5.89 ms for Hybrid Quality E**, 11.00 ms for VCClient v3 and 13.69 ms for RVC Official. To leave more room for a game, try Performance F. In this test, F needed about 2% less estimated computation and 69 MiB less dedicated VRAM than v3.
 
 ![Processing time, voice score, performance score and dedicated VRAM for three engines. Dark bars show median time and light tips mark P95.](docs/images/rvc-v3-comparison.svg)
 
 The dark bar marks the median. The lighter tip marks the time by which 95% of blocks had finished. **Voice** scores timbre, spectrum, pitch and dynamics. A higher **performance score** means less estimated computation and can exceed 100. Parallel execution and memory transfers also affect processing time.
 
-These results cover one RVC v2 model on an RTX 5090 D v2 with 3 s of history and an 80 ms crossfade. They do not measure listening preference or microphone-to-headphone latency. [Settings, data and scoring](docs/development/voice-score.en.md#rvc-benchmarks)
+The charts use a development build of Hybrid. Results for the RC4 download differ. These results cover one RVC v2 model on an RTX 5090 D v2 with 3 s of history and an 80 ms crossfade. They do not measure listening preference or microphone-to-headphone latency. [Settings, data and scoring](docs/development/voice-score.en.md#rvc-benchmarks)
 
 <details>
 <summary>Compare all five Hybrid presets (TensorRT-RTX)</summary>
 
-Try Ultra Quality A for high notes if you have GPU headroom. Ultra Performance G minimizes compute, though brief consonants may sound different.
+A refines high notes and joins. E suits conversation. D and F progressively reduce repeated work. G favors the lowest compute budget. Presets also adjust decoder history, pitch tracking and which features the encoder computes. [What changes across the five presets?](docs/hybrid.en.md#presets)
 
-![Five Hybrid presets. A scored 90.33 for voice and G took 4.12 ms per block at the median.](docs/images/hybrid-presets.svg)
+![Five Hybrid presets. A scored 90.33 for voice and G took 4.06 ms per block at the median.](docs/images/hybrid-presets.svg)
 
 This separate test used ordinary, high-pitched and expressive speech with an 85 ms crossfade. Compare presets within this chart only. [Data and settings](docs/development/voice-score.en.md#hybrid-presets) · [How the optimizations work](docs/development/hybrid-optimizations.en.md)
 
@@ -53,10 +53,11 @@ This separate test used ordinary, high-pitched and expressive speech with an 85 
 
 [User guide](docs/README.en.md) · [Architecture](docs/architecture.en.md) · [Client](https://github.com/yomihime/voice-changer-client) · [Hybrid](https://github.com/yomihime/voice-changer-hybrid) · [RVC Sound Lab interactive tutorial](https://yomihime.github.io/rvc-sound-lab/en.html)
 
-yomihime independently maintains this fork of [w-okada’s VCClient](https://github.com/w-okada/voice-changer) with a native C++ interface for Windows. To train a model with your own recordings, see the [official RVC WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI).
+[如月怜 (yomihime)](https://github.com/yomihime) develops and maintains this independent fork of w-okada’s [VCClient](https://github.com/w-okada/voice-changer). The fork introduces native C++ interfaces for Client and Server, separate inference workers and the Hybrid engine. To train a model with your own recordings, see the [official RVC WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI).
 
 ## Usage and disclaimer
 
 - The [MIT license](LICENSE) covers project code. Check the [terms for individual voices](README.md#利用規約) before calls, streams or publishing recordings. [Third-party notices](LICENSE-NOTICE)
+- Upstream portions of VCC and RVC Official retain their original copyrights and licenses. [Engine sources and copyright](docs/engine-sources.en.md)
 - Bypass sends your original voice to the main output and its recordings. Remote conversion sends your microphone audio to the server. Connect only to a computer you trust.
 - The software is provided as is, without warranty. See the [disclaimer](README.md#免責事項) for limitations of liability.

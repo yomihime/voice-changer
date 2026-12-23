@@ -9,7 +9,7 @@
 
 ## まず起動する
 
-> **Beatrice V2 を使う方へ**　本プロジェクトの標準エンジンは、公開トレーナーを参考に独自に実装した CPU 用の `beatrice-open`（PyTorch 実験版）です。オリジナル版 VCClient の推論エンジンは継承していません。現時点では処理性能が大幅に劣るため、Beatrice モデルの常用にはオリジナル版 VCClient を推奨します。
+> **Beatrice V2 rc.0 を使う方へ**　標準の [Hybrid](hybrid.md#beatrice) は ONNX 形式で推論し、OpenVINO CPU を優先します。以前の `beatrice-open` は互換用の別実装です。上流の公式 DLL は同梱していません。
 
 C++ 版は[サーバー管理画面](#voice-changer-server-gui)から起動できます。個別に起動するときは [StartServer.bat](../StartServer.bat) の起動後に [StartClient.bat](../StartClient.bat) を実行します。[変換中の操作と録音方法](https://github.com/yomihime/voice-changer-client/blob/e83e1e6e58771c28fe3843c3f3d258209b71355b/native/README.md#リアルタイムモード)もご覧ください。
 

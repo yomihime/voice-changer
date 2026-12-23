@@ -18,13 +18,19 @@ For D, this reduces decoder work from 23.49 to 21.47 GMAC, saving 4.19% across t
 
 Bidirectional attention changes past features when new speech enters the window. With three seconds of history, we aligned adjacent windows in time and compared the center of the overlap. The median relative L2 difference rose from 8.16% at layer 1 to 20.19% at layer 12. This measures feature drift, not perceived quality loss.
 
-G gives the early layers the full context. At layers 7, 10 and 12, it computes queries and feed-forward outputs only for the final 96, 56 and 31 positions. Each of those layers can still attend to keys and values from its entire input. Only the retained positions reach the next layer.
+Later layers compute queries, residuals and feed-forward outputs only for positions near the end. Each retained query still sees keys and values from the entire input to that layer. Trimming before the final layer shortens the history available to subsequent layers.
 
-With the default resident ContentVec encoder, 200 ms blocks and three seconds of history, encoder work falls from **23.48 to 19.50 GMAC**. Together with convolution trimming, this reduced median board energy per second of audio by 7.29% under continuous inference. This approximation can change speech onsets. One clip lost 0.62 points in the extended evaluation. A, E, D and F retain full content encoding.
+With standard resident ContentVec on TensorRT-RTX, a 200 ms block and 3 s of history give 165 positions. A and E keep all of them.
+
+- **D** keeps the last 91 positions at layer 12 only. Encoder work falls from 23.48 to 23.03 GMAC. The voice score stays at 88.38 to two decimal places. Median processing time went from 5.69 to 5.75 ms.
+- **F** retains 128, 88 and 51 positions at layers 7, 10 and 12. Encoder work falls from 23.48 to 20.80 GMAC and the voice score shifts from 87.50 to 87.40. Quiet breaths and speech onsets can soften.
+- **G** keeps 96, 56 and 31 positions at the same layers, bringing the encoder to 19.50 GMAC. Combined with convolution trimming, this reduced median GPU board energy per second of audio by 7.29% during continuous inference.
+
+**With 10 s of history, E** starts with 515 positions and keeps 320, 240 and 159 at layers 10, 11 and 12. The decoder still receives 316 frames. Total work falls from 101.68 to 95.46 GMAC, the voice score changes from 88.83 to 88.67 and median processing time drops from 9.15 to 8.93 ms. Unmatched shapes keep full content encoding.
 
 ## Optimize arithmetic and call count separately
 
-**Shorter pitch windows.** With enough history at 200 ms, D, F and G narrow the RMVPE window from 630 to 310 ms. That leaves 32 frames including both endpoints and reduces work from 2.30 to 1.15 GMAC. The left edge has less context, so D keeps the previous estimate for the first 30 ms. F and G blend old and new estimates 60∶40 only where both are voiced and differ by less than 8% in the overlap. New input remains unsmoothed.
+**Shorter pitch windows.** At 200 ms with 3 s of history, TensorRT-RTX E joins D, F and G in reducing the RMVPE window from 630 to 310 ms. E uses this shortcut only at that setting. The 32 frames including both endpoints reduce work from 2.30 to 1.15 GMAC. E’s voice score went from 89.33 to 89.17 and its median time from 7.63 to 7.32 ms in alternating runs. E and D keep the previous estimate for the first 30 ms. F and G blend old and new estimates 60∶40 only where both are voiced and differ by less than 8% in the overlap. New input remains unsmoothed.
 
 **Grouped residual branches.** On PyTorch CUDA, center the width 3, 7 and 11 kernels, pad them to 11 and run three groups. Arithmetic increases but convolution calls fall from 72 to 24. D's median time per 200 ms packet fell from 10.08 to 9.47 ms. Removing the width 3 branch altogether dropped G's voice score from 85.87 to 72.13. To compare, replace the preset argument below with `--tier d --residuals grouped` and run again with `stock` on D. Grouping is off by default.
 
@@ -53,19 +59,19 @@ For stable vowels A also tries a fade spanning a whole number of periods. It ret
 
 ## Reproducing the measurements
 
-One TensorRT-RTX stream, RTX 5090 D v2, 48 kHz RVC v2, 200 ms packets, 3 s history, 85 ms crossfade, original pitch, no index and 50% RMS mix. Voice scores average three 30 s clips of ordinary, high and expressive speech with one model. Stages and totals are independently rounded GMAC per block. Savings use each preset without sample-level convolution fusion or G's query reduction as the baseline.
+One TensorRT-RTX stream, RTX 5090 D v2, 48 kHz RVC v2, 200 ms packets, 3 s history, 85 ms crossfade, original pitch, no index and 50% RMS mix. Voice scores average three 30 s clips of ordinary, high and expressive speech with one model. Stages and totals are independently rounded GMAC per block. Savings are relative to each preset without fine-grained convolution trimming or query reduction, with E using a 630 ms pitch window.
 
 | Preset | Content | Pitch | Decoder | Total | Compute saved | Performance score | Voice score |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | A | 23.48 | 2.30 | 22.81 | 48.60 | 0.55% | 205.78 | 90.33 |
-| E | 23.48 | 2.30 | 22.81 | 48.60 | 0.55% | 205.78 | 89.33 |
-| D | 23.48 | 1.15 | 21.47 | 46.11 | 4.19% | 216.89 | 88.38 |
-| F | 23.48 | 1.15 | 20.81 | 45.44 | 4.25% | 220.07 | 87.50 |
+| E | 23.48 | 1.15 | 22.81 | 47.45 | 2.91% | 210.77 | 89.17 |
+| D | 23.03 | 1.15 | 21.47 | 45.65 | 5.14% | 219.05 | 88.38 |
+| F | 20.80 | 1.15 | 20.81 | 42.76 | 9.90% | 233.87 | 87.40 |
 | G | 19.50 | 1.15 | 20.36 | 41.01 | 13.46% | 243.82 | 86.65 |
 
 Counting two floating-point operations per multiply-accumulate gives a performance score of `10000 / GMAC per block` at 200 ms. This estimates the main networks' compute demand. Postprocessing, transfers and parallel execution also affect elapsed time. Each section uses a separate comparison. Savings cannot be added.
 
-Before starting the Worker, set `VC_HYBRID_G_QUERIES=0` to use the full encoder, or `VC_HYBRID_TRIM_RESIDUALS=1` for regular convolution trimming. Change one setting at a time, verify the active runtime, warm up, reset the audio history and alternate runs on identical input. Log onsets, breaths, alignment offsets and missed deadlines.
+Change one setting before starting the Worker. Use `VC_HYBRID_F_QUERIES=0` for full encoding on F (substitute E, D or G as needed), `VC_HYBRID_SHORT_PITCH=0` to disable short pitch windows or `VC_HYBRID_TRIM_RESIDUALS=1` for regular convolution trimming. Verify the runtime, warm up, reset the audio history and alternate runs on identical input. Log onsets, breaths, alignment offsets and missed deadlines.
 
 This command runs a separate PyTorch CUDA stream benchmark with a 48 kHz mono PCM16 WAV. It does not generate the TensorRT-RTX table.
 
@@ -73,4 +79,4 @@ This command runs a separate PyTorch CUDA stream benchmark with a 48 kHz mono PC
 .\.venv\Scripts\python.exe -B -m hybrid.tests.benchmark_stream voice.pth pretrain input.wav --tier e --extra 3 --block 200 --fade-ms 85 --lanes 1
 ```
 
-[Voice metrics](voice-score.en.md) · [Compute estimator](../../scripts/voice_cost.py) · [Phase and memory (Japanese)](hybrid-next.md) · [Test setup](https://github.com/yomihime/voice-changer-hybrid/blob/main/BUILD.md)
+[Voice metrics](voice-score.en.md) · [Compute estimator](../../scripts/voice_cost.py) · [Phase and memory (Japanese)](hybrid-next.md) · [Test setup](https://github.com/yomihime/voice-changer-hybrid/blob/main/BUILD.md) · [Explore all five presets](https://yomihime.github.io/rvc-sound-lab/en.html#presets)

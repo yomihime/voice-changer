@@ -1,8 +1,8 @@
-# <img src="scripts/server_gui/voice-changer.png" width="46" alt=""> VCClient · yomihime
+# <img src="scripts/server_gui/voice-changer.png" width="46" alt=""> Voice Changer · yomihime
 
 [日本語](README.md) · 简体中文 · [English](README.en.md)
 
-**一款适合游戏语音、聊天和直播的 Windows 实时变声器。** 支持 RVC v2 和 Beatrice V2 rc.0。可以对着麦克风实时说话，也可以用同一段 WAV 试听不同音色。
+**让喜欢的音色陪你聊天、打游戏和直播。** Voice Changer 是一款支持 RVC v2 和 Beatrice V2 rc.0 的 Windows 实时变声器。在原生 C++ 客户端边听边调，想把算力留给游戏时，也能把推理交给局域网里的另一台电脑。
 
 **[下载 Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.4/voice-changer-desktop-1.0.0-rc.4-windows-x64.zip)**　Windows x64 · [v1.0.0-rc.4 预发布版](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.4)
 
@@ -30,20 +30,20 @@
 
 ## 同一段声音，三个引擎
 
-处理 200 ms 音频，**Hybrid 质量 E 的中位耗时为 7.58 ms**，VCClient v3 为 14.54 ms，RVC Official 为 17.98 ms。v3 的估算计算量更低，专用显存也比 E 少用 83 MiB。
+处理 200 ms 音频，**Hybrid 质量 E 的中位耗时为 5.89 ms**，VCClient v3 为 11.00 ms，RVC Official 为 13.69 ms。想给游戏多留些算力，可以试试性能 F。这组测试里，F 的估算计算量比 v3 低约 2%，专用显存少用 69 MiB。
 
 ![三个引擎的单块耗时、声音分、性能分和专用显存。深色为中位耗时，浅色末端为 P95](docs/images/rvc-v3-comparison.svg)
 
 深色条表示中位耗时，浅色末端表示 95% 的分块能在这个时间内处理完。**声音分**综合衡量音色、频谱、抑扬和强弱。**性能分**越高，估算所需算力越少，可以超过 100 分。实际耗时还受计算并行度和内存传输影响。
 
-同一款 RVC v2 模型，RTX 5090 D v2，额外推理 3 秒，交叉淡化 80 ms。结果只适用于这组测试，不能代表主观听感或麦克风到耳机的总延迟。[测试参数、原始数表与评分方法](docs/development/voice-score.zh-CN.md#rvc-benchmarks)
+图中使用 Hybrid 开发版，下载页的 RC4 尚未包含这些优化。同一款 RVC v2 模型，RTX 5090 D v2，额外推理 3 秒，交叉淡化 80 ms。结果只适用于这组测试，不能代表主观听感或麦克风到耳机的总延迟。[测试参数、原始数表与评分方法](docs/development/voice-score.zh-CN.md#rvc-benchmarks)
 
 <details>
 <summary>展开对比 Hybrid 五档预设（TensorRT-RTX）</summary>
 
-显卡有余量、想保留高音细节时，试试「超级质量 A」。需要尽量降低负载时，试试「超级性能 G」，短促的辅音可能会有变化。
+A 细调高音与拼接，E 适合日常交谈，D 和 F 逐步减少重复计算，G 优先减轻负载。每档还会调整解码历史、音高分析和内容编码的范围。 [五档预设怎么选](docs/hybrid.zh-CN.md#presets)
 
-![Hybrid 五档对比。A 档声音分 90.33，G 档单块中位耗时 4.12 ms](docs/images/hybrid-presets.svg)
+![Hybrid 五档对比。A 档声音分 90.33，G 档单块中位耗时 4.06 ms](docs/images/hybrid-presets.svg)
 
 这里用普通语音、高音和情绪语音三段素材，交叉淡化 85 ms。与上图的条件不同，请在图内比较。[数值与条件](docs/development/voice-score.zh-CN.md#hybrid-presets) · [了解背后的优化方法](docs/development/hybrid-optimizations.zh-CN.md)
 
@@ -53,10 +53,11 @@
 
 [使用指南](docs/README.zh-CN.md) · [架构图](docs/architecture.zh-CN.md) · [Client](https://github.com/yomihime/voice-changer-client) · [Hybrid](https://github.com/yomihime/voice-changer-hybrid) · [RVC 声音实验室 · 交互式教程](https://yomihime.github.io/rvc-sound-lab/zh-CN.html)
 
-这是 yomihime 基于 [w-okada 的 VCClient](https://github.com/w-okada/voice-changer) 独立维护的分支，Windows 界面使用 C++ 重写。想用自己的录音训练模型，可以看看 [RVC 官方 WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)。
+本项目由 [如月怜 (yomihime)](https://github.com/yomihime) 基于 w-okada 的 [VCClient](https://github.com/w-okada/voice-changer) 独立开发和维护。我们用 C++ 重写了 Windows 客户端和服务端界面，把推理拆到独立的 Worker，并开发了 Hybrid 引擎。想用自己的录音训练模型，可以看看 [RVC 官方 WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)。
 
 ## 使用须知与免责声明
 
 - 项目代码采用 [MIT 许可证](LICENSE)。音色模型和素材有各自的[使用条款](README.md#利用規約)，用于通话、直播或发布录音前，请确认已获得相应授权。[第三方组件与来源](LICENSE-NOTICE)
+- VCC 和 RVC Official 引入部分的版权归原作者及相应权利人所有，沿用原许可证。 [推理引擎来源与版权](docs/engine-sources.zh-CN.md)
 - 开启原声直通后，主输出和主输出录音都会包含你的原声。连接另一台电脑时，麦克风原声会发送给那台服务器，请只连接可信设备。
 - 软件按现状提供，不作任何保证。有关责任范围，请参阅[免责声明](README.md#免責事項)。

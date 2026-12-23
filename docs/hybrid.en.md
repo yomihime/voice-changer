@@ -15,6 +15,24 @@ RVC v2 and Beatrice V2 rc.0 use shared model slots. Incompatible models remain v
 2. Choose Auto with Ultra Quality A, Quality E, Balanced D, Performance F or Ultra Performance G in Client. Hybrid prioritizes TensorRT-RTX for standard 48 kHz RVC v2 PTH voices with F0, the default embedder, CUDA Graph enabled and pitch batching off. The first run converts and compiles a copy, keeping your PTH. Later runs reuse the cache. If preparation fails, Hybrid falls back to PyTorch CUDA. Select PyTorch CUDA manually to run the original PTH directly.
 3. **Curious how they sound?** Pick a runtime and confirm. It applies to your next live session or file conversion. If your choice is unavailable, Client asks you to pick again. Try Auto or [check the available options](faq.en.md#runtime).
 
+<a id="presets"></a>
+
+## What changes across the five presets?
+
+Start on E with a familiar phrase. Listen for the first consonant, a sustained high note and the breath at the end. Along with precision, each preset chooses how much history to use and which parts to recompute.
+
+| Preset | Best for | Decoder history cap | Processing |
+| --- | --- | ---: | --- |
+| **A** Ultra quality | High notes and expressive speech | 9.96 s | Refine steady high notes, track quick changes in level and try period-aligned joins |
+| **E** Quality (default) | Everyday calls and streams | 2.96 s | Keep the full content window and shorten pitch analysis |
+| **D** Balanced | Gaming while chatting | 1.6 s | Keep the last 91 queries in the final content layer only |
+| **F** Performance | More headroom for other apps | 0.8 s | Reduce queries in three steps to 128 → 88 → 51. Quiet breaths may soften |
+| **G** Ultra performance | Limited hardware or multiple streams | 0.4 s | Keep 96 → 56 → 31 queries and synthesize a shorter tail. Check consonant onsets |
+
+Examples use Hybrid 1.19.0 with resident ContentVec on TensorRT-RTX, 200 ms blocks and 3 s of extra context. The cap refers to past audio and adds no equivalent wait. At 3 s, A and E both use at most 2.96 s of decoder history. At 10 s, E progressively trims the last three content layers. Other settings and runtimes may use different paths.
+
+[Compute and voice quality](development/hybrid-optimizations.en.md) · [RVC Sound Lab](https://yomihime.github.io/rvc-sound-lab/en.html#presets)
+
 ## Switching back to a favorite voice
 
 Filter the Client model list by the original **PTH** or **ONNX** file. Automatically converted copies share the original slot, number and cover.

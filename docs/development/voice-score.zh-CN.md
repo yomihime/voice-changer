@@ -2,7 +2,7 @@
 
 [日本語](voice-score.md) · 简体中文 · [English](voice-score.en.md)
 
-[RVC v2 引擎对照](#rvc-benchmarks) · [Hybrid 五档预设（TensorRT-RTX）](#hybrid-presets)
+[RVC v2 引擎对照](#rvc-benchmarks) · [Hybrid 五档预设（TensorRT-RTX）](#hybrid-presets) · [预设怎么选](../hybrid.zh-CN.md#presets) · [推理引擎来源与版权](../engine-sources.zh-CN.md)
 
 **支持 CUDA 质量预设时，默认使用质量 E。** 日常使用选 E，负载较高时选均衡 D，需要进一步提速时选性能 F。手动保存的选择会保留。
 
@@ -18,35 +18,35 @@
 
 | 引擎 | 声音分 | 性能分 | T (TFLOP) | VRAM (MiB) | P50 | P95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Hybrid 质量 E · TensorRT-RTX | 89.39 | 197.58 | 0.50612 | 1334 | 7.58 ms | 9.68 ms |
-| Hybrid 均衡 D · TensorRT-RTX | 88.44 | 207.80 | 0.48124 | 1296 | 6.37 ms | 8.84 ms |
-| Hybrid 性能 F · TensorRT-RTX | 87.30 | 210.72 | 0.47456 | 1138 | 5.39 ms | 7.28 ms |
-| VCClient v3 · DirectML | 84.89 | 229.46 | 0.43581 | 1251 | 14.54 ms | 17.50 ms |
-| RVC Official | 84.79 | 222.92 | 0.44860 | 1344 | 17.98 ms | 21.66 ms |
+| Hybrid 质量 E · TensorRT-RTX | 89.20 | 210.77 | 0.47446 | 1330 | 5.89 ms | 9.60 ms |
+| Hybrid 均衡 D · TensorRT-RTX | 88.73 | 219.05 | 0.45652 | 1342 | 4.92 ms | 7.88 ms |
+| Hybrid 性能 F · TensorRT-RTX | 86.90 | 233.87 | 0.42759 | 1182 | 4.21 ms | 6.46 ms |
+| VCClient v3 · DirectML | 84.89 | 229.46 | 0.43581 | 1251 | 11.00 ms | 15.87 ms |
+| RVC Official | 84.55 | 222.92 | 0.44860 | 1342 | 13.69 ms | 18.18 ms |
 
 | 引擎 | 音色变化 | 频谱形状 | 音高轮廓 | 强弱节奏 |
 | --- | ---: | ---: | ---: | ---: |
-| Hybrid 质量 E · TensorRT-RTX | 92.21 | 91.23 | 81.43 | 90.41 |
-| Hybrid 均衡 D · TensorRT-RTX | 90.57 | 90.79 | 80.29 | 90.33 |
-| Hybrid 性能 F · TensorRT-RTX | 88.64 | 89.35 | 80.20 | 90.09 |
-| VCClient v3 · DirectML | 91.18 | 90.51 | 75.96 | 73.32 |
-| RVC Official | 91.69 | 90.53 | 75.11 | 72.88 |
+| Hybrid 质量 E · TensorRT-RTX | 91.97 | 91.07 | 80.50 | 91.33 |
+| Hybrid 均衡 D · TensorRT-RTX | 90.59 | 90.81 | 80.83 | 91.42 |
+| Hybrid 性能 F · TensorRT-RTX | 88.01 | 88.72 | 80.41 | 89.76 |
+| VCClient v3 · DirectML | 91.20 | 90.51 | 75.86 | 73.40 |
+| RVC Official | 91.65 | 90.36 | 74.27 | 72.93 |
 
 
 - Windows 11 x64 (26300) · i7-12700K · RTX 5090 D v2 (621.47) · Python 3.12.14 · PyTorch 2.11.0+cu130
 - JVNV · `F2_happy_regular_38` + `M1_happy_regular_26` · 48 kHz mono PCM16 · 165 × 9,600 samples (33 s) · 静音 1 s + F2 + 0.5 s + M1 + 3.5 s + 尾部补零
 - RVC v2 · HuBERT Base L12 · RMVPE 0.03 · speaker 0 · pitch ±0 · index 0 · 200 ms / 额外推理 3 s / 交叉淡化 80 ms
-- Hybrid RMVPE · E 630 ms / D, F 310 ms
-- Hybrid [1.19.0-rc.1](https://github.com/yomihime/voice-changer-hybrid/commit/02a3d516d5cb042630a0e2037287ada7db7f717d) · CUDA Graph · RMS 0.5 · SOLA 12 ms
+- Hybrid RMVPE · E / D / F 310 ms · ContentVec 500 · L12
+- Hybrid 1.19.0-rc.2.local · CUDA Graph · RMS 0.5 · SOLA 12 ms
   - E / D / F (Auto) · TensorRT-RTX 1.8.2.18 · FP16 HuBERT weights · D, F mixed FP16 decoder convolutions · F mixed RMVPE
 - [VCClient v.3.0.0](https://github.com/w-okada/voice-changer/tree/ed1be2409e24347e5aa2a73d48a14d807c99c306/src/engines/rvc) · [rvcn / MSVC](../../third_party/rvcn/UPSTREAM.md) · DirectML FP32 · single graph · rolling F0 · SOLA 10 ms
 - [RVC Official](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/tree/81eed5e8f68b6bed1789f682fe78cdd324495afc) · 1.2.0 · PyTorch CUDA FP16 · CUDA Graph · SOLA 12 ms
 
-测试前整卡利用率约 10%～40%，后台负载会影响不同批次的耗时。七条路径各预热 9 块，逐条运行，轮换顺序测 7 轮。每轮重置流状态，每条路径共 1,155 块。P50 是中位数，P95 表示 95% 的块在这个时间内处理完。显存取预热后各推理进程及其子进程在转换期间的专用显存中位数。Windows 约每 100 ms 采样一次，不含启动峰值，不能用作最低显存要求。
+五条路径各预热 9 块，逐条运行，轮换顺序测 5 轮。每轮重置流状态，每条路径共 825 块。P50 是中位数，P95 表示 95% 的块能在这个时间内处理完。Windows 约每 100 ms 采样一次，显存取转换期间各推理进程及其子进程的专用显存中位数。这个值不含启动峰值，不能用作最低显存要求。
 
-对齐前 30 秒。音色变化和频谱形状参照同一模型的整句 FP32 输出，音高和强弱参照原声。按表格顺序取四项的加权几何平均（35%、30%、20%、15%），再对 7 轮取平均。
+对齐前 30 秒。音色变化和频谱形状参照同一模型的整句 FP32 输出，音高和强弱参照原声。按表格顺序取四项的加权几何平均（35%、30%、20%、15%），再对 5 轮取平均。
 
-每次核心乘加按两次运算计，`T = 2 × 每块 MAC ÷ 0.2 ÷ 10¹²`。前端统一用 L12 和 RMVPE 估算，V3 解码器用相同裁剪范围的 Official 近似。Hybrid E 的解码器接收 316 帧，D 为 180 帧，F 为 100 帧。每块生成的波形长度为 Hybrid 600 ms、v3 290 ms、Official 310 ms。TensorRT-RTX 各档的流模型只计算末尾 84 帧。性能分不计精度、访存和并行效率。
+每次核心乘加按两次运算计，`T = 2 × 每块 MAC ÷ 0.2 ÷ 10¹²`。前端统一用 L12 和 RMVPE 估算，V3 解码器用相同裁剪范围的 Official 近似。Hybrid E 的解码器接收 316 帧，D 为 180 帧，F 为 100 帧。每块生成的波形长度为 Hybrid 600 ms、v3 290 ms、Official 310 ms。表中三个 TensorRT-RTX 档位的流模型只计算末尾 84 帧。性能分不计精度、访存和并行效率。
 
 [估算计算量](../../scripts/voice_cost.py) · [声音评分](../../scripts/score_voice.py) · [参考音频](../../scripts/voice_reference.py)
 
@@ -54,15 +54,15 @@
 
 ## Hybrid 五档预设（TensorRT-RTX）
 
-RTX 5090 D v2，TensorRT-RTX，48 kHz RVC v2，分块 200 ms，历史 3 秒，交叉淡化 85 ms，RMS 50%，原调、无索引。普通、高音和情绪语音各取 30 秒等权评分。计时剔除每段首块，合并剩下的 480 块计算分位数。与上方 80 ms 淡化的对照使用不同素材，请勿跨表排名。
+同一显卡和 Hybrid 版本，48 kHz RVC v2，分块 200 ms，历史 3 秒，交叉淡化 85 ms，RMS 50%，原调、无索引。普通、高音和情绪语音各取 30 秒等权评分。每档预热 10 块，轮换顺序测 5 轮。去掉每段首块，每档共计时 2,400 块。上表的素材与淡化设置不同，请在同一张表内比较。
 
 | 档位 | 声音分 | 性能分 | P50 (ms) | P95 (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| A | 90.33 | 205.78 | 6.49 | 9.05 |
-| E | 89.33 | 205.78 | 6.37 | 8.46 |
-| D | 88.38 | 216.89 | 5.17 | 7.19 |
-| F | 87.50 | 220.07 | 4.44 | 6.85 |
-| G | 86.65 | 243.82 | 4.12 | 6.21 |
+| A | 90.33 | 205.78 | 6.66 | 9.46 |
+| E | 89.17 | 210.77 | 6.19 | 8.56 |
+| D | 88.38 | 219.05 | 5.28 | 7.29 |
+| F | 87.40 | 233.87 | 4.53 | 6.71 |
+| G | 86.65 | 243.82 | 4.06 | 6.26 |
 
 [优化方法](hybrid-optimizations.zh-CN.md)
 
