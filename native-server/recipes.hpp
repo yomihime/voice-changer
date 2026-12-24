@@ -91,7 +91,7 @@ inline Text App::recipePrompt(const Json& plan,const Text& zip,const Text& varia
               L"Fetch these dependencies?")+L"\n\n"+engineTitle(plan)+L"\n"+
            (variant.empty()?L"":variantName(variant)+L"\n")+
            tr(L"依赖包",L"依存パッケージ",L"Dependencies")+L"  "+field(plan,"count")+L"    ·    "+
-           tr(L"已缓存",L"キャッシュ済み",L"Cached")+L"  "+field(plan,"cached",L"—")+L"\n"+
+           tr(L"本地可复用",L"再利用できるもの",L"Available locally")+L"  "+field(plan,"cached",L"—")+L"\n"+
            tr(L"需下载",L"ダウンロード",L"Download")+L"  "+size+L"  ("+field(plan,"download_bytes",L"—")+
            L" bytes)\n"+sources+L"    ·    "+
            downloadLabel(field(plan,"mode"))+L"\n\n"+zip;

@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import zipfile
 
 from scripts import offline, vcctl
 from scripts.tests.test_offline import archive, unpack, package
@@ -152,6 +153,70 @@ class SplitTest(unittest.TestCase):
         settings.write_bytes(b"updated")
         self.assertEqual(offline.rollback(self.data, Mock())["runtime_id"], first["runtime_id"])
         self.assertEqual(settings.read_bytes(), b"saved")
+
+    def test_binary_sharing_checks_the_donor_and_falls_back(self):
+        env = self.root / "donor"
+        payload = self.root / "candidate"
+        key = "venv/Lib/site-packages/demo/lib/test.dll"
+        old = env / "p" / key
+        new = payload / key
+        for file in (old, new):
+            file.parent.mkdir(parents=True)
+            file.write_bytes(b"a" * 1024**2)
+        files = offline._inventory(payload)
+        raw = json.dumps(files).encode()
+        (env / offline.INDEX).write_bytes(raw)
+        binding = dict(spec=dict(python="3.12.14"), digest=sha256(raw).hexdigest())
+
+        def share(version="3.12.14"):
+            offline._share_binaries([(env, binding)], payload, files, version)
+            self.assertEqual(offline._inventory(payload), files)
+            self.assertFalse(old.samefile(new))
+
+        share("3.13.0")
+        with patch.object(offline.os, "link", side_effect=OSError):
+            share()
+        old.write_bytes(b"b" * 1024**2)
+        share()
+
+    def test_distinct_environments_share_archives_and_large_binaries(self):
+        from scripts import storage
+
+        if not (offline.ROOT / ".runtime/uv/uv.exe").is_file():
+            self.skipTest("local uv not installed")
+        make_wheel(self.root)
+        wheel = next(self.root.glob("*.whl"))
+        with zipfile.ZipFile(wheel, "a") as package:
+            package.writestr("vc_offline_test/lib/kernel.lib", b"k" * 1024**2)
+            package.writestr("vc_offline_test/lib/private.lib", b"small")
+        digest = sha256(wheel.read_bytes()).hexdigest()
+        lock = f"vc-offline-test==1.0 --hash=sha256:{digest}".encode()
+        self.runtime.unlink()
+        roots = []
+        for revision in ("1", "2", "3"):
+            # A different lock is a different environment, even for an unchanged wheel.
+            archive(self.engine, split(version=f"1.0.{revision}", revision=revision, lock=lock + b"\n" * int(revision),
+                                       files={"wheels/" + wheel.name: wheel.read_bytes()}, wheels=True))
+            item = self.apply()
+            roots.append(self.data / "envs" / item["runtime_id"])
+        retired, old, new = roots
+        self.assertNotEqual(old, new)
+        self.assertFalse((old / "p/venv").samefile(new / "p/venv"))
+        package_dir = Path("p/venv/Lib/site-packages/vc_offline_test")
+        for name in ("__init__.py", "lib/private.lib"):
+            self.assertFalse((old / package_dir / name).samefile(new / package_dir / name))
+        binary = package_dir / "lib/kernel.lib"
+        self.assertTrue((old / binary).samefile(new / binary))
+        self.assertTrue((old / "wheels" / wheel.name).samefile(new / "wheels" / wheel.name))
+        self.assertTrue((retired / "wheels" / wheel.name).samefile(new / "wheels" / wheel.name))
+        report = storage.manage(self.data)
+        self.assertEqual(report["unused"], 2)
+        storage.manage(self.data, report["token"], "unused")
+        self.assertFalse(retired.exists())
+        self.assertEqual((new / binary).read_bytes(), b"k" * 1024**2)
+        self.assertEqual((new / "wheels" / wheel.name).read_bytes(), wheel.read_bytes())
+        offline.rollback(self.data, lambda plugin: None)
+        self.assertEqual(offline.status(self.data)["runtime_id"], old.name)
 
     def test_wheel_install_with_real_local_uv_and_reuse(self):
         digest = make_wheel(self.root)

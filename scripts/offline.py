@@ -936,8 +936,30 @@ def _extract(source, folder, size):
     (folder / INDEX).write_bytes(source.index)
 
 
-def _share_wheels(folder, binding, plugin):
-    """Only link immutable wheels of a newly staged plugin, never installed Python files."""
+def _link_verified(source, target, record):
+    """Replace only a staged copy, and only after hashing the actual link."""
+    temp = target.with_name("." + secrets.token_hex(8) + ".link")
+    try:
+        if _plain(source).st_size != record["size"]:
+            return False
+        os.link(source, temp)
+    except (OSError, ValueError):
+        return False
+    try:
+        _plain(temp)
+        with temp.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != record["sha256"]:
+                return False
+        temp.replace(target)
+        return True
+    except (OSError, ValueError):
+        return False
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _share_wheels(folder, binding, plugin, *, shared=None):
+    """Reuse immutable archives across otherwise independent environments."""
     if binding.get("mode") != "wheels" or not (plugin / "wheels").is_dir():
         return
     raw = _read(folder / "wheels.json")
@@ -948,23 +970,70 @@ def _share_wheels(folder, binding, plugin):
     _plain(folder / "wheels")
     for path in (plugin / "wheels").iterdir():
         name = "wheels/" + path.name
+        if path.suffix != ".whl" or (shared is not None and name in shared):
+            continue
         record = requested.get(name)
         if not record or index.get(name) != record:
             continue
-        source = folder / name
-        temp = path.with_suffix(".link")
+        if _link_verified(folder / name, path, record) and shared is not None:
+            shared.add(name)
+
+
+def _wheel_environments(data, state):
+    """Registered current and rollback environments, once per receipt."""
+    seen = set()
+    for item in _installations(state):
+        binding = item.get("runtime") or {}
+        if not isinstance(binding, dict) or binding.get("mode") != "wheels":
+            continue
+        key = binding.get("id")
+        if not _matches(r"[a-f0-9]{12}", key) or key in seen:
+            continue
+        seen.add(key)
+        folder = data / "envs" / key
         try:
-            _plain(source)
-            with source.open("rb") as stream:
-                if file_digest(stream, "sha256").hexdigest() != record["sha256"]:
-                    continue
-            os.link(source, temp)
-        except OSError:
+            _plain(folder.parent)
+            _plain(folder)
+            if _json(_read(folder / "receipt.json") or b"{}") != binding:
+                continue
+        except (OSError, ValueError):
+            continue
+        yield folder, binding
+
+
+def _share_binaries(environments, payload, inventory, python_version, report=None):
+    """Share large immutable binaries only. Never link entire site-packages trees."""
+    pending = {name: record for name, record in inventory.items()
+               if record["size"] >= 1024**2 and name.startswith("venv/Lib/site-packages/")
+               and name.lower().endswith((".dll", ".pyd", ".lib"))}
+    for folder, binding in environments:
+        if not pending:
+            break
+        if not isinstance(binding.get("spec"), dict) or binding["spec"].get("python") != python_version:
             continue
         try:
-            temp.replace(path)
-        except OSError:
-            temp.unlink()
+            raw = _read(folder / INDEX)
+            if not raw or sha256(raw).hexdigest() != binding.get("digest"):
+                continue
+            existing = _json(raw)
+        except (OSError, ValueError):
+            continue
+        for name, record in list(pending.items()):
+            if existing.get(name) != record:
+                continue
+            # The name comes from the fresh, validated inventory, never the donor.
+            source = folder / "p"
+            try:
+                _plain(source)
+                for part in name.split("/")[:-1]:
+                    source /= part
+                    _plain(source)
+            except (OSError, ValueError):
+                continue
+            if report:
+                report("verify", name)
+            if _link_verified(folder / "p" / name, payload / name, record):
+                del pending[name]
 
 
 def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, uv, report=None):
@@ -1003,6 +1072,13 @@ def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, 
         payload.mkdir()
         offline_tools.assemble(tools, plugin / "wheels", plugin / lock_file(manifest["engine"]),
                                payload / "venv", **({"report": report} if report else {}))
+        environments = list(_wheel_environments(data, _state(data)))
+        shared = set()
+        for env, donor in environments:
+            try:
+                _share_wheels(env, donor, plugin, shared=shared)
+            except (OSError, ValueError):
+                continue  # A missing or damaged donor is never required.
         if report:
             report("verify", "Indexing installed files")
         # Retain the verified wheel set even after updating or removing its source engine.
@@ -1020,7 +1096,9 @@ def _prepare_environment(data, staging, manifest, plugin, plan_dict, *, python, 
         wheel_meta = json.dumps(wheel_index, sort_keys=True).encode()
         (folder / "wheels.json").write_bytes(wheel_meta)
         binding["wheels_sha256"] = sha256(wheel_meta).hexdigest()
-        index = json.dumps(_inventory(payload, report), sort_keys=True).encode()
+        inventory = _inventory(payload, report)
+        _share_binaries(environments, payload, inventory, spec["python"], report)
+        index = json.dumps(inventory, sort_keys=True).encode()
         (folder / INDEX).write_bytes(index)
         binding.update(mode="wheels", digest=sha256(index).hexdigest(),
                        python_source=tools["python_source"], uv_source=tools["uv_source"])
