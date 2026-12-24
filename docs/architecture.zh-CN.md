@@ -19,4 +19,4 @@
 
 ![连接另一台电脑，或和朋友共用](images/shared-zh-CN.svg)
 
-[连接另一台电脑，或和朋友共用](server-gui.zh-CN.md) · [边玩游戏边调延迟](hybrid.zh-CN.md) · [哪些地方变快了](development/hybrid-optimizations.zh-CN.md)
+[连接另一台电脑，或和朋友共用](server-gui.zh-CN.md) · [边玩游戏边调延迟](hybrid.zh-CN.md) · [哪些地方变快了](development/hybrid-optimizations.zh-CN.md) · [引擎来源与版权](engine-sources.zh-CN.md)

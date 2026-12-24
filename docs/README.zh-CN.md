@@ -18,6 +18,9 @@
 
 [声音从哪里来，又去了哪里](architecture.zh-CN.md)
 
+- [推理引擎来源与版权](engine-sources.zh-CN.md)
+- [五档预设怎么选](hybrid.zh-CN.md#presets)
+
 <a id="development"></a>
 ## 技术与测量
 

@@ -2,7 +2,17 @@ Voice Changer · ライセンスと配布物 / Distribution notices
 
 1. コード / Project code
 
-   VCClient by Wataru Okada and the independently maintained yomihime fork.
+   Voice Changer · https://github.com/yomihime/voice-changer
+   Copyright (c) 2026 如月怜 (yomihime) and Voice Changer contributors
+   https://github.com/yomihime
+
+   本フォークの開発・保守は如月怜（yomihime）が担当しています。
+   本分支由如月怜（yomihime）独立开发与维护，原有代码保留上游署名。
+   This independent fork is maintained by 如月怜 (yomihime). Its additions
+   include the native Windows client and server UI, Host/Worker integration,
+   the component updater and Hybrid optimizations. Contributors retain the
+   rights to their contributions. Upstream VCClient by Wataru Okada.
+
    The MIT terms and copyright notices are in LICENSE. LICENSE-CLA is the
    upstream contributor agreement. It does not grant rights to voice models.
    Third-party components retain their own notices and licenses.
@@ -15,14 +25,44 @@ Voice Changer · ライセンスと配布物 / Distribution notices
    NVIDIA Audio Effects is optional and installed separately from NVIDIA.
    The NVIDIA installer and its model assets are not included.
 
-3. 推論エンジン / Engines
+3. 推論エンジン / 推理引擎 / Inference engines
 
-   Hybrid: https://github.com/yomihime/voice-changer-hybrid
-   The RVC Official integration uses a subset of the MIT-licensed
-   RVC-Project/Retrieval-based-Voice-Conversion-WebUI. See third_party/rvc/LICENSE
-   and third_party/rvc/UPSTREAM.md in the source repository.
-   Legacy and Official are separate packages. The availability of a runtime
-   in the application does not place that runtime under the project license.
+   上流から取り込んだ部分の著作権は各原著作者・権利者に帰属します。
+   同梱の原ライセンスが適用されます。以下は各パッケージの収録範囲です。
+   上游代码的版权归原作者及相应权利人所有，沿用随包附带的原许可证。
+   本分支的适配和打包不改变上游代码的版权归属。
+   Imported code remains copyright of its original authors and rights holders
+   under the respective upstream licenses. Fork changes and package version
+   numbers do not imply upstream endorsement. Paths below are relative to
+   an installed engine (payload/ inside its ZIP), where applicable.
+
+   VCClient server and Legacy RVC code (MIT)
+   Copyright (c) 2022 Wataru Okada
+   The server/voice_changer/RVC integration retains the earlier VCClient
+   pipeline for compatible fallback paths. See LICENSE for additional notices.
+   https://github.com/w-okada/voice-changer/tree/d8ef15799470193f7c8176ef471245753a656626/server/voice_changer/RVC
+
+   VCC package, native rvcn (MIT)
+   Copyright (c) 2026 w-okada
+   VCClient v.3.0.0, src/engines/rvc (CPU and DirectML subset).
+   https://github.com/w-okada/voice-changer/tree/ed1be2409e24347e5aa2a73d48a14d807c99c306/src/engines/rvc
+   The C API, stream and DirectML sources build server/voice_changer/RVC/backend/rvcn.dll.
+   See third_party/rvcn/UPSTREAM.md and third_party/rvcn/LICENSE.
+   DirectX-Headers (MIT), Copyright (c) Microsoft Corporation.
+   See third_party/rvcn/third_party/DirectX-Headers/LICENSE.
+
+   RVC Official and the RVC runtime included in the VCC package (MIT)
+   Copyright (c) 2023 liujing04
+   Copyright (c) 2023 源文雨
+   Copyright (c) 2023 Ftps
+   https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI
+   Selected infer/, tools/, configs/ and i18n/ files are under third_party/rvc/.
+   See its LICENSE, UPSTREAM.md and vendor-manifest.json for the exact revision,
+   source paths, checksums and local adapter patch. No upstream WebUI is bundled.
+
+   Hybrid is maintained separately: https://github.com/yomihime/voice-changer-hybrid
+   The VCC and RVC Official payloads above are separate downloads.
+   Optional runtimes, models and recordings retain their own terms.
 
 4. モデルと音声 / Models and voices
 

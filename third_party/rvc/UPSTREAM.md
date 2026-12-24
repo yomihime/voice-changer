@@ -1,5 +1,9 @@
 # Official RVC upstream
 
+上流コードの著作権は原著作者に帰属します。[MIT](LICENSE) · Copyright (c) 2023 liujing04, 源文雨, Ftps.
+
+The upstream authors retain copyright in their portions. This subset ships with RVC Official and VCC. The fork supplies the Worker and host adapter. [Upstream license](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/81eed5e8f68b6bed1789f682fe78cdd324495afc/LICENSE) · [File map](vendor-manifest.json)
+
 - Repository: https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI
 - Commit: `81eed5e8f68b6bed1789f682fe78cdd324495afc`
 - Commit date: 2026-08-04
@@ -27,9 +31,8 @@ retained difference exists:
   backend errors instead of leaving a partially initialized object.
 
 Per-device CUDA Graph ownership remains a host-lifecycle patch and must be
-verified on every upstream refresh. M3 removed the former realtime protect
-blend, forced FAISS `nprobe`, and retrieval-error policy changes; the vendored
-search and feature path now follows the pinned upstream algorithm. Host chunk
+verified on every upstream refresh. The vendored
+search and feature path follows the pinned upstream algorithm. Host chunk
 framing and PCM unit conversion remain outside this vendor directory and are
 documented in `docs/rvc-upstream-integration.md`.
 

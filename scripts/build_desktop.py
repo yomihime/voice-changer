@@ -174,7 +174,8 @@ def compile_verifier(folder, public_key, feed, version="0.0.0-local"):
             'using System.Reflection;\n'
             '[assembly: AssemblyTitle("Voice Changer Update")]\n'
             '[assembly: AssemblyProduct("Voice Changer")]\n'
-            '[assembly: AssemblyCopyright("Copyright (c) 2026 yomihime and Voice Changer contributors")]\n'
+            '[assembly: AssemblyCompany("如月怜 (yomihime)")]\n'
+            '[assembly: AssemblyCopyright("Copyright (c) 2026 如月怜 (yomihime) and Voice Changer contributors")]\n'
             f'[assembly: AssemblyFileVersion("{file_version}")]\n'
             f'[assembly: AssemblyInformationalVersion("{version}")]\n', encoding="utf8")
         subprocess.run([str(csc), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",

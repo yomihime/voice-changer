@@ -1,4 +1,4 @@
-"""Resolve VCClient source revisions. Only explicit 'tags --apply' creates local refs."""
+"""Resolve Voice Changer source revisions. Only explicit 'tags --apply' creates local refs."""
 import argparse
 import hashlib
 import json
@@ -207,7 +207,7 @@ def tag_plan(files, apply=False, verify=False):
     for (repo, tag), sha in pending.items():
         print(repo, tag, sha)
         if apply:
-            git(repo, "tag", "-a", tag, sha, "-m", f"{repo} {tag} (VCClient source manifest)")
+            git(repo, "tag", "-a", tag, sha, "-m", f"{repo} {tag} (Voice Changer source manifest)")
     print(len(files), "manifests,", len(pending), "tags", "created" if apply else "missing")
 
 
@@ -226,7 +226,7 @@ def latest():
 
 
 def historic(tag):
-    require(TAG.fullmatch(tag), "Expected a VCClient tag, e.g. v1.0.0-rc.2")
+    require(TAG.fullmatch(tag), "Expected a Voice Changer tag, e.g. v1.0.0-rc.2")
     data = json.loads((HISTORY / (tag + ".json")).read_bytes())
     require(data["repositories"]["voice-changer"]["tag"] == tag, "Incorrect desktop tag")
     verify_snapshot(data, HISTORY / "catalogs" / tag)

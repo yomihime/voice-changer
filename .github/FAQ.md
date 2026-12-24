@@ -1,4 +1,4 @@
-# VCClient
+# Voice Changer · yomihime
 
 [よくある質問](../docs/faq.md) · [常见问题](../docs/faq.zh-CN.md) · [Frequently asked questions](../docs/faq.en.md)
 

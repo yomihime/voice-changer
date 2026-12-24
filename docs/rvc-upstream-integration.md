@@ -1,8 +1,8 @@
-# VCClient × Official RVC upstream integration
+# Voice Changer · RVC Official integration
 
 ## Scope and pinned upstream
 
-VCClient remains the application host. Official RVC is an inference backend;
+The Voice Changer Host routes sessions to Workers. The VCC and RVC Official Workers use the inherited VCClient integration. Official RVC is an inference backend;
 it never opens audio devices, handles LAN transport, owns model slots, or
 chooses a GPU. The vendored runtime is pinned to
 `81eed5e8f68b6bed1789f682fe78cdd324495afc` (2026-08-04). Metadata and local
@@ -14,34 +14,36 @@ Stop the Host before selecting an installed engine. The standalone Worker
 accepts RVC PTH models and requires the three HuBERT files listed in the
 [Windows guide](windows-setup.md#offline-launcher).
 
-Inside the VCC engine, the runtime selector is `rvcBackend=legacy|official`, defaults to
-`legacy`, is persisted as an application setting, and is deliberately not part
-of `RVCModelSlot`.
-
-The browser uses the prebuilt upstream UI in `client/demo/dist/`. The server exposes Legacy and Official through `rvcBackend`.
-
-## Current VCClient call paths
-
-### Browser/LAN client
+## Windows Client and LAN sessions
 
 ```mermaid
 flowchart LR
-    Worklet[VoiceChangerWorkletNode] -->|PCM int16 over Socket.IO or REST| API[MMVC Namespace / REST]
-    API --> Manager[VoiceChangerManager.changeVoice]
-    Manager --> Host[VoiceChangerV2.on_request]
-    Host --> Model[RVCr2]
-    Model --> Backend[RvcBackend]
-    Backend --> Legacy[LegacyRvcBackend]
-    Backend --> Official[UpstreamRvcBackend]
-    Host -->|SOLA + crossfade + output sizing| API
-    API -->|converted PCM + timing| Worklet
+    Client[Native Client] -->|PCM blocks| Host[Server Host]
+    Host -->|session| Worker[VCC or Official Worker]
+    Worker --> Model[RVCr2]
+    Model --> Factory[RVC backend factory]
+    Factory -->|legacy, compatible PTH and DLL| Native[NativeRvcBackend / rvcn]
+    Factory -->|legacy, other configurations| Legacy[LegacyRvcBackend]
+    Factory -->|official| Official[UpstreamRvcBackend]
+    Worker -->|converted PCM and timing| Host
+    Host --> Client
 ```
 
-`VoiceChangerWorkletNode` owns browser capture/playback and chunk scheduling.
-Socket.IO `MMVC_Namespace.on_request_message` and the REST endpoint unpack PCM
-and call the same `VoiceChangerManager.changeVoice` entry point. The server is
-therefore the only process that needs the Official runtime, model, index, and
-CUDA dependencies in LAN mode.
+The Client handles local capture, playback and monitoring. The Host routes
+each session to its Worker. Models, indexes and inference dependencies live
+on the server. The historical browser UI is not required.
+
+Within VCC, `rvcBackend` is an application setting independent of the model
+slot. The default `legacy` selector can use VCClient v3's CPU or DirectML
+implementation. The [factory](../server/voice_changer/RVC/backend/factory.py)
+checks for an installed DLL and [model compatibility](../server/voice_changer/RVC/backend/native.py)
+before choosing the native path. Otherwise it selects the inherited Python
+pipeline. The `official` selector invokes the pinned RVC runtime. The standalone
+Official package omits rvcn. Hybrid has its own Worker outside this factory.
+
+[Source paths, copyrights and licenses](engine-sources.en.md) ·
+[VCClient v3 subset](../third_party/rvcn/UPSTREAM.md) ·
+[RVC file map](../third_party/rvc/vendor-manifest.json)
 
 ### Server Device
 
@@ -75,8 +77,6 @@ does not import HuBERT, RMVPE, FAISS, synthesizers, or CUDA Graph code.
 
 `LegacyRvcBackend` contains the previous `RVCr2` buffer, resample, Pipeline,
 Embedder, PitchExtractor, Inferencer, index, and precision-fallback behavior.
-The legacy directories remain unchanged and are still shared by other VCClient
-models such as EasyVC and DiffusionSVC.
 
 `UpstreamRvcBackend` loads `infer/rtrvc.py` from a private package namespace.
 It supplies a small config object containing only the selected `torch.device`,
@@ -194,7 +194,7 @@ requirements の範囲外でも、実際に使用する import、モデルロー
 | transformers | 4.49.x | 5.16.1 | The local `HubertModel.from_pretrained` path was exercised with the pinned assets; unrelated WebUI APIs are excluded. |
 | onnxruntime-gpu | 1.18/1.19 by CUDA profile | 1.29.0 | Host and Legacy ONNX support only; the Official first-stage backend is PyTorch-only. |
 | librosa | 0.10.x | 1.0.0 | Host/other-model audio utility; not part of the selected Official realtime call path. |
-| FastAPI / Uvicorn / Socket.IO | WebUI-specific old ranges | 0.141.1 / 0.52.4 / 5.16.4 | VCClient owns HTTP, Socket.IO, and static hosting; upstream WebUI and Gradio are not imported. |
+| FastAPI / Uvicorn / Socket.IO | WebUI-specific old ranges | 0.141.1 / 0.52.4 / 5.16.4 | The VCClient compatibility layer provides HTTP, Socket.IO, and static hosting; upstream WebUI and Gradio are not imported. |
 | sounddevice | 0.5.x | 0.5.6 | VCClient Server Device only; Official receives PCM arrays, never device ids. |
 | praat-parselmouth / torchfcpe | 0.4.5+ / 0.0.4+ | 0.4.7 / 0.0.4 | Used for the Official `pm` and `fcpe` options. |
 
@@ -273,8 +273,9 @@ read-only model/index paths with `server/tools/smoke_rvc_official.py`. The tool
 writes output only when `--output` is supplied and reports load/warmup time,
 per-block latency, CUDA memory, and per-owner CUDA Graph capture statistics.
 
-With VCClient running and an RVC slot selected, benchmark both backends through
-the same public REST path used by clients:
+On a VCC instance exposing the compatibility REST API, select an RVC slot
+and compare the two selectors. Check the active backend before interpreting
+`legacy` results. This measures the REST path, excluding audio devices.
 
 ```powershell
 python server/tools/benchmark_rvc_backends.py `

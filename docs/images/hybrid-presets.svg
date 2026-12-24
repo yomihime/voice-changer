@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="457" viewBox="0 0 1080 457" role="img" aria-labelledby="title desc">
 <title id="title">Hybrid   /   TensorRT-RTX · RVC v2   ·   200 ms   /   3 s   /   85 ms</title>
-<desc id="desc">P50 / P95 per block. A Ultra quality: 6.49 / 9.05 ms, voice 90.33, performance 205.78. E Quality: 6.37 / 8.46 ms, voice 89.33, performance 205.78. D Balanced: 5.17 / 7.19 ms, voice 88.38, performance 216.89. F Performance: 4.44 / 6.85 ms, voice 87.50, performance 220.07. G Ultra performance: 4.12 / 6.21 ms, voice 86.65, performance 243.82.</desc>
+<desc id="desc">P50 / P95 per block. A Ultra quality: 6.66 / 9.46 ms, voice 90.33, performance 205.78. E Quality: 6.19 / 8.56 ms, voice 89.17, performance 210.77. D Balanced: 5.28 / 7.29 ms, voice 88.38, performance 219.05. F Performance: 4.53 / 6.71 ms, voice 87.40, performance 233.87. G Ultra performance: 4.06 / 6.26 ms, voice 86.65, performance 243.82.</desc>
 <g font-family="Segoe UI, Arial, sans-serif">
 <rect x="0" y="0" width="1080" height="457" rx="20" fill="#fbf9fc"/>
 <rect x="21" y="19" width="6" height="29" rx="3" fill="#b12464"/>
@@ -9,8 +9,9 @@
 <rect x="24" y="65" width="1032" height="1" rx="0" fill="#dddce6"/>
 <text x="30" y="103" font-size="17" font-weight="700" text-anchor="start" fill="#585b75">PRESET</text>
 <text x="260" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">0</text>
-<text x="452" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">5</text>
-<text x="643" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">10</text>
+<text x="388" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">4</text>
+<text x="515" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">8</text>
+<text x="643" y="104" font-size="17" font-weight="500" text-anchor="middle" fill="#585b75">12</text>
 <text x="723" y="103" font-size="18" font-weight="600" text-anchor="middle" fill="#252438">P50 / P95  (ms)</text>
 <text x="918" y="103" font-size="19" font-weight="600" text-anchor="end" fill="#252438">Voice ↑</text>
 <text x="1045" y="103" font-size="19" font-weight="600" text-anchor="end" fill="#252438">Perf. ↑</text>
@@ -19,13 +20,14 @@
 <text x="43" y="161" font-size="21" font-weight="700" text-anchor="middle" fill="#ffffff">A</text>
 <text x="73" y="161" font-size="19" font-weight="600" text-anchor="start" fill="#252438">Ultra quality</text>
 <rect x="260" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="452" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="388" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="515" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="643" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="260" y="145" width="346.52" height="19" rx="4" fill="#bab9df"/>
-<rect x="260" y="145" width="248.74" height="19" rx="4" fill="#565597"/>
-<text x="714" y="162" font-size="21" font-weight="700" text-anchor="end" fill="#565597">6.49</text>
+<rect x="260" y="145" width="301.9" height="19" rx="4" fill="#bab9df"/>
+<rect x="260" y="145" width="212.61" height="19" rx="4" fill="#565597"/>
+<text x="714" y="162" font-size="21" font-weight="700" text-anchor="end" fill="#565597">6.66</text>
 <text x="723" y="161" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
-<text x="732" y="161" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">9.05</text>
+<text x="732" y="161" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">9.46</text>
 <text x="918" y="162" font-size="22" font-weight="600" text-anchor="end" fill="#252438">90.33</text>
 <text x="1045" y="162" font-size="22" font-weight="600" text-anchor="end" fill="#252438">205.78</text>
 <rect x="13" y="187" width="1054" height="61" rx="10" fill="#fbe5ee"/>
@@ -33,54 +35,58 @@
 <text x="43" y="224" font-size="21" font-weight="700" text-anchor="middle" fill="#ffffff">E</text>
 <text x="73" y="224" font-size="19" font-weight="600" text-anchor="start" fill="#252438">Quality</text>
 <rect x="260" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="452" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="388" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="515" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="643" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="260" y="208" width="324.14" height="19" rx="4" fill="#eb9dbc"/>
-<rect x="260" y="208" width="243.8" height="19" rx="4" fill="#b12464"/>
-<text x="714" y="225" font-size="21" font-weight="700" text-anchor="end" fill="#b12464">6.37</text>
+<rect x="260" y="208" width="273.31" height="19" rx="4" fill="#eb9dbc"/>
+<rect x="260" y="208" width="197.52" height="19" rx="4" fill="#b12464"/>
+<text x="714" y="225" font-size="21" font-weight="700" text-anchor="end" fill="#b12464">6.19</text>
 <text x="723" y="224" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
-<text x="732" y="224" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">8.46</text>
-<text x="918" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">89.33</text>
-<text x="1045" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">205.78</text>
+<text x="732" y="224" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">8.56</text>
+<text x="918" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">89.17</text>
+<text x="1045" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">210.77</text>
 <rect x="13" y="250" width="1054" height="61" rx="10" fill="#f1eff7"/>
 <rect x="25" y="262" width="36" height="36" rx="9" fill="#565597"/>
 <text x="43" y="287" font-size="21" font-weight="700" text-anchor="middle" fill="#ffffff">D</text>
 <text x="73" y="287" font-size="19" font-weight="600" text-anchor="start" fill="#252438">Balanced</text>
 <rect x="260" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="452" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="388" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="515" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="643" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="260" y="271" width="275.32" height="19" rx="4" fill="#bab9df"/>
-<rect x="260" y="271" width="198.12" height="19" rx="4" fill="#565597"/>
-<text x="714" y="288" font-size="21" font-weight="700" text-anchor="end" fill="#565597">5.17</text>
+<rect x="260" y="271" width="232.61" height="19" rx="4" fill="#bab9df"/>
+<rect x="260" y="271" width="168.58" height="19" rx="4" fill="#565597"/>
+<text x="714" y="288" font-size="21" font-weight="700" text-anchor="end" fill="#565597">5.28</text>
 <text x="723" y="287" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
-<text x="732" y="287" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">7.19</text>
+<text x="732" y="287" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">7.29</text>
 <text x="918" y="288" font-size="22" font-weight="600" text-anchor="end" fill="#252438">88.38</text>
-<text x="1045" y="288" font-size="22" font-weight="600" text-anchor="end" fill="#252438">216.89</text>
+<text x="1045" y="288" font-size="22" font-weight="600" text-anchor="end" fill="#252438">219.05</text>
 <rect x="25" y="325" width="36" height="36" rx="9" fill="#565597"/>
 <text x="43" y="350" font-size="21" font-weight="700" text-anchor="middle" fill="#ffffff">F</text>
 <text x="73" y="350" font-size="19" font-weight="600" text-anchor="start" fill="#252438">Performance</text>
 <rect x="260" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="452" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="388" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="515" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="643" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="260" y="334" width="262.53" height="19" rx="4" fill="#bab9df"/>
-<rect x="260" y="334" width="170.21" height="19" rx="4" fill="#565597"/>
-<text x="714" y="351" font-size="21" font-weight="700" text-anchor="end" fill="#565597">4.44</text>
+<rect x="260" y="334" width="214.14" height="19" rx="4" fill="#bab9df"/>
+<rect x="260" y="334" width="144.52" height="19" rx="4" fill="#565597"/>
+<text x="714" y="351" font-size="21" font-weight="700" text-anchor="end" fill="#565597">4.53</text>
 <text x="723" y="350" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
-<text x="732" y="350" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">6.85</text>
-<text x="918" y="351" font-size="22" font-weight="600" text-anchor="end" fill="#252438">87.50</text>
-<text x="1045" y="351" font-size="22" font-weight="600" text-anchor="end" fill="#252438">220.07</text>
+<text x="732" y="350" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">6.71</text>
+<text x="918" y="351" font-size="22" font-weight="600" text-anchor="end" fill="#252438">87.40</text>
+<text x="1045" y="351" font-size="22" font-weight="600" text-anchor="end" fill="#252438">233.87</text>
 <rect x="13" y="376" width="1054" height="61" rx="10" fill="#f1eff7"/>
 <rect x="25" y="388" width="36" height="36" rx="9" fill="#565597"/>
 <text x="43" y="413" font-size="21" font-weight="700" text-anchor="middle" fill="#ffffff">G</text>
 <text x="73" y="413" font-size="19" font-weight="600" text-anchor="start" fill="#252438">Ultra performance</text>
 <rect x="260" y="384" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="452" y="384" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="388" y="384" width="1" height="45" rx="0" fill="#dcd9e6"/>
+<rect x="515" y="384" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="643" y="384" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="260" y="397" width="237.84" height="19" rx="4" fill="#bab9df"/>
-<rect x="260" y="397" width="157.67" height="19" rx="4" fill="#565597"/>
-<text x="714" y="414" font-size="21" font-weight="700" text-anchor="end" fill="#565597">4.12</text>
+<rect x="260" y="397" width="199.68" height="19" rx="4" fill="#bab9df"/>
+<rect x="260" y="397" width="129.43" height="19" rx="4" fill="#565597"/>
+<text x="714" y="414" font-size="21" font-weight="700" text-anchor="end" fill="#565597">4.06</text>
 <text x="723" y="413" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
-<text x="732" y="413" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">6.21</text>
+<text x="732" y="413" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">6.26</text>
 <text x="918" y="414" font-size="22" font-weight="600" text-anchor="end" fill="#252438">86.65</text>
 <text x="1045" y="414" font-size="22" font-weight="600" text-anchor="end" fill="#252438">243.82</text>
 </g>

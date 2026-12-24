@@ -181,7 +181,10 @@ def assemble(inputs, folder, release, key, notes, refs=None):
             label = release.versions[component]
             path = out / filename(component, label)
             shutil.copyfile(inputs / desktop.APP.get(component, path.name), path)
+            if component in desktop.ENGINE_PROFILES:
+                verify_engine_notices(path, component)
             if component in desktop.APP:
+                verify_app_notices(path, component)
                 with tempfile.TemporaryDirectory() as temp:
                     center = desktop.compile_center(Path(temp), key, FEED, label).read_bytes()
                 desktop.wrap(path, component, center, label, sequence, key, published, minimums=release.minimums)
@@ -205,6 +208,58 @@ def assemble(inputs, folder, release, key, notes, refs=None):
         sums = "".join(f"{desktop.sha(p.read_bytes())}  {p.name}\n" for p in sorted(out.iterdir()))
         (out / "SHA256SUMS").write_text(sums, encoding="ascii", newline="\n")
     verify(folder, release, key.public_key(), require_receipt=refs is not None)
+
+
+def verify_app_notices(path, component):
+    files = ({"licenses/VoiceChangerNative/LICENSE": "client/frontend/LICENSE"}
+             if component == "client" else
+             {name: name for name in ("LICENSE", "LICENSE-NOTICE", "third_party/rvc/LICENSE")})
+    with zipfile.ZipFile(path) as archive:
+        for name, source in files.items():
+            require(name in archive.namelist(), f"Missing attribution: {name}")
+            require(archive.read(name).splitlines() == (packages.ROOT / source).read_bytes().splitlines(),
+                    f"Stale app notice: {name}")
+
+
+def verify_engine_notices(path, component):
+    """Check the upstream attribution inside a new Stable engine, before staging."""
+    with zipfile.ZipFile(path) as archive:
+        def payload(name):
+            member = "payload/" + name
+            require(member in archive.namelist(), f"Missing attribution: {name}")
+            return archive.read(member)
+
+        notice = payload("LICENSE-NOTICE").decode("utf8")
+        for name in ("LICENSE", "LICENSE-NOTICE"):
+            require(payload(name).splitlines() == (packages.ROOT / name).read_bytes().splitlines(),
+                    f"Stale engine notice: {name}")
+        require("Copyright (c) 2022 Wataru Okada" in notice, "Missing VCClient credit")
+        if component == "rvc-hybrid":
+            return
+        vendor = "third_party/rvc/"
+        manifest = json.loads(payload(vendor + "vendor-manifest.json"))
+        require(manifest == json.loads((packages.ROOT / vendor / "vendor-manifest.json").read_bytes()),
+                "Wrong RVC file map")
+        upstream = payload(vendor + "UPSTREAM.md").decode("utf8")
+        require(manifest["upstreamCommit"] in upstream, "Wrong RVC source revision")
+        # A Git checkout can normalize the upstream CRLF license to LF.
+        license_text = payload(vendor + "LICENSE").replace(b"\r\n", b"\n")
+        hashes = {desktop.sha(license_text), desktop.sha(license_text.replace(b"\n", b"\r\n"))}
+        require(any(row["source"] == row["destination"] == "LICENSE" and row["sha256"] in hashes
+                    for row in manifest["files"]), "Wrong RVC license")
+        licenses = [vendor + "LICENSE"]
+        if component == "vcc":
+            native = "third_party/rvcn/"
+            licenses.extend([native + "LICENSE", native + "third_party/DirectX-Headers/LICENSE"])
+            for name in ("UPSTREAM.md", "LICENSE", "third_party/DirectX-Headers/LICENSE"):
+                member = native + name
+                require(payload(member).splitlines() == (packages.ROOT / member).read_bytes().splitlines(),
+                        f"Wrong rvcn attribution: {name}")
+            require(native + "LICENSE" in notice, "Missing rvcn attribution")
+        for name in licenses:
+            credits = [line for line in payload(name).decode("utf-8-sig").splitlines()
+                       if line.startswith("Copyright (c)")]
+            require(credits and all(line in notice for line in credits), f"Missing author credit: {name}")
 
 
 def verify(folder, release, public_key, *, require_receipt=True):

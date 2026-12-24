@@ -1,8 +1,8 @@
-# <img src="scripts/server_gui/voice-changer.png" width="46" alt=""> VCClient · yomihime
+# <img src="scripts/server_gui/voice-changer.png" width="46" alt=""> Voice Changer · yomihime
 
 日本語 · [简体中文](README.zh-CN.md) · [English](README.en.md)
 
-**ゲーム中の通話や配信に使える、Windows 用リアルタイムボイスチェンジャーです。** RVC v2 と Beatrice V2 rc.0 に対応。マイクの声をその場で変えたり、同じ WAV でいくつかの声を聴き比べたりできます。
+**いつもの通話や配信に、好きな声で。** Voice Changer は、RVC v2 と Beatrice V2 rc.0 に対応した Windows 用リアルタイムボイスチェンジャーです。C++ 製のクライアントで声を聴きながら調整できます。ゲームに余裕を残したい日は、同じ LAN の別の PC に推論を任せることもできます。
 
 **[Desktop ZIP をダウンロード](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.4/voice-changer-desktop-1.0.0-rc.4-windows-x64.zip)**　Windows x64 · [v1.0.0-rc.4（プレビュー版）](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.4)
 
@@ -30,20 +30,20 @@
 
 ## 同じ声を 3 つのエンジンで比べると
 
-200 ms の音声を処理する時間の中央値は、**Hybrid E で 7.58 ms**、VCClient v3 で 14.54 ms、RVC Official で 17.98 ms。v3 は推定演算量が少なく、専用 VRAM も E より 83 MiB 少なく済みました。
+200 ms の音声を処理する時間の中央値は **Hybrid E で 5.89 ms**、VCClient v3 で 11.00 ms、RVC Official で 13.69 ms でした。ゲーム用に少し余裕を残したいときは F も試してみてください。この条件では、F の推定演算量は v3 より約 2% 少なく、専用 VRAM も 69 MiB 少なく済みました。
 
 ![3 エンジンの処理時間、音声スコア、性能スコア、専用 VRAM。濃い部分が中央値、薄い部分の先端が P95](docs/images/rvc-v3-comparison.svg)
 
 濃い棒は中央値、薄い部分の先端は 95% のブロックが処理を終える時間です。**音声スコア**は音色・スペクトル・抑揚・強弱を評価します。**性能スコア**は高いほど必要な演算が少なく、100 を超えることもあります。実際の処理時間は並列度やメモリ転送にも左右されます。
 
-同一の RVC v2 モデル、RTX 5090 D v2、履歴 3 秒、フェード 80 ms での測定です。聴こえ方やマイクから耳までの遅延は環境によって変わります。[測定条件・数値・採点方法](docs/development/voice-score.md#rvc-benchmarks)
+図の Hybrid は開発版です。配布中の RC4 とは数値が異なります。同一の RVC v2 モデル、RTX 5090 D v2、履歴 3 秒、フェード 80 ms での測定です。聴こえ方やマイクから耳までの遅延は環境によって変わります。[測定条件・数値・採点方法](docs/development/voice-score.md#rvc-benchmarks)
 
 <details>
 <summary>Hybrid の 5 段階を比較する（TensorRT-RTX）</summary>
 
-GPU に余裕があって高音を大切にしたいときは「最高品質 A」、負荷を抑えることが最優先なら「最速 G」。G は短い子音の聞こえ方が変わる場合があります。
+声の高さを細かく追う A、普段の会話に E、ゲームと一緒なら D や F。G は短い履歴で負荷を抑えます。演算精度に加えて、声をどこまで聴き返すか、音のつなぎ目をどう整えるかも変わります。 [声に合わせて選ぶ 5 段階](docs/hybrid.md#presets)
 
-![Hybrid の 5 段階。A の音声スコアは 90.33、G の処理時間の中央値は 4.12 ms](docs/images/hybrid-presets.svg)
+![Hybrid の 5 段階。A の音声スコアは 90.33、G の処理時間の中央値は 4.06 ms](docs/images/hybrid-presets.svg)
 
 会話・高音・感情表現の 3 区間、フェード 85 ms で別に測定しました。上の図とは直接比較できません。[数値と測定条件](docs/development/voice-score.md#hybrid-presets) · [計算を減らすしくみ](docs/development/hybrid-optimizations.md)
 
@@ -53,11 +53,12 @@ GPU に余裕があって高音を大切にしたいときは「最高品質 A�
 
 [使い方](docs/README.md) · [構成図](docs/architecture.md) · [Client](https://github.com/yomihime/voice-changer-client) · [Hybrid](https://github.com/yomihime/voice-changer-hybrid) · [RVC Sound Lab で声のしくみを体験する](https://yomihime.github.io/rvc-sound-lab/)
 
-[w-okada 氏の VCClient](https://github.com/w-okada/voice-changer) をもとに yomihime が独自に保守し、Windows の画面を C++ で作り直しました。自分の音声からモデルを学習したい方には [RVC 公式 WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) もあります。
+[如月怜 (yomihime)](https://github.com/yomihime) が w-okada 氏の [VCClient](https://github.com/w-okada/voice-changer) から派生したこのプロジェクトを独立して開発・保守しています。Windows 用の Client と Server の画面を C++ で作り直し、推論を担う Worker と独自の Hybrid エンジンを開発しました。自分の音声からモデルを学習したい方には [RVC 公式 WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) もあります。
 
 ## 利用規約
 
 - コードは [MIT](LICENSE) です。モデルや素材にはそれぞれの条件があります。通話・配信・録音の公開には、許可を得た声を使ってください。[同梱物と出典](LICENSE-NOTICE)
+- VCC と RVC Official の上流コードは、各原著作者・権利者に著作権があり、各ライセンスに従います。 [推論エンジンの出典と権利表示](docs/engine-sources.md)
 - 原音のバイパスを有効にすると、主出力とその録音に元の声が入ります。別の PC で変換するときは、マイクの原音を送る相手も確認してください。
 
 <details>

@@ -1,7 +1,7 @@
 {
   "name": "voice-changer",
   "version": "1.0.0",
-  "description": "VCClient for Windows, native Client and Server",
+  "description": "Voice Changer for Windows. Native C++ client and server with Hybrid, VCC and RVC Official inference.",
   "scripts": {
     "start": "Start.bat",
     "build": "Build.bat",
@@ -17,10 +17,14 @@
     "url": "git+https://github.com/yomihime/voice-changer.git"
   },
   "keywords": [
-    "voice conversion"
+    "voice conversion",
+    "real-time voice changer",
+    "rvc",
+    "beatrice"
   ],
-  "author": "wataru.okada@flect.co.jp",
-  "license": "ISC",
+  "author": "如月怜 (https://github.com/yomihime)",
+  "contributors": ["Wataru Okada (https://github.com/w-okada)"],
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/yomihime/voice-changer/issues"
   },

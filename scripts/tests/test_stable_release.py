@@ -38,11 +38,14 @@ class StableRelease(unittest.TestCase):
             "client": ("VoiceChangerNative.exe", "licenses/VoiceChangerNative/LICENSE",
                        "licenses/VoiceChangerNative/THIRD-PARTY-NOTICES.txt"),
             "server": ("VoiceChangerServer.exe", "Native-Notices.txt", "LICENSE", "LICENSE-NOTICE",
+                       "third_party/rvc/LICENSE",
                        "scripts/converter_env.py", "scripts/windows-converter-wheels.json"),
         }.items():
             with zipfile.ZipFile(cls.inputs / desktop.APP[app], "x") as archive:
                 for name in files:
-                    archive.writestr(name, b"test")
+                    source = "client/frontend/LICENSE" if name == "licenses/VoiceChangerNative/LICENSE" else name
+                    archive.writestr(name, (packages.ROOT / source).read_bytes()
+                                     if name.endswith(("LICENSE", "LICENSE-NOTICE")) else b"test")
         with patch.object(packages.subprocess, "run", side_effect=lambda *args, cwd, check:
                           (Path(cwd) / "rvcn.dll").write_bytes(b"test")), \
                 patch.object(sys, "prefix", str(desktop.ROOT / ".venv")), \
@@ -72,6 +75,32 @@ class StableRelease(unittest.TestCase):
     def hybrid(cls, label):
         packages.build(cls.inputs / stable.filename("rvc-hybrid", label), packages.hybrid_files(),
                        kind="engine", hybrid="cpu", engine_version=label)
+
+    def test_stale_client_attribution(self):
+        path = self.root / "stale-license.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("licenses/VoiceChangerNative/LICENSE", b"old license")
+        with self.assertRaisesRegex(ValueError, "Stale app notice"):
+            stable.verify_app_notices(path, "client")
+
+    def test_engine_attribution(self):
+        for key, label, member in [
+            ("vcc", "3.0.1", "third_party/rvcn/third_party/DirectX-Headers/LICENSE"),
+            ("vcc", "3.0.1", "third_party/rvcn/UPSTREAM.md"),
+            ("vcc", "3.0.1", "third_party/rvc/vendor-manifest.json"),
+            ("rvc-official", "1.2.1", "third_party/rvc/LICENSE"),
+            ("rvc-hybrid", "1.19.0", "LICENSE-NOTICE"),
+        ]:
+            with self.subTest(key=key, member=member):
+                path = self.inputs / stable.filename(key, label)
+                stable.verify_engine_notices(path, key)
+                broken = self.root / "missing-notice.zip"
+                with zipfile.ZipFile(path) as src, zipfile.ZipFile(broken, "w") as dest:
+                    for name in src.namelist():
+                        if name != "payload/" + member:
+                            dest.writestr(name, src.read(name))
+                with self.assertRaisesRegex(ValueError, "Missing attribution"):
+                    stable.verify_engine_notices(broken, key)
 
     def test_first_desktop_and_separate_feeds(self):
         self.assertEqual({p.name for p in self.baseline.iterdir()}, set(stable.OWNERS))
