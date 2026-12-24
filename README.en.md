@@ -4,7 +4,7 @@
 
 **Try a new voice on your next call or stream.** Voice Changer is a real-time voice changer for Windows with RVC v2 and Beatrice V2 rc.0 support. Listen as you adjust your voice in the native C++ client, or run inference on another PC on your LAN to leave more room for a game.
 
-**[Download Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.4/voice-changer-desktop-1.0.0-rc.4-windows-x64.zip)**　Windows x64 · [v1.0.0-rc.4 prerelease](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.4)
+**[Download Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0/voice-changer-desktop-1.0.0-windows-x64.zip)**　Windows x64 · [v1.0.0](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0)
 
 [First-time setup](docs/windows-setup.en.md) · [Downloads and updates](docs/desktop-updates.en.md) · [FAQ](docs/faq.en.md) · [Report an issue or suggest a feature](https://github.com/yomihime/voice-changer/issues/new/choose)
 
@@ -36,7 +36,7 @@ Median processing time per 200 ms block was **5.89 ms for Hybrid Quality E**, 11
 
 The dark bar marks the median. The lighter tip marks the time by which 95% of blocks had finished. **Voice** scores timbre, spectrum, pitch and dynamics. A higher **performance score** means less estimated computation and can exceed 100. Parallel execution and memory transfers also affect processing time.
 
-The charts use a development build of Hybrid. Results for the RC4 download differ. These results cover one RVC v2 model on an RTX 5090 D v2 with 3 s of history and an 80 ms crossfade. They do not measure listening preference or microphone-to-headphone latency. [Settings, data and scoring](docs/development/voice-score.en.md#rvc-benchmarks)
+The charts use a pre-release build of Hybrid 1.19.0. These results cover one RVC v2 model on an RTX 5090 D v2 with 3 s of history and an 80 ms crossfade. They do not measure listening preference or microphone-to-headphone latency. [Settings, data and scoring](docs/development/voice-score.en.md#rvc-benchmarks)
 
 <details>
 <summary>Compare all five Hybrid presets (TensorRT-RTX)</summary>

@@ -4,7 +4,7 @@
 
 **いつもの通話や配信に、好きな声で。** Voice Changer は、RVC v2 と Beatrice V2 rc.0 に対応した Windows 用リアルタイムボイスチェンジャーです。C++ 製のクライアントで声を聴きながら調整できます。ゲームに余裕を残したい日は、同じ LAN の別の PC に推論を任せることもできます。
 
-**[Desktop ZIP をダウンロード](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.4/voice-changer-desktop-1.0.0-rc.4-windows-x64.zip)**　Windows x64 · [v1.0.0-rc.4（プレビュー版）](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.4)
+**[Desktop ZIP をダウンロード](https://github.com/yomihime/voice-changer/releases/download/v1.0.0/voice-changer-desktop-1.0.0-windows-x64.zip)**　Windows x64 · [v1.0.0](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0)
 
 [初回セットアップ](docs/windows-setup.md) · [ダウンロードと更新](docs/desktop-updates.md) · [よくある質問](docs/faq.md) · [不具合の報告・ご提案](https://github.com/yomihime/voice-changer/issues/new/choose)
 
@@ -36,7 +36,7 @@
 
 濃い棒は中央値、薄い部分の先端は 95% のブロックが処理を終える時間です。**音声スコア**は音色・スペクトル・抑揚・強弱を評価します。**性能スコア**は高いほど必要な演算が少なく、100 を超えることもあります。実際の処理時間は並列度やメモリ転送にも左右されます。
 
-図の Hybrid は開発版です。配布中の RC4 とは数値が異なります。同一の RVC v2 モデル、RTX 5090 D v2、履歴 3 秒、フェード 80 ms での測定です。聴こえ方やマイクから耳までの遅延は環境によって変わります。[測定条件・数値・採点方法](docs/development/voice-score.md#rvc-benchmarks)
+図は Hybrid 1.19.0 の公開前ビルドによる測定です。同一の RVC v2 モデル、RTX 5090 D v2、履歴 3 秒、フェード 80 ms での測定です。聴こえ方やマイクから耳までの遅延は環境によって変わります。[測定条件・数値・採点方法](docs/development/voice-score.md#rvc-benchmarks)
 
 <details>
 <summary>Hybrid の 5 段階を比較する（TensorRT-RTX）</summary>

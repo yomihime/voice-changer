@@ -4,7 +4,7 @@
 
 **让喜欢的音色陪你聊天、打游戏和直播。** Voice Changer 是一款支持 RVC v2 和 Beatrice V2 rc.0 的 Windows 实时变声器。在原生 C++ 客户端边听边调，想把算力留给游戏时，也能把推理交给局域网里的另一台电脑。
 
-**[下载 Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0-rc.4/voice-changer-desktop-1.0.0-rc.4-windows-x64.zip)**　Windows x64 · [v1.0.0-rc.4 预发布版](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0-rc.4)
+**[下载 Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0/voice-changer-desktop-1.0.0-windows-x64.zip)**　Windows x64 · [v1.0.0](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0)
 
 [首次配置](docs/windows-setup.zh-CN.md) · [安装包与更新](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md) · [反馈与建议](https://github.com/yomihime/voice-changer/issues/new/choose)
 
@@ -36,7 +36,7 @@
 
 深色条表示中位耗时，浅色末端表示 95% 的分块能在这个时间内处理完。**声音分**综合衡量音色、频谱、抑扬和强弱。**性能分**越高，估算所需算力越少，可以超过 100 分。实际耗时还受计算并行度和内存传输影响。
 
-图中使用 Hybrid 开发版，下载页的 RC4 尚未包含这些优化。同一款 RVC v2 模型，RTX 5090 D v2，额外推理 3 秒，交叉淡化 80 ms。结果只适用于这组测试，不能代表主观听感或麦克风到耳机的总延迟。[测试参数、原始数表与评分方法](docs/development/voice-score.zh-CN.md#rvc-benchmarks)
+图中使用 Hybrid 1.19.0 发布前的构建。同一款 RVC v2 模型，RTX 5090 D v2，额外推理 3 秒，交叉淡化 80 ms。结果只适用于这组测试，不能代表主观听感或麦克风到耳机的总延迟。[测试参数、原始数表与评分方法](docs/development/voice-score.zh-CN.md#rvc-benchmarks)
 
 <details>
 <summary>展开对比 Hybrid 五档预设（TensorRT-RTX）</summary>
