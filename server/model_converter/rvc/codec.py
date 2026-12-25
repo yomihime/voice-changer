@@ -45,7 +45,7 @@ def _signature(graph, metadata, *, hybrid=False):
     if metadata["f0"]:
         expected.update(pitch=(TensorProto.INT64, (1, None)), pitchf=(TensorProto.FLOAT, (1, None)))
     if hybrid and "noise" in inputs:
-        if (metadata["samplingRate"] != 48000 or metadata["embChannels"] != 768
+        if (metadata["samplingRate"] not in _RATES or metadata["embChannels"] != 768
                 or not metadata["f0"] or dtype != TensorProto.FLOAT):
             raise ValueError("Unsupported Hybrid decoder")
         expected.update(noise=(dtype, (1, 192, None)), excitation=(dtype, (1, None, 1)),

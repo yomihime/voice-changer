@@ -12,10 +12,10 @@ def prepare_stream_graph(source, destination):
     meta = {p.key: p.value for p in graph_model.metadata_props}
     info = json.loads(meta.get("metadata", "{}"))
     if (any(t.data_location == TensorProto.EXTERNAL for t in graph.initializer)
-            or info.get("samplingRate") != 48000 or info.get("embChannels") != 768
+            or info.get("samplingRate") not in (32000, 40000, 48000) or info.get("embChannels") != 768
             or info.get("f0") is not True
             or {p.name for p in graph.input} != {"feats", "p_len", "pitch", "pitchf", "sid"}):
-        raise ValueError("Expected a self-contained 48 kHz RVC v2 F0 export")
+        raise ValueError("Expected a self-contained RVC v2 F0 export")
     prefix = "/dec/m_source/l_sin_gen/"
     sources = {"/RandomNormalLike": "noise", prefix + "RandomNormalLike": "excitation"}
     nodes = {n.name: n for n in graph.node}
@@ -37,6 +37,22 @@ def prepare_stream_graph(source, destination):
     # Preserve the existing source scales and pitch interpolator. The rolling
     # phase offset is in radians, added after the graph's phase integration.
     updated = []
+    hop = info["samplingRate"] // 100
+    if hop != 480:
+        # The lane advances its white noise on a 48 kHz clock. Select independent
+        # samples within each hop so successive overlapping windows agree exactly.
+        def constant(name, values):
+            tensor = helper.make_tensor(name, TensorProto.INT64, [len(values)], values)
+            updated.append(helper.make_node("Constant", [], [name], value=tensor))
+        constant("vc_grid_shape", [1, -1, 480])
+        constant("vc_samples", [i * 480 // hop for i in range(hop)])
+        constant("vc_flat_shape", [1, -1, 1])
+        updated.extend([
+            helper.make_node("Reshape", ["excitation", "vc_grid_shape"], ["vc_excitation_grid"]),
+            helper.make_node("Gather", ["vc_excitation_grid", "vc_samples"], ["vc_noise"], axis=2),
+            helper.make_node("Reshape", ["vc_noise", "vc_flat_shape"], ["vc_flat_noise"]),
+        ])
+        sources[prefix + "RandomNormalLike"] = "vc_flat_noise"
     for node in graph.node:
         if node.name in sources:
             updated.append(helper.make_node("Identity", [sources[node.name]], list(node.output)))

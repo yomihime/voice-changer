@@ -186,7 +186,7 @@ def _selection(manifest, variant):
         runtimes = offline.HYBRID_RUNTIMES[variant]
         for wheel in RTX_WHEELS:
             pin = _pin(wheel["filename"])
-            if variant in offline.HYBRID_RTX_VARIANTS:
+            if variant in offline.HYBRID_RTX_VARIANTS or variant == "rtx-only":
                 pins[pin] = {wheel["sha256"]}
                 registered[pin] = wheel
             else:
@@ -268,7 +268,10 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant, *,
     if variant is not None and variant not in variants:
         raise ValueError("Select a supported variant of a Hybrid 1.3.0 or newer lightweight engine")
     if variants:
-        variant = variant or (_recommend_hybrid() if "torch-cuda" in variants else "cpu")
+        if variant is None:
+            variant = _recommend_hybrid() if "torch-cuda" in variants else "cpu"
+            if variant == "torch-rtx-cuda" and "rtx-only" in variants:
+                variant = "rtx-only"
         if variant not in variants:
             variant = offline.HYBRID_RTX_VARIANTS.get(variant, variant)
     pins, registered, excluded = _selection(manifest, variant)

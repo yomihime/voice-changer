@@ -34,22 +34,29 @@
       "sha256": "cc8c20f4b90a520757260197a3ff2505705a7adbd20ad9eeaa4e1a9b38442ef5"
     },
     "hubert_base.pt": {
-      "url": "https://huggingface.co/ddPn08/rvc-webui-models/resolve/main/embeddings/hubert_base.pt",
+      "url": "https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/e6d0c1a17da07c33557852f9dfa2bd44cc75737d/hubert_base.pt",
+      "mirrors": [
+        "https://huggingface.co/ddPn08/rvc-webui-models/resolve/6b5fa798f7609c02b43258e9266caaab9b1edcf4/embeddings/hubert_base.pt",
+        "https://huggingface.co/IAHispano/Applio/resolve/fa013c74c160d5d9964da9b128b0485f3312a105/Resources/embedders/hubert_base.pt"
+      ],
       "size": 189507909,
       "sha256": "f54b40fd2802423a5643779c4861af1e9ee9c1564dc9d32f54f20b5ffba7db96"
     },
     "content_vec_500.onnx": {
       "url": "https://huggingface.co/wok000/weights_gpl/resolve/main/content-vec/contentvec-f.onnx",
+      "mirrors": ["https://huggingface.co/wok000/vcclient_modules/resolve/af53ef9aefa03354bb9dfdecb6a65afdd8152dd1/contentvec/contentvec-f.onnx"],
       "size": 378550151,
       "sha256": "4b31ed3d95a568fab7952de923ff7f7d3d17128ea6fce69f665509d24c3156db"
     },
     "rmvpe.onnx": {
       "url": "https://huggingface.co/wok000/weights_gpl/resolve/main/rmvpe/rmvpe_20231006.onnx",
+      "mirrors": ["https://huggingface.co/wok000/vcclient_modules/resolve/af53ef9aefa03354bb9dfdecb6a65afdd8152dd1/rmvpe/rmvpe_20231006.onnx"],
       "size": 362003174,
       "sha256": "84f0586308e36157f75b77c8591bf636d6719c0c4ba95f8faf3df479e7566219"
     },
     "rmvpe.pt": {
       "url": "https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/e6d0c1a17da07c33557852f9dfa2bd44cc75737d/rmvpe.pt",
+      "mirrors": ["https://huggingface.co/IAHispano/Applio/resolve/fa013c74c160d5d9964da9b128b0485f3312a105/Resources/predictors/rmvpe.pt"],
       "size": 181184272,
       "sha256": "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193"
     }

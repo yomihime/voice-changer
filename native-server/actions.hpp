@@ -70,7 +70,7 @@ inline void App::action(int id) {
         return;
     }
     if (id >= Panel && id <= Policy) {
-        cachePage=false; slotPage=false; securityPage=false;
+        cachePage=false; cpuPage=false; slotPage=false; securityPage=false;
         if(id==About) aboutTab=Overview;
         page = id;
         tick();
@@ -173,6 +173,7 @@ inline void App::action(int id) {
         break;
     }
     case Fetch: chooseDependencies(); break;
+    case GetWeights: getMissingWeights(); break;
     case Uv:
     case Weight: resource(id); break;
     case SelectEngine:

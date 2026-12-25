@@ -259,7 +259,7 @@ class SharedSessions:
     async def acquire(self, slot=None, *, remote=False, profile=None, runtime=None):
         snapshot = self.worker.snapshot()
         if runtime is not None and (snapshot["engines"][0]["engine_id"] != "rvc-hybrid"
-                                    or runtime not in ("auto", "torch", "ort", "ov")):
+                                    or runtime not in ("auto", "rtx", "torch", "ort", "ov")):
             return error("shared_profile", 409)
         if profile is not None and (snapshot["engines"][0]["engine_id"] != "rvc-hybrid"
                                     or not PROFILE.fullmatch(profile)):

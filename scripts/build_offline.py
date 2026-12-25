@@ -225,9 +225,15 @@ def hybrid_files(wheel_dir=None, *, cuda=False, source=HYBRID_ROOT):
         yield from wheel_files(wheel_dir, lock)
     elif cuda:
         raise ValueError("The Hybrid CUDA variant requires the complete offline wheel set")
+    variants = offline.hybrid_variants(hybrid_version(source))
     for name in (*LICENSES, *offline.HYBRID_FILES):
+        if name in offline.HYBRID_NATIVE_FILES and "rtx-only" not in variants:
+            continue
         if name.startswith("hybrid/"):
             path = source / name.removeprefix("hybrid/")
+            if (name in offline.HYBRID_FRONT_FILES and
+                    offline.hybrid_resources(hybrid_version(source)) == offline.HYBRID_LEGACY_RESOURCES):
+                continue
             if name == "hybrid/rtx.py" and "torch-rtx-cuda" not in offline.hybrid_variants(hybrid_version(source)):
                 continue
             if path.resolve() != path or not path.is_file():
@@ -345,7 +351,8 @@ def package_metadata(files, kind, *, official=False, hybrid=None, official_versi
     if kind == "engine":
         manifest["resources"] = ["hubert_base.pt", "rmvpe.onnx", "rmvpe.pt"]
         if hybrid:
-            manifest.update(engine="rvc-hybrid", version=engine_version or HYBRID_VERSION, resources=list(offline.HYBRID_RESOURCES))
+            version = engine_version or HYBRID_VERSION
+            manifest.update(engine="rvc-hybrid", version=version, resources=list(offline.hybrid_resources(version)))
         elif official:
             manifest.update(engine="rvc-official", version=official_version, resources=[
                 "rvc-upstream-hubert-base/config.json", "rvc-upstream-hubert-base/preprocessor_config.json",

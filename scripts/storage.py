@@ -5,7 +5,9 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
+from contextlib import closing
 
 if __package__:
     from . import offline
@@ -67,6 +69,29 @@ def _owned(data, folder, kind):
     return True
 
 
+def _rtx_plan(path):
+    with path.open("rb") as reader:
+        digest = reader.read(32)
+        return digest == file_digest(reader, "sha256").digest()
+
+
+def _standalone_cache(path):
+    # Never unlink an unfamiliar database or an incomplete transaction.
+    if any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+        return False
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            schema = {"plans": ["name", "digest", "size", "used"], "chunks": ["id", "digest", "data"],
+                      "parts": ["name", "seq", "chunk"]}
+            return tables == schema.keys() and all(
+                [row[1] for row in db.execute(f"PRAGMA table_info({key})")] == columns
+                for key, columns in schema.items())
+    except (sqlite3.Error, OSError, ValueError):
+        return False
+
+
 def _plan(data):
     state = offline._state(data)
     keep = {"plugins": set(), "envs": set()}
@@ -79,6 +104,8 @@ def _plan(data):
 
     inventory, selected, sizes, skipped = {}, {}, Counter(), 0
     seen = set()
+    shared = {}
+    shared_bytes = saved_bytes = 0
     # Count shared wheel files only once, assigning them to the environment.
     for key, name in (("envs", "envs"), ("plugins", "plugins"), ("resources", "resources"),
                       ("server", "models"), ("tools", "tools"), ("cache", "cache")):
@@ -91,10 +118,21 @@ def _plan(data):
         inventory.update(files)
         for path, row in files.items():
             group = name
+            if name == "envs" and row[1] and row[4] > 1:
+                env = path.relative_to(folder).parts[0]
+                owners = shared.setdefault(row[:2], set())
+                if owners and env not in owners:
+                    saved_bytes += row[2]
+                    if len(owners) == 1:
+                        shared_bytes += row[2]
+                owners.add(env)
             if name == "cache":
                 rel = path.relative_to(folder).as_posix()
                 if re.fullmatch(r"downloads/[a-f0-9]{64}", rel) and _digest(path) == path.name:
                     selected[path] = group = "downloads"
+                elif ((re.fullmatch(r"tensorrt-rtx/[a-f0-9]{64}\.rtx", rel) and _rtx_plan(path))
+                      or (rel == "tensorrt-rtx/standalone.sqlite3" and _standalone_cache(path))):
+                    selected[path] = group = "gpu"
                 elif re.fullmatch(r"cuda/[a-f0-9]{2}/[a-f0-9]{62}\.bin", rel):
                     selected[path] = group = "gpu"
             if row[:2] not in seen:
@@ -138,6 +176,7 @@ def _plan(data):
     for path in sorted(selected):
         snapshot.update(json.dumps([str(path), inventory[path], selected[path]]).encode())
     summary = dict(bytes=dict(sizes), total=sum(sizes.values()), skipped=skipped,
+                   shared_bytes=shared_bytes, saved_bytes=saved_bytes,
                    unused=len(obsolete), token=snapshot.hexdigest(),
                    reclaimable={key: estimate(groups) for key, groups in choices.items()},
                    counts={key: sum(group in groups for group in selected.values())

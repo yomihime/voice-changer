@@ -56,6 +56,8 @@ for _base in ("torch-cuda", "torch-ort", "torch-ov", "torch-all"):
     _rtx = _base.replace("torch-", "torch-rtx-")
     HYBRID_COMPONENTS[_rtx] = "TensorRT-RTX + " + HYBRID_COMPONENTS[_base]
     HYBRID_SELECTIONS[_rtx] = HYBRID_SELECTIONS[_base] | {"rtx"}
+HYBRID_SELECTIONS["rtx-only"] = {"rtx"}
+HYBRID_COMPONENTS["rtx-only"] = "TensorRT-RTX"
 
 
 def _engine_name(record):
@@ -65,7 +67,7 @@ def _engine_name(record):
         variant = record.get("hybrid_variant")
         if variant in HYBRID_COMPONENTS and variant.startswith("torch-"):
             name += " (TensorRT-RTX)" if variant.startswith("torch-rtx-") else " (PyTorch CUDA)"
-        elif variant in ("ov-only", "ort-only", "cuda-only"):
+        elif variant in ("ov-only", "ort-only", "cuda-only", "rtx-only"):
             name += f" ({HYBRID_COMPONENTS[variant]})"
         else:
             name += " (CUDA)" if record["hybrid_cuda"] else " (CPU)"
@@ -679,8 +681,17 @@ class ServerWindow(ServerWindowView):
 
         def update(key):
             if key == "rtx" and checks[key].isChecked():
-                checks["torch"].setChecked(True)
-            if key == "torch" and not checks[key].isChecked() and "rtx" in checks:
+                if "rtx-only" in choices and not checks["torch"].isChecked():
+                    for other in ("gpu", "ov", "cpu"):
+                        if other in checks:
+                            checks[other].setChecked(False)
+                else:
+                    checks["torch"].setChecked(True)
+                    if checks["cpu"].isChecked():
+                        checks["cpu"].setChecked(False)
+                        checks["gpu"].setChecked(True)
+            if "rtx" in checks and (key == "cpu" or not checks["torch"].isChecked() and (
+                    "rtx-only" not in choices or any(checks[k].isChecked() for k in ("gpu", "ov", "cpu") if k in checks))):
                 checks["rtx"].setChecked(False)
             if checks[key].isChecked():
                 if key == "cpu":
@@ -694,7 +705,7 @@ class ServerWindow(ServerWindowView):
             dialog.yesButton.setEnabled(bool(selected()))
 
         for key, title in (("torch", self.translated("PyTorch CUDA · 推荐用于 RVC v2 PTH")),
-                           ("rtx", "TensorRT-RTX · PyTorch CUDA"),
+                           ("rtx", "TensorRT-RTX · RVC v2 32/40/48 kHz F0" if "rtx-only" in choices else "TensorRT-RTX · PyTorch CUDA"),
                            ("gpu", self.translated("ONNX Runtime CUDA · 含 CPU")),
                            ("ov", "OpenVINO"), ("cpu", self.translated("ONNX Runtime CPU · 不安装 CUDA 组件"))):
             if any(key in parts for parts in choices.values()):
@@ -838,9 +849,10 @@ class ServerWindow(ServerWindowView):
 
         def preview(report):
             self._update_controls()
-            detail = Message("服务数据 {0} MiB，预计可释放 {1} MiB。\n仅清理下载缓存和过期组件。保留模型、设置、回滚版本及 GPU 缓存。离线重装可能需要重新下载。",
+            detail = Message("服务数据 {0} MiB，预计可释放 {1} MiB。共享依赖已节省 {2} MiB。\n仅清理下载缓存和过期组件。保留模型、设置、回滚版本及 GPU 缓存。离线重装可能需要重新下载。",
                              round(report["total"] / 1048576, 1),
-                             round(report["reclaimable"]["safe"] / 1048576, 1))
+                             round(report["reclaimable"]["safe"] / 1048576, 1),
+                             round(report.get("saved_bytes", 0) / 1048576, 1))
             if not report["counts"]["safe"]:
                 self.outcome.show()
                 self.outcome.setText(self.translated(detail))

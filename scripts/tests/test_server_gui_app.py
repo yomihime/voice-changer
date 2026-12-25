@@ -30,6 +30,7 @@ class ServerUiTests(unittest.TestCase):
         # Keep a single module identity across the per-window sys.modules patches.
         # Otherwise lazy package discovery can replace the mocked select_engine.
         gui.launcher_module("engines")
+        gui.launcher_module("download_sources")
 
     @classmethod
     def tearDownClass(cls):
@@ -276,9 +277,10 @@ class ServerUiTests(unittest.TestCase):
             self.assertTrue(torch.isChecked())
             rtx.click()
             torch.click()
-            self.assertFalse(rtx.isChecked())
-            self.assertFalse(dialog.yesButton.isEnabled())
+            self.assertTrue(rtx.isChecked())
+            self.assertTrue(dialog.yesButton.isEnabled())
             cpu.click()
+            self.assertFalse(rtx.isChecked())
             torch.click()
             self.assertFalse(cpu.isChecked())
             self.assertTrue(gpu.isChecked())
@@ -289,6 +291,15 @@ class ServerUiTests(unittest.TestCase):
         with patch.object(gui.MessageBox, "exec", choose):
             plan = {"hybrid_variants": list(gui.HYBRID_COMPONENTS), "variant": "torch-cuda"}
             self.assertEqual(window._choose_hybrid_runtime(plan), "torch-rtx-all")
+
+        def standalone(dialog):
+            torch, rtx, gpu, ov, cpu = dialog.widget.findChildren(gui.CheckBox)
+            rtx.click()
+            self.assertFalse(any(box.isChecked() for box in (torch, gpu, ov, cpu)))
+            return True
+
+        with patch.object(gui.MessageBox, "exec", standalone):
+            self.assertEqual(window._choose_hybrid_runtime(dict(plan, variant="ort-only")), "rtx-only")
         service.install.assert_not_called()
 
     def test_hybrid_profiles_only_apply_while_stopped_and_active(self):

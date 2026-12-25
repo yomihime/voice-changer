@@ -28,13 +28,21 @@ def hybrid(version="1.0.0", *, profile="cpu", wheels=True, worker="hybrid_worker
     index = {k: dict(size=len(v), sha256=sha256(v).hexdigest()) for k, v in files.items()}
     if omit:
         del files[omit], index[omit]
-    metadata = build_offline.package_metadata(index, "engine", hybrid=profile)
+    metadata = build_offline.package_metadata(index, "engine", hybrid=profile, engine_version=version)
     manifest = json.loads(metadata["manifest.json"])
     metadata["manifest.json"] = json.dumps(dict(manifest, version=version)).encode()
     return {**metadata, **{"payload/" + k: v for k, v in files.items()}}
 
 
 class HybridLifecycle(unittest.TestCase):
+    def test_pt_fronts_and_rollback_manifest(self):
+        self.assertEqual(offline.hybrid_resources("1.19.0"), ("content_vec_500.onnx", "rmvpe.onnx"))
+        self.assertEqual(offline.hybrid_resources("1.20.0-alpha.1"), ("hubert_base.pt", "rmvpe.pt"))
+        for member in offline.HYBRID_FRONT_FILES:
+            package = archive(self.root / "missing.zip", hybrid("1.20.0", wheels=False, omit=member))
+            with self.assertRaises(ValueError), offline._source(package) as source:
+                source.inspect()
+
     def test_recommend_rtx_on_secondary_card_and_keep_cuda_fallback(self):
         import ctypes
         driver = Mock()
@@ -180,6 +188,32 @@ class HybridLifecycle(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Hybrid.*dependencies.*wheels"):
             self.install(hybrid(wheels=False))
 
+    def test_reinstall_repairs_auxiliary_code_with_reused_runtime(self):
+        first = self.install(hybrid())
+        package = self.root / "engine.zip"
+        plan = offline.plan(self.data, package, root=self.root)
+        self.assertEqual(plan["runtime_state"], "reused")
+        with self.assertRaisesRegex(RuntimeError, "already installed"):
+            offline.apply(self.data, plan, Mock())
+        module = offline.active(self.data) / "hybrid/engine.py"
+        original = module.read_bytes()
+        module.unlink()
+        with self.assertRaisesRegex(RuntimeError, "probe failed"):
+            offline.apply(self.data, plan, Mock(side_effect=RuntimeError("probe failed")))
+        repaired = offline.apply(self.data, plan, Mock())
+        self.assertEqual(repaired["runtime_id"], first["runtime_id"])
+        self.assertFalse(repaired["can_rollback"])
+        self.assertEqual((offline.active(self.data, verify=True) / "hybrid/engine.py").read_bytes(), original)
+
+    def test_auxiliary_repair_preserves_rollback_with_verified_shared_runtime(self):
+        first = self.install(hybrid())
+        current = self.install(hybrid("1.1.0"))
+        self.assertEqual(current["runtime_id"], first["runtime_id"])
+        (offline.active(self.data) / "hybrid/engine.py").unlink()
+        repaired = self.install(hybrid("1.1.0"))
+        self.assertTrue(repaired["can_rollback"])
+        self.assertEqual(offline.rollback(self.data, Mock())["version"], first["version"])
+
     def test_wheels_repair_missing_dll_for_reinstall_and_same_lock_update(self):
         first = self.install(hybrid())
         package = self.root / "engine.zip"
@@ -282,8 +316,11 @@ class HybridLifecycle(unittest.TestCase):
         build_offline.build(cpu, build_offline.hybrid_files(), kind="engine", hybrid="cpu")
         variants = ["cpu", "ov-only", "ort-only", "cuda-only", "cuda",
                     "torch-cuda", "torch-ort", "torch-ov", "torch-all",
-                    "torch-rtx-cuda", "torch-rtx-ort", "torch-rtx-ov", "torch-rtx-all"]
+                    "torch-rtx-cuda", "torch-rtx-ort", "torch-rtx-ov", "torch-rtx-all", "rtx-only"]
         self.enterContext(patch.object(downloads.httpx, "Client", side_effect=AssertionError("unexpected network")))
+        self.assertNotIn("rtx-only", offline.hybrid_variants("1.19.0"))
+        with patch.object(recipes, "_recommend_hybrid", return_value="torch-rtx-cuda"):
+            self.assertEqual(recipes.plan(self.data, cpu)["variant"], "rtx-only")
         with patch.object(recipes, "_recommend_hybrid", return_value="ov-only"):
             self.assertEqual(recipes.plan(self.data, cpu)["variant"], "ov-only")
             self.assertEqual(recipes.plan(self.data, cpu, variant="torch-cuda")["variant"], "torch-cuda")
@@ -307,13 +344,13 @@ class HybridLifecycle(unittest.TestCase):
                 names = {w["name"] for w in plan["wheels"]}
                 self.assertEqual("torch" in names, variant.startswith("torch-"))
                 base = variant.replace("torch-rtx-", "torch-")
-                self.assertEqual("tensorrt-rtx-cu13-bindings" in names, base != variant)
-                self.assertEqual("tensorrt-rtx-cu13-libs" in names, base != variant)
+                self.assertEqual("tensorrt-rtx-cu13-bindings" in names, base != variant or variant == "rtx-only")
+                self.assertEqual("tensorrt-rtx-cu13-libs" in names, base != variant or variant == "rtx-only")
                 self.assertEqual("openvino" in names, base in ("cpu", "ov-only", "cuda", "torch-ov", "torch-all"))
                 self.assertEqual("openvino-telemetry" in names, "openvino" in names)
                 self.assertEqual("onnxruntime" in names, variant in ("cpu", "ort-only"))
                 self.assertEqual("onnxruntime-gpu" in names, base in ("cuda", "cuda-only", "torch-ort", "torch-all"))
-                self.assertEqual("flatbuffers" in names, base not in ("ov-only", "torch-cuda", "torch-ov"))
+                self.assertEqual("flatbuffers" in names, base not in ("ov-only", "torch-cuda", "torch-ov", "rtx-only"))
                 # Exercise actual acquisition and ZIP assembly with a local test wheel lock.
                 folder = self.root / variant
                 folder.mkdir()
@@ -347,18 +384,20 @@ class HybridLifecycle(unittest.TestCase):
                 self.assertEqual(installed["hybrid_variant"], variant)
                 plugin = offline.active(self.data, verify=True)
                 self.assertEqual(offline.hybrid_variant(plugin), variant)
-                self.assertEqual(offline.is_hybrid_cuda(plugin), "cuda" in variant or "torch" in names)
+                self.assertEqual(offline.is_hybrid_cuda(plugin), "cuda" in variant or "torch" in names or variant == "rtx-only")
                 engine = engines.list_engines(self.data)[0]
                 self.assertEqual(engine["hybrid_variant"], variant)
                 self.assertEqual(engine["hybrid_ort"], "flatbuffers" in names)
                 self.assertEqual(engine["hybrid_ov"], "openvino" in names)
                 self.assertEqual(engine["hybrid_torch"], "torch" in names)
+                if variant == "rtx-only":
+                    self.assertTrue(engine["hybrid_rtx_only"] and engine["hybrid_preset_cache"])
                 self.assertEqual(engine["hybrid_pitch_batch"], "torch" in names)
-                self.assertEqual(engine["hybrid_beatrice"], base != "torch-cuda")
+                self.assertEqual(engine["hybrid_beatrice"], base not in ("torch-cuda", "rtx-only"))
                 self.assertEqual(engine["hybrid_beatrice_ov"], "openvino" in names)
                 self.assertEqual(engine["hybrid_npu"], "openvino" in names)
         self.assertEqual(len(locks), len(variants))
-        self.assertEqual(offline.rollback(self.data, Mock())["hybrid_variant"], "torch-rtx-ov")
+        self.assertEqual(offline.rollback(self.data, Mock())["hybrid_variant"], "torch-rtx-all")
 
     def test_variant_selection_requires_a_new_lightweight_hybrid_package(self):
         for version in ("1.2.0", "1.3.0-rc.1"):

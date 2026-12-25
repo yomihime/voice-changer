@@ -24,6 +24,45 @@ class StorageTest(unittest.TestCase):
         path.write_bytes(body)
         return path
 
+    def test_shared_files_count_once_per_distinct_environment(self):
+        src = self.put("envs/a/one")
+        for name in ("envs/a/two", "envs/b/one", "envs/c/one", "cache/copy"):
+            target = self.data / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.link(src, target)
+        report = storage.manage(self.data)
+        self.assertEqual((report["shared_bytes"], report["saved_bytes"]), (3, 6))
+        self.assertEqual(report["bytes"]["envs"], 3)
+
+    def test_rtx_plan_must_match_its_digest_and_is_never_safe_cleanup(self):
+        prefix = "cache/tensorrt-rtx/"
+        blob = b"local compiled plan"
+        payload = sha256(blob).digest() + blob
+        valid = self.put(prefix + "a" * 64 + ".rtx", payload)
+        other = self.put(prefix + "b" * 64 + ".rtx", b"unrelated")
+        report = storage.manage(self.data)
+        self.assertEqual(report["reclaimable"]["gpu"], len(payload))
+        self.assertEqual(report["counts"]["safe"], 0)
+        storage.manage(self.data, report["token"], "gpu")
+        self.assertFalse(valid.exists())
+        self.assertTrue(other.exists())
+
+    def test_rtx_store_is_opt_in_and_schema_checked(self):
+        import sqlite3
+        path = self.put("cache/tensorrt-rtx/standalone.sqlite3", b"")
+        db = sqlite3.connect(path)
+        db.executescript("CREATE TABLE plans(name,digest,size,used);CREATE TABLE chunks(id,digest,data);")
+        db.close()
+        self.assertEqual(storage.manage(self.data)["counts"]["gpu"], 0)
+        db = sqlite3.connect(path)
+        db.execute("CREATE TABLE parts(name,seq,chunk)")
+        db.close()
+        report = storage.manage(self.data)
+        self.assertEqual(report["counts"]["gpu"], 1)
+        self.assertEqual(report["counts"]["safe"], 0)
+        self.put("cache/tensorrt-rtx/standalone.sqlite3-wal")
+        self.assertEqual(storage.manage(self.data)["counts"]["gpu"], 0)
+
     def install(self, revision):
         runtime = archive(self.root / "runtime.zip", split("runtime", revision=revision))
         files = {}

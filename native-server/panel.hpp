@@ -21,11 +21,12 @@ enum Action {
     QuickLanguage, SharedLimit, SharedLan, SharedStop, SharedLast=SharedStop+4,
     VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm,
     PermitTorch, PermitOrt, PermitOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, PitchBatch,
+    CpuPage, CpuFamily, CpuThreads, CpuHistory, CpuReset,
     CachePage, CacheDisk, CacheRam, CachePredict, CacheOff, CacheAuto, CacheKeep, CacheSize, CacheTime,
     WarmPicker, WarmPrev, WarmNext, WarmClear, WarmFirst, WarmLast=WarmFirst+5, ShareLoad,
     AccentChoice, AccentLast=AccentChoice+accentCount-1,
     Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue, Converter,
-    ScanStorage, CleanSafe, CleanDownloads, CleanUnused, CleanGpu, RetrySetup, GoPanel
+    ScanStorage, CleanSafe, CleanDownloads, CleanUnused, CleanGpu, RetrySetup, GoPanel, GetWeights
 };
 enum class CloseAction { Ask, Tray, Exit };
 inline const Args languages{L"简体中文",L"日本語",L"English"};
@@ -116,7 +117,7 @@ struct App {
         case Install: return L"engine-zip";
         case Fetch: return L"dependencies";
         case Converter: return L"converter";
-        case Weight: return L"weights";
+        case Weight: case GetWeights: return L"weights";
         default: return L"none";
         }
     }
@@ -166,8 +167,6 @@ struct App {
     void motionFrame();
     Text startupStage() const {
         if (checking && busy()) return tr(L"检查运行环境",L"環境を確認中",L"Checking components");
-        if (host.alive() && host.input.h && !online())
-            return tr(L"正在启动服务",L"サービスを起動中",L"Starting server");
         const auto& step=get(get(state,"worker"),"preparation");
         if (host.owns(state) && step.is_object()) {
             auto phase=field(step,"phase"), stage=field(step,"stage");
@@ -180,8 +179,11 @@ struct App {
                 tr(L"加载模型",L"モデルを読込中",L"Loading model");
             if (!stage.empty()) label+=stage==L"vec"?L"  ·  HuBERT":stage==L"f0"?L"  ·  RMVPE":L"  ·  RVC";
             if (get(step,"total")>0) label+=L"   "+field(step,"done")+L"/"+field(step,"total");
+            if (phase==L"compile") label+=L"  ·  ~10–30 s";
             return label;
         }
+        if (host.alive() && host.input.h && !online())
+            return tr(L"正在启动服务",L"サービスを起動中",L"Starting server");
         if (host.owns(state) && field(get(state,"worker"),"state")==L"starting")
             return tr(L"正在加载推理引擎",L"エンジンを読込中",L"Loading engine");
         return {};
@@ -199,7 +201,7 @@ struct App {
     Json lan;
     Text lanIp;
     HybridLaunch inference;
-    bool cachePage=false, slotPage=false;
+    bool cachePage=false, slotPage=false, cpuPage=false;
     int slotOffset=0;
     Json slotRows;
     bool securityPage=false, useHttps=true, requirePair=true, wan=false;
@@ -302,6 +304,7 @@ struct App {
         case Converter: return tr(L"PTH 转换器",L"PTH 変換",L"PTH converter");
         case Uv: return tr(L"管理 uv",L"uv を管理",L"Manage uv");
         case Weight: return tr(L"管理权重",L"重みを管理",L"Manage weights");
+        case GetWeights: return tr(L"补齐权重",L"重みを取得",L"Get missing files");
         default: return title;
         }
     }
@@ -357,6 +360,12 @@ struct App {
     bool hasPolicy() const {return isHybrid() && get(component(),"hybrid_policy_version")==1;}
     bool hasCuda() const {return get(component(),"hybrid_cuda")==true;}
     bool hasPitchBatch() const {return hasPolicy() && get(component(),"hybrid_pitch_batch")==true;}
+    bool hasCpuOptions() const {return hasPolicy() && get(component(),"hybrid_cpu_sets").is_object();}
+    int cpuLimit(const Text& key) const {
+        auto& value=get(get(component(),"hybrid_cpu_sets"),utf8(key).c_str());
+        if (value.is_number_integer() && value>0 && value<=64) return value.get<int>();
+        return key==L"auto"?64:0;
+    }
     bool hasCache() const {return hasPolicy() && get(component(),"hybrid_preset_cache")==true;}
     bool hasPrecision() const {return hasPolicy() && hasCuda() && get(component(),"hybrid_precision")==true;}
     bool hasRocm() const {return hasPolicy() && get(component(),"hybrid_rocm")==true;}
@@ -374,17 +383,43 @@ struct App {
     int installedRuntimes() const {
         const auto& c=component();
         if (!get(c,"hybrid_torch").is_boolean()) return -1;
-        return (get(c,"hybrid_torch")==true?HybridLaunch::Torch:0) |
+        return ((get(c,"hybrid_torch")==true || get(c,"hybrid_rtx_only")==true)?HybridLaunch::Torch:0) |
                (get(c,"hybrid_ort")==true?HybridLaunch::Ort:0) |
                (get(c,"hybrid_ov")==true?HybridLaunch::Ov:0);
     }
     HybridLaunch packagePolicy() const {
         auto result=inference.forPackage(hasCuda(),hybridVariant(),hasStageOptions(),installedRuntimes());
         if (!hasPitchBatch()) result.pitchBatch=false;
+        if (!hasCpuOptions() || !result.permits(HybridLaunch::Ov|HybridLaunch::Ort)) {
+            result.cpuCores=L"auto";
+            result.cpuThreads=0;
+            result.cpuHistory=false;
+        }
         if (!hasRocm() || !result.permits(HybridLaunch::Ort)) result.rocm=false;
         if (!hasNpu() || !result.permits(HybridLaunch::Ov)) result.npu=false;
         if (!hasOvGpu() || !result.permits(HybridLaunch::Ov)) result.ovGpu.clear();
         return result;
+    }
+    Text threadName(int n) const {return n?std::to_wstring(n):tr(L"自动",L"自動",L"Auto");}
+    static bool cacheGroup(const Text& key) {
+        return key.size()>=4 && key.size()<=6 && key.compare(0,3,L"llc")==0 &&
+               key.find_first_not_of(L"0123456789",3)==Text::npos;
+    }
+    Args cpuChoices() const {
+        Args keys{L"auto"};
+        for (auto key:{L"p",L"e",L"lpe"}) if (cpuLimit(key)) keys.push_back(key);
+        const auto& pools=get(component(),"hybrid_cpu_sets");
+        for (auto it=pools.begin();it!=pools.end();++it) {
+            auto key=wide(it.key());
+            if (cacheGroup(key) && cpuLimit(key)) keys.push_back(key);
+        }
+        return keys;
+    }
+    Text coreName(const Text& key) const {
+        if (key==L"auto") return tr(L"自动",L"自動",L"Auto");
+        Text label=cacheGroup(key)?tr(L"缓存组 #",L"キャッシュグループ #",L"Cache group #")+key.substr(3):
+            Text(key==L"p"?L"P-core":key==L"e"?L"E-core":L"LP E-core");
+        return label+L"   ·   "+std::to_wstring(cpuLimit(key))+tr(L" 线程",L" スレッド",L" threads");
     }
     Text invalidPolicy() const;
     Text variantName(const Text& variant) const;
@@ -508,6 +543,10 @@ struct App {
                 auto& v=get(savedPolicy,key);
                 return v.is_number_integer() && v>=low && v<=high?v.get<int>():fallback;
             };
+            inference.cpuThreads=setting("cpuThreads",0,64,0);
+            inference.cpuHistory=get(savedPolicy,"cpuHistory")==true;
+            auto family=field(savedPolicy,"cpuCores");
+            if (family==L"p" || family==L"e" || family==L"lpe" || cacheGroup(family)) inference.cpuCores=family;
             inference.cacheRamMiB=setting("cacheRamMiB",256,65536,2048);
             inference.cacheVramSeconds=setting("cacheVramSeconds",5,3600,30);
             inference.predict=get(savedPolicy,"predict")!=false;
@@ -764,7 +803,7 @@ struct App {
             if (next) next(result);
             else check();
         });
-        if (download || id==Uv || id==Weight) trackTask(id,label,bool(next));
+        if (download || id==Uv || id==Weight || id==GetWeights) trackTask(id,label,bool(next));
     }
     const Json* suggestedPackage() const {
         // vcctl orders the local catalog by active engine, or Hybrid on a fresh install.
@@ -855,6 +894,43 @@ struct App {
     void planRecipe(const Text& zip,const Text& variant={},const Text& digest={},const Text& existing={});
     void dependencies(const Json& engine,const Text& selection={});
     void chooseDependencies();
+    Args missingWeightArgs() const {
+        Args args;
+        for (const auto& item:get(doctor,"missing_resources")) {
+            if (!item.is_string()) continue;
+            if (!args.empty()) args.push_back(L"--also");
+            args.push_back(wide(item.get<std::string>()));
+        }
+        return args;
+    }
+    void getMissingWeights() {
+        auto selection=missingWeightArgs();
+        if (selection.empty() || locked()) return;
+        Args query{L"resources",L"plan"};
+        query.insert(query.end(),selection.begin(),selection.end());
+        run(name(GetWeights), [c=cli,query] {return c.call(query);}, [this,selection](Json reply) {
+            auto plans=reply.contains("plans")?reply.at("plans"):Json::array({reply.at("plan")});
+            Text list;
+            uint64_t bytes=0;
+            for (const auto& item:plans) {
+                if (get(item,"installed")==true) continue;
+                bytes+=item.at("download_bytes").get<uint64_t>();
+                list+=L"\n"+field(item,"name")+L"   ·   "+
+                    (get(item,"cached")==true?tr(L"已缓存",L"キャッシュ済み",L"Cached"):amount(get(item,"size")));
+            }
+            if (list.empty()) { check(); return; }
+            Text info=name(GetWeights)+L"   ·   "+amount(bytes)+list;
+            if (bytes) info+=L"\n\nHugging Face   ·   "+field(net,"mode")+
+                tr(L"\n确认后下载并校验。失败时保留已完成的文件。",
+                   L"\n確認後に取得・検証します。取得済みのファイルは保持されます。",
+                   L"\nDownload and verify? Completed files are kept if interrupted.");
+            if (!ask(info) || locked()) return;
+            Args args{L"resources",L"install"};
+            args.insert(args.end(),selection.begin(),selection.end());
+            command(GetWeights,args,bytes>0);
+        });
+        trackTask(GetWeights,name(GetWeights),true);
+    }
     void resource(int id) {
         bool uv = id == Uv;
         Args names;
@@ -864,9 +940,13 @@ struct App {
             for (auto& e : list) if (e.is_string()) names.push_back(wide(e.get<std::string>()));
         }
         const auto& missing=get(doctor,"missing_resources");
-        if (!uv && isHybrid() && missing.is_array() && missing.size()==1 && missing.front().is_string())
-            names={wide(missing.front().get<std::string>())};
-        int n = names.size() == 1 ? 0 : menu(id,names);
+        Args labels=names;
+        if (!uv && missing.is_array()) {
+            for (size_t i=0;i<names.size();++i)
+                if (std::find(missing.begin(),missing.end(),utf8(names[i]))!=missing.end())
+                    labels[i]+=tr(L"  ·  缺少",L"  ·  未取得",L"  ·  Missing");
+        }
+        int n = names.size() == 1 ? 0 : menu(id,labels);
         if (n < 0) return;
         Text family = uv ? L"tools" : L"resources";
         auto key = names[n];

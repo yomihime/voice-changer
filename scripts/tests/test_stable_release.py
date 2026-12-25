@@ -59,6 +59,7 @@ class StableRelease(unittest.TestCase):
                 path, = out.glob("*.zip")
                 path.rename(cls.inputs / path.name)
         cls.hybrid("1.19.0")
+        cls.hybrid("1.20.0")
         with patch.dict(os.environ, VC_DESKTOP_PREVIOUS="missing", VC_DESKTOP_UNSIGNED_ALPHA="1",
                         VC_DESKTOP_FEED="https://example.invalid/updates", VC_VCC_RELEASE="v3"):
             cls.first = stable.plan("all", "1.0.0", client_version="1.0.1")
@@ -73,7 +74,21 @@ class StableRelease(unittest.TestCase):
 
     @classmethod
     def hybrid(cls, label):
-        packages.build(cls.inputs / stable.filename("rvc-hybrid", label), packages.hybrid_files(),
+        # Historical package fixtures must retain their own compatibility floor.
+        def files():
+            for name, source, digest in packages.hybrid_files():
+                if name == "hybrid/worker.json":
+                    worker = json.loads(source.read_bytes())
+                    worker["min_client_version"] = {"1.19.0": "1.0.0-rc.2", "1.20.0": "1.1.0-rc.1"}[label]
+                    if label == "1.19.0":
+                        worker.pop("min_server_version", None)
+                    source = cls.root / label / "worker.json"
+                    source.parent.mkdir(exist_ok=True)
+                    source.write_bytes(desktop.encode(worker))
+                    digest = desktop.sha(source.read_bytes())
+                yield name, source, digest
+
+        packages.build(cls.inputs / stable.filename("rvc-hybrid", label), files(),
                        kind="engine", hybrid="cpu", engine_version=label)
 
     def test_stale_client_attribution(self):
@@ -129,12 +144,12 @@ class StableRelease(unittest.TestCase):
             self.assertEqual({p.name for p in upload.iterdir()}, names)
 
     def test_independent_releases_keep_their_own_history(self):
-        self.hybrid("1.20.0")
         for target, label, repo in (("server", "1.1.0", stable.MAIN), ("client", "1.0.2", stable.CLIENT),
                                     ("hybrid", None, stable.HYBRID)):
             with self.subTest(target=target), patch.object(packages, "HYBRID_VERSION", "1.20.0"):
                 out, stage = self.root / target, self.root / (target + "-stage")
-                plan = stable.plan(target, label, self.baseline, min_server="1.1.0")
+                plan = stable.plan(target, label, self.baseline, min_server="1.1.0",
+                                   min_client="1.1.0" if target == "hybrid" else "1.0.0")
                 stable.assemble(self.inputs, out, plan, self.key, "Independent release")
                 stable.stage(out, plan, stage)
                 self.assertEqual([p.name for p in stage.iterdir()], [repo])
@@ -151,6 +166,12 @@ class StableRelease(unittest.TestCase):
                     # An isolated baseline needs neither sibling feed.
                     next_plan = stable.plan("client", "1.0.3", stage)
                     self.assertEqual(next_plan.sequence(repo), 3)
+
+    def test_hybrid_rejects_understated_client_minimum(self):
+        with patch.object(packages, "HYBRID_VERSION", "1.20.0"):
+            plan = stable.plan("hybrid", baseline=self.baseline, min_server="1.1.0")
+            with self.assertRaisesRegex(ValueError, "min_client_version"):
+                stable.assemble(self.inputs, self.root / "understated", plan, self.key, "Hybrid")
 
     def test_rebuilt_engines_have_distinct_installer_versions(self):
         self.assertEqual((packages.VERSION, packages.OFFICIAL_VERSION), ("3.0.0", "1.2.0"))

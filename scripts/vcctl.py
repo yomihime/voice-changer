@@ -105,7 +105,7 @@ def _hybrid_policy(data, plugin, prefs, variant, runtime_policy, *, checking=Fal
     policy = os.environ.get("VC_HYBRID_POLICY")
     rocm = npu = False
     ov_mask = "000"
-    graph = "torch" in installed and prefs["hybrid_profile"] == "cuda-all"
+    graph = ("torch" in installed or "rtx" in installed) and prefs["hybrid_profile"] == "cuda-all"
     native = {}
     auto = hybrid_profiles.supports_precision(plugin) and not prefs["hybrid_profile_saved"]
     if (runtime_policy and "VC_HYBRID_RUNTIMES" not in os.environ) or (policy is None and (auto or runtime_policy)):
@@ -118,10 +118,12 @@ def _hybrid_policy(data, plugin, prefs, variant, runtime_policy, *, checking=Fal
                 raise ValueError("Invalid saved Hybrid device policy")
     allowed = installed
     if runtime_policy:
-        raw = os.environ.get("VC_HYBRID_RUNTIMES", native.get("runtimes", "torch,ort,ov"))
+        raw = os.environ.get("VC_HYBRID_RUNTIMES", native.get("runtimes", "torch,ort,ov,rtx"))
         names = raw.split(",") if isinstance(raw, str) else []
+        if variant == "rtx-only" and "torch" in names and "rtx" not in names and "VC_HYBRID_RUNTIMES" not in os.environ:
+            names.append("rtx")  # Existing NVIDIA permission in saved desktop settings.
         allowed = tuple(name for name in installed if name in names)
-        if not allowed or not set(names) <= {"torch", "ort", "ov"} or len(names) != len(set(names)):
+        if not allowed or not set(names) <= {"torch", "ort", "ov", "rtx"} or len(names) != len(set(names)):
             raise ValueError("Invalid or unavailable Hybrid runtime permissions")
         if policy is None and native and prefs["hybrid_profile_saved"]:
             hybrid_profiles.check_fixed_policy(prefs["hybrid_profile"], native)
@@ -135,7 +137,7 @@ def _hybrid_policy(data, plugin, prefs, variant, runtime_policy, *, checking=Fal
                 rocm = native.get("rocm") is True
                 npu = native.get("npu") is True
                 ov_mask = native.get("ovGpu", "000")
-                graph = native.get("graph", "torch" in installed) is True
+                graph = native.get("graph", "torch" in installed or "rtx" in installed) is True
             else:
                 policy = "333"
                 ov_mask = "111"
@@ -189,7 +191,14 @@ def _env(data, plugin=None, *, checking=False):
             data, plugin, prefs, variant, runtime_policy, checking=checking)
         if runtime_policy:
             env["VC_HYBRID_RUNTIMES"] = ",".join(allowed)
-        if variant in offline.HYBRID_RTX_VARIANTS and "torch" in allowed:
+        if (variant in offline.HYBRID_RTX_VARIANTS and "torch" in allowed) or variant == "rtx-only":
+            if variant == "rtx-only":
+                refresh = os.environ.get("VC_HYBRID_RTX_REFRESH")
+                if refresh in ("0", "32", "64", "layer", "conv"):
+                    env["VC_HYBRID_RTX_REFRESH"] = refresh
+                for name in ("VC_HYBRID_RTX_PARALLEL", "VC_HYBRID_RTX_COMPACT_F0"):
+                    if os.environ.get(name) in ("0", "1"):
+                        env[name] = os.environ[name]
             env["VC_HYBRID_RTX_CACHE"] = str(data.resolve() / "cache" / "tensorrt-rtx")
             if not checking:
                 saved = {"RTX_DISK": "0" if native.get("cacheDisk") is False else None,
@@ -211,17 +220,30 @@ def _env(data, plugin=None, *, checking=False):
         if not checking:
             for flag in ("VC_HYBRID_PARALLEL_FRONT", "VC_HYBRID_IDLE_SKIP",
                          "VC_HYBRID_OCTAVE_GUARD", "VC_HYBRID_ADAPTIVE_INDEX",
-                         "VC_HYBRID_ADAPTIVE_FADE", "VC_HYBRID_TRIM_RESIDUALS"):
+                         "VC_HYBRID_ADAPTIVE_FADE", "VC_HYBRID_TRIM_RESIDUALS",
+                         "VC_HYBRID_OV_GPU_POLYPHASE", "VC_HYBRID_EXPERIMENTAL_DECODER",
+                         "VC_HYBRID_OV_Q72", "VC_HYBRID_OV_IGPU"):
                 if os.environ.get(flag) in ("0", "1"):
                     env[flag] = os.environ[flag]
+            controls = bool({"ov", "ort"}.intersection(allowed)) and hybrid_profiles.supports_cpu_policy(plugin)
+            if controls:
+                env.update(hybrid_profiles.cpu_options(native))
             if "ov" in allowed:
+                plan = os.environ.get("VC_HYBRID_OV_CPU_PLAN")
+                if controls and plan in ("off", "tiles", "polyphase", "both", "floatdecoder", "floatcontent"):
+                    env["VC_HYBRID_OV_CPU_PLAN"] = plan
+                history = "1" if controls and native.get("cpuHistory") is True else "0"
+                if os.environ.get("VC_HYBRID_OV_HISTORY", history) == "1":
+                    env["VC_HYBRID_OV_HISTORY"] = "1"
+                elif env.get("VC_HYBRID_OV_IGPU") == "1" and os.environ.get("VC_HYBRID_OV_HISTORY") == "0":
+                    env["VC_HYBRID_OV_HISTORY"] = "0"
                 cache = os.environ.get("VC_HYBRID_OV_CACHE_DIR", "")
                 if Path(cache).is_absolute() and not cache.startswith(("//", "\\\\")):
                     env["VC_HYBRID_OV_CACHE_DIR"] = cache
                     limit = os.environ.get("VC_HYBRID_OV_CACHE_MB", "")
                     if limit.isascii() and limit.isdigit() and len(limit) <= 6:
                         env["VC_HYBRID_OV_CACHE_MB"] = limit
-        cuda = variant in offline.HYBRID_CUDA_VARIANTS and ("torch" in allowed or "ort" in allowed)
+        cuda = variant in offline.HYBRID_CUDA_VARIANTS and ("torch" in allowed or "ort" in allowed or "rtx" in allowed)
         torch_worker = variant in offline.HYBRID_TORCH_VARIANTS
         if torch_worker and "ort" in allowed and not env.get("HYBRID_CUDA_DLL_DIR"):
             # ORT can preload the CUDA libraries from this exact managed venv.
@@ -230,13 +252,16 @@ def _env(data, plugin=None, *, checking=False):
                 env["HYBRID_CUDA_DLL_DIR"] = str(dlls)
         # Source builds may already have the CUDA libraries used by VCC.
         # Only reuse them in this checkout. Never import torch into the Host.
-        if (not torch_worker and cuda and data == ROOT / ".runtime/offline"
+        if (variant != "rtx-only" and not torch_worker and cuda and data == ROOT / ".runtime/offline"
                 and not env.get("HYBRID_CUDA_DLL_DIR") and not shutil.which("cudnn64_9.dll")):
             dlls = ROOT / ".venv/Lib/site-packages/torch/lib"
             if (dlls / "cudnn64_9.dll").is_file() and any(
                     (dlls / f"cudart64_{version}.dll").is_file() for version in (12, 13)):
                 env["HYBRID_CUDA_DLL_DIR"] = str(dlls)
-        if (offline.worker_dir(plugin) / "prepare.py").is_file():
+        if variant == "rtx-only":
+            if "1" in (policy or "") or accel != "graph":
+                raise ValueError("TensorRT-RTX requires CUDA and graph execution at all three stages")
+        elif (offline.worker_dir(plugin) / "prepare.py").is_file():
             exporter = ((str(offline.worker_python(plugin)), str(plugin / "server"))
                         if torch_worker else _hybrid_exporter(data))
             if exporter:
@@ -283,6 +308,8 @@ def _env(data, plugin=None, *, checking=False):
                 prefs["hybrid_profile"] = "cpu" if "ov" in allowed else "ort" if "ort" in allowed else "cuda-all"
             else:
                 prefs["hybrid_profile"] = prefs["hybrid_profiles"][0]
+            if not checking and controls and not prefs["hybrid_profile_saved"]:
+                env["VC_HYBRID_CPU_DEFAULT"] = "g"
             # Legacy workers ignore this hint. The worker checks the actual slot before choosing E.
             if prefs["hybrid_profile"] == "cuda-all" and accel == "graph" and not prefs["hybrid_profile_saved"]:
                 env["VC_HYBRID_PREFER_QUALITY"] = "1"
@@ -680,6 +707,7 @@ def _parser():
     resource_plan, resource_install = command("resources", "plan install")
     for sub in (resource_plan, resource_install):
         sub.add_argument("name")
+        sub.add_argument("--also", action="append", default=[], help="Additional required weight")
     resource_source = resource_install.add_mutually_exclusive_group()
     resource_source.add_argument("--online", action="store_true")
     resource_source.add_argument("--archive", type=Path)
@@ -917,6 +945,9 @@ def _execute(args):
             import downloads
             import download_sources
         if args.group == "resources" and args.action == "plan":
+            if args.also:
+                plans = downloads.resource_plans(data, [args.name, *args.also])
+                return _result(True, "OK", plans=plans)
             return _result(True, "OK", plan=downloads.resource_plan(data, args.name))
         family = args.tool if args.group == "tools" else "pypi"
         network = download_sources.load(data).override(family, getattr(args, "source", None), args.proxy, args.proxy_only)
@@ -960,6 +991,10 @@ def _execute(args):
                 result = recipes.fetch(data, package, plan=saved["plan"], output=args.out, **options)
                 return _result(True, "OK", recipe=result, package=str(result["output"]))
             if args.group == "resources":
+                if args.also:
+                    items = downloads.install_resources(data, [args.name, *args.also], online=args.online,
+                                                       network=network, archive=args.archive, **extra)
+                    return _result(True, "OK", resources=items)
                 item = downloads.install_resource(data, args.name, online=args.online,
                                                   network=network, archive=args.archive, **extra)
                 return _result(True, "OK", resource=item)
@@ -999,7 +1034,7 @@ def _execute(args):
         if component["version"]:
             offline.active(data, verify=not args.quick)
         return _result(True, "OK", verified=bool(component["version"] and not args.quick), data_dir=str(data), component=component,
-                       uv_ready=uv_ready, pth_export=(component.get("hybrid_variant") in offline.HYBRID_TORCH_VARIANTS
+                       uv_ready=uv_ready, pth_export=(component.get("hybrid_variant") in (*offline.HYBRID_TORCH_VARIANTS, "rtx-only")
                                                       or bool(_hybrid_exporter(data))),
                        runtime=sys.executable, **_resource_options(data, component["resources"]),
                        free_bytes=shutil.disk_usage(next(p for p in (data, *data.parents) if p.exists())).free)

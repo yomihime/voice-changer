@@ -133,7 +133,11 @@ inline void App::draw(Surface s, int width, int height) {
         const auto stage=startupStage();
         if (!stage.empty()) {
             const auto time=progressStart?GetTickCount64()-progressStart:0;
-            waitingStrip={x+22,177,x+w-22,184};
+            const auto& step=get(get(state,"worker"),"preparation");
+            const int parts=own && get(step,"total")==3?std::clamp(step.value("done",0),0,3):0;
+            const int filled=(w-44)*parts*3/10;
+            if (filled) s.box(x+22,177,filled,7,p.accent,3);
+            waitingStrip={x+22+filled,177,x+w-22,184};
             track(s);
             s.label(x+22,189,w-180,28,stage+L" …",p.accent,15,600);
             s.label(x+w-146,189,124,28,std::to_wstring(time/1000)+L" s",p.muted,14,500,DT_RIGHT);
@@ -264,7 +268,8 @@ inline void App::draw(Surface s, int width, int height) {
         card(424,bottom-424);
         heading(436,tr(L"权重与离线迁移",L"重みとオフライン移行",L"Weights and offline transfer"),w-210);
         button(Storage,x+w-169,432,148,Soft,available);
-        button(Weight,x+20,475,149,next==Weight?Primary:Outline,available && !get(comp,"resources").empty());
+        if (next==Weight) button(GetWeights,x+20,475,149,Primary,available);
+        button(Weight,x+(next==Weight?179:20),475,149,Outline,available && !get(comp,"resources").empty());
         if (next==Toggle && available)
             button(GoPanel,x+179,475,147,Primary,true,tr(L"返回服务面板",L"サーバー画面へ",L"Back to server"));
         button(Import,x+w-326,475,147,Outline,available);
@@ -282,8 +287,8 @@ inline void App::draw(Surface s, int width, int height) {
         button(ScanStorage,x+w-169,99,148,Soft,available);
         auto metric=[&](int row,int col,Text label,const char* key) {
             int left=x+22+col*(w-40)/2, span=(w-40)/2-16;
-            s.label(left,148+row*36,span-112,30,label,p.muted);
-            s.label(left+span-112,148+row*36,112,30,size(key),p.ink,15,600,DT_RIGHT);
+            s.label(left,140+row*31,span-112,30,label,p.muted);
+            s.label(left+span-112,140+row*31,112,30,size(key),p.ink,15,600,DT_RIGHT);
         };
         metric(0,0,tr(L"运行环境",L"実行環境",L"Environments"),"envs");
         metric(0,1,tr(L"引擎",L"エンジン",L"Engines"),"plugins");
@@ -291,6 +296,8 @@ inline void App::draw(Surface s, int width, int height) {
         metric(1,1,tr(L"模型库",L"モデル",L"Models"),"models");
         metric(2,0,tr(L"工具",L"ツール",L"Tools"),"tools");
         metric(2,1,tr(L"其他缓存",L"その他のキャッシュ",L"Other cache"),"cache");
+        s.label(x+22,235,w-44,30,tr(L"共享依赖 ",L"共有ライブラリ ",L"Shared dependencies ")+amount(get(storage,"shared_bytes"))+
+            tr(L"    ·    已节省 ",L"    ·    削減量 ",L"    ·    Saved ")+amount(get(storage,"saved_bytes")),p.muted,14,500);
         card(289,bottom-289);
         heading(301,tr(L"预计可释放",L"解放できる容量",L"Reclaimable")+L"    "+amount(get(free,"safe")),w-204);
         button(CleanSafe,x+w-169,301,148,Primary,available && get(counts,"safe")>0);

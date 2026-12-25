@@ -156,7 +156,7 @@ class PackageTests(unittest.TestCase):
             source.verify()
             self.assertEqual(source.manifest["engine"], "rvc-hybrid")
             self.assertEqual(source.manifest["profile"], "cpu")
-            self.assertEqual(source.manifest["resources"], ["content_vec_500.onnx", "rmvpe.onnx"])
+            self.assertEqual(source.manifest["resources"], ["hubert_base.pt", "rmvpe.pt"])
             self.assertFalse(source.manifest["wheels"])
             self.assertEqual(set(source.files), {*builder.LICENSES, *offline.HYBRID_FILES, offline.HYBRID_LOCK})
             self.assertFalse(any(n.startswith(("third_party/", "runtime/", "wheels/")) or

@@ -144,6 +144,56 @@ class DownloadTest(unittest.TestCase):
             self.assertEqual(downloads.acquire(self.data, asset, online=True)[1], "download")
         self.assertEqual(seen, ["example.invalid", "example.invalid", "mirror.invalid"])
 
+    def test_hybrid_pt_reuses_verified_shared_files(self):
+        names = ["hubert_base.pt", "rmvpe.pt"]
+        with patch.object(downloads.offline, "status", return_value={"resources": names}):
+            for name in names:
+                plan = downloads.resource_plan(self.data, name)
+                self.assertIn("/lj1995/VoiceConversionWebUI/resolve/", plan["url"])
+                self.assertTrue(plan["mirrors"])
+                path = Path(plan["path"])
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+                with patch.object(downloads, "_valid", side_effect=lambda p, *_: p == path):
+                    self.assertEqual(downloads.resource_plan(self.data, name)["download_bytes"], 0)
+
+    def test_hybrid_mirrors_keep_pins_and_never_mix_partial_files(self):
+        names = ["content_vec_500.onnx", "rmvpe.onnx"]
+        with patch.object(downloads.offline, "status", return_value={"resources": names}):
+            for name in names:
+                plan = downloads.resource_plan(self.data, name)
+                self.assertIn("/wok000/weights_gpl/", plan["url"])
+                mirror, = plan["mirrors"]
+                self.assertTrue(mirror.startswith("https://huggingface.co/wok000/vcclient_modules/resolve/"))
+                payload = name.encode()
+                plan.update(size=len(payload), sha256=digest(payload))
+                cached = self.data / "cache/downloads" / plan["sha256"]
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                cached.with_suffix(".part").write_bytes(payload[:2])
+                cached.with_suffix(".etag").write_text('"primary"')
+                seen = []
+
+                def serve(request):
+                    seen.append(str(request.url))
+                    if len(seen) == 1:
+                        self.assertEqual(request.headers["Range"], "bytes=2-")
+                        return httpx.Response(404)
+                    self.assertNotIn("Range", request.headers)
+                    self.assertNotIn("If-Range", request.headers)
+                    return httpx.Response(200, content=payload)
+
+                with self.client(serve), patch.object(downloads, "resource_plan", return_value=plan):
+                    downloads.install_resource(self.data, name, online=True)
+                self.assertEqual(seen, [plan["url"], mirror])
+                self.assertEqual(Path(plan["path"]).read_bytes(), payload)
+
+    def test_corrupt_mirror_never_publishes_a_weight(self):
+        asset = downloads.Artifact(self.asset.size, self.asset.digest,
+                                   (self.url, "https://mirror.invalid/other"))
+        with self.client(lambda req: httpx.Response(200, content=b"damage")), self.assertRaises(RuntimeError):
+            downloads.acquire(self.data, asset, online=True)
+        self.assertFalse(asset.cache_path(self.data).exists())
+
     def test_downgrade_corruption_and_size_limits(self):
         for reply in (httpx.Response(302, headers={"Location": "http://example.invalid/unsafe"}),
                       httpx.Response(200, content=b"damage"),
@@ -191,6 +241,53 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(), body)
         self.assertFalse(path.with_suffix(".part").exists())
         self.assertFalse(path.with_suffix(".etag").exists())
+
+    def test_stale_range_retries_full_file_once(self):
+        path = self.asset.cache_path(self.data)
+        path.parent.mkdir(parents=True)
+        path.with_suffix(".part").write_bytes(b"sam")
+        path.with_suffix(".etag").write_text('"v1"')
+        calls = []
+
+        def handler(req):
+            calls.append(req.headers.get("range"))
+            if len(calls) == 1:
+                return httpx.Response(416)
+            return httpx.Response(200, content=self.body)
+
+        with self.client(handler), patch.object(downloads.time, "sleep"):
+            downloads.acquire(self.data, self.asset, online=True)
+        self.assertEqual(calls, ["bytes=3-", None])
+        self.assertEqual(path.read_bytes(), self.body)
+
+    def test_batch_keeps_verified_weights_and_retries_only_missing(self):
+        names = ["content_vec_500.onnx", "rmvpe.onnx"]
+        calls, events = [], []
+        transfer = downloads.Transfer()
+        transfer.event = lambda stage, text: events.append((stage, text))
+
+        def plan(data, name):
+            return dict(name=name, path=str(data / "resources/pretrain" / name),
+                        size=len(name), sha256=digest(name.encode()), url=self.url + "/" + name,
+                        installed=(data / "resources/pretrain" / name).exists())
+
+        def handler(req):
+            calls.append(req.url.path.split("/")[-1])
+            if len(calls) == 2:
+                return httpx.Response(404)
+            return httpx.Response(200, content=calls[-1].encode())
+
+        client = httpx.Client
+        with patch.object(downloads, "resource_plan", side_effect=plan), \
+                patch.object(downloads.httpx, "Client", side_effect=lambda **_: client(
+                    transport=httpx.MockTransport(handler), trust_env=False)):
+            with self.assertRaisesRegex(RuntimeError, "2/2  rmvpe.onnx.*HTTP 404"):
+                downloads.install_resources(self.data, names, online=True, transfer=transfer)
+            self.assertFalse((self.data / "resources/pretrain" / names[1]).exists())
+            result = downloads.install_resources(self.data, names, online=True, transfer=transfer)
+        self.assertEqual([item["source"] for item in result], ["installed", "download"])
+        self.assertEqual(calls, [names[0], names[1], names[1]])
+        self.assertTrue(any(s == "download" and "2/2  rmvpe.onnx" in t for s, t in events))
 
     def test_resume_rejects_changed_object_or_wrong_range(self):
         path = self.asset.cache_path(self.data)

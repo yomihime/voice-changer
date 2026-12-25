@@ -116,6 +116,7 @@ struct Host {
 struct HybridLaunch {
     enum Runtime { Torch=1, Ort=2, Ov=4, All=Torch|Ort|Ov };
     int runtimes=All;
+    bool standaloneRtx=false; // Shares the NVIDIA permission, but has a distinct worker runtime.
     bool runtimePolicy=false; // Enabled for packages that advertise per-runtime permissions.
     static Text runtimeList(int mask) {
         Text value;
@@ -143,6 +144,9 @@ struct HybridLaunch {
     bool cacheDisk=true, cacheRam=false, predict=true;
     Text cacheVram=L"auto";
     int cacheRamMiB=2048, cacheVramSeconds=30;
+    int cpuThreads=0;
+    Text cpuCores=L"auto";
+    bool cpuHistory=false;
     bool ortCpu=false; // Installed runtime, never a persisted preference.
     bool valid() const {
         return policy.size()==3 && policy.find_first_not_of(L"123")==Text::npos &&
@@ -161,10 +165,11 @@ struct HybridLaunch {
     }
     bool canGraph() const { return valid() && policy!=L"111"; }
     bool canBatch() const {
-        return runtimePolicy && permits(Torch) && graph && valid() && fullCuda();
+        return !standaloneRtx && runtimePolicy && permits(Torch) && graph && valid() && fullCuda();
     }
     HybridLaunch forPackage(bool cuda,const Text& variant={},bool stageOptions=false,int installed=-1) const {
         HybridLaunch result=*this;
+        result.standaloneRtx=variant==L"rtx-only";
         result.runtimePolicy=installed>=0;
         if (result.runtimePolicy) {
             result.runtimes&=installed;
@@ -192,6 +197,9 @@ struct HybridLaunch {
         if (pitchBatch) result["pitchBatch"]=true;
         if (!cacheDisk) result["cacheDisk"]=false;
         if (cacheRam) result["cacheRam"]=true;
+        if (cpuThreads) result["cpuThreads"]=cpuThreads;
+        if (cpuCores!=L"auto") result["cpuCores"]=utf8(cpuCores);
+        if (cpuHistory) result["cpuHistory"]=true;
         if (cacheRamMiB!=2048) result["cacheRamMiB"]=cacheRamMiB;
         if (cacheVramSeconds!=30) result["cacheVramSeconds"]=cacheVramSeconds;
         if (!predict) result["predict"]=false;
@@ -229,6 +237,7 @@ struct HybridLaunch {
         vars.erase(std::remove_if(vars.begin(),vars.end(),[](const Text& v){
             for (auto key:{L"VC_HYBRID_PROFILE=",L"VC_HYBRID_PARALLEL=",L"VC_HYBRID_WARM_SLOTS=",
                            L"VC_HYBRID_WARM_PROFILES=",L"VC_HYBRID_METRICS=",L"VC_HYBRID_POLICY=",L"VC_HYBRID_OV_GPU=",L"VC_HYBRID_NPU=",L"VC_HYBRID_ROCM=",
+                           L"VC_HYBRID_CPU_THREADS=",L"VC_HYBRID_CPU_CORES=",L"VC_HYBRID_CPU_MASK=",L"VC_HYBRID_OV_HISTORY=",
                            L"VC_HYBRID_RTX_RAM_MIB=",L"VC_HYBRID_RTX_VRAM_SECONDS=",
                            L"VC_HYBRID_RTX_DISK=",L"VC_HYBRID_RTX_RAM=",L"VC_HYBRID_RTX_VRAM=",L"VC_HYBRID_PREDICT=",
                            L"VC_HYBRID_ACCEL=",L"VC_HYBRID_RUNTIMES=",L"VC_HYBRID_PITCH_BATCH="})
@@ -239,7 +248,7 @@ struct HybridLaunch {
     void apply(Args& vars) const {
         if (!launchable()) throw std::runtime_error("Invalid Hybrid policy");
         clearEnvironment(vars);
-        if (runtimePolicy) vars.push_back(L"VC_HYBRID_RUNTIMES="+runtimeList(runtimes));
+        if (runtimePolicy) vars.push_back(L"VC_HYBRID_RUNTIMES="+(standaloneRtx && permits(Torch)?Text(L"rtx"):runtimeList(runtimes)));
         vars.push_back(L"VC_HYBRID_POLICY="+policy);
         if (rocm) vars.push_back(L"VC_HYBRID_ROCM=1");
         if (npu) vars.push_back(L"VC_HYBRID_NPU=1");
@@ -247,6 +256,9 @@ struct HybridLaunch {
         vars.push_back(metrics?L"VC_HYBRID_METRICS=1":L"VC_HYBRID_METRICS=0");
         vars.push_back(graph && canGraph()?L"VC_HYBRID_ACCEL=graph":L"VC_HYBRID_ACCEL=off");
         if (pitchBatch && canBatch()) vars.push_back(L"VC_HYBRID_PITCH_BATCH=1");
+        if (cpuThreads) vars.push_back(L"VC_HYBRID_CPU_THREADS="+std::to_wstring(cpuThreads));
+        if (cpuCores!=L"auto") vars.push_back(L"VC_HYBRID_CPU_CORES="+cpuCores);
+        if (cpuHistory && permits(Ov)) vars.push_back(L"VC_HYBRID_OV_HISTORY=1");
         if (!cacheDisk) vars.push_back(L"VC_HYBRID_RTX_DISK=0");
         if (cacheRam) {
             vars.push_back(L"VC_HYBRID_RTX_RAM=1");
