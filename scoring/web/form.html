@@ -1,0 +1,28 @@
+<aside>
+<form id="form" class="card">
+<div class="row"><h2 data-i="input"></h2><button type="reset" class="link" data-i="clear"></button></div>
+<div class="segments modes"><button type="button" id="pair" aria-pressed="true" data-i="pair"></button><button type="button" id="reference" aria-pressed="false" data-i="reference"></button></div>
+<p id="hint"></p>
+<div id="source"></div><div id="candidate"></div>
+<section id="third" hidden>
+<div id="target"></div>
+<label class="check"><input id="aligned" type="checkbox"><span data-i="aligned"></span></label>
+<details id="generator"><summary data-i="generator"></summary>
+<p data-i="trusted"></p><div id="model"></div>
+<details id="weights"><summary data-i="weights"></summary><div id="hubert"></div><div id="rmvpe"></div></details>
+<div class="row gen"><select id="device" aria-label="Device"><option value="auto" data-i="auto"></option><option>CPU</option><option>CUDA</option></select>
+<button type="button" class="outline" id="generate" data-i="generate"></button></div>
+</details>
+<button type="button" class="link" id="downloadTarget" hidden data-i="targetDownload"></button>
+</section>
+<details id="optional"><summary data-i="optional"></summary>
+<div class="extras"><label>GMAC<input type="number" min="0.000001" step="any" id="mac" placeholder="—"></label>
+<label><span data-i="block"></span> (ms)<input type="number" min="40" max="1000" step="40" value="200" id="block"></label></div>
+<div id="log"></div>
+<label class="check"><input type="checkbox" id="replay"><span data-i="replay"></span></label>
+</details>
+<button id="run" class="primary"><span data-icon="wave"></span><span data-i="run"></span></button>
+<div id="status" role="status" hidden></div>
+</form>
+<div class="example"><span data-i="format"></span><button class="link" id="demo" data-i="demo"></button></div>
+</aside>

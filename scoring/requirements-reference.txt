@@ -1,0 +1,5 @@
+# Reference environment for the published scoring examples (Python 3.12).
+numpy==2.5.2
+scipy==1.18.1
+soundfile==0.14.0
+praat-parselmouth==0.4.7

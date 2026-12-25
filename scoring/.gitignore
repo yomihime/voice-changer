@@ -1,0 +1,11 @@
+/.venv/
+__pycache__/
+*.wav
+*.flac
+*.jsonl
+*.csv
+*.json
+*.zip
+*.pt
+*.pth
+*.index
