@@ -30,7 +30,7 @@ With standard resident ContentVec on TensorRT-RTX, a 200 ms block and 3 s of his
 
 ## Optimize arithmetic and call count separately
 
-**Shorter pitch windows.** At 200 ms with 3 s of history, TensorRT-RTX E joins D, F and G in reducing the RMVPE window from 630 to 310 ms. E uses this shortcut only at that setting. The 32 frames including both endpoints reduce work from 2.30 to 1.15 GMAC. E’s voice score went from 89.33 to 89.17 and its median time from 7.63 to 7.32 ms in alternating runs. E and D keep the previous estimate for the first 30 ms. F and G blend old and new estimates 60∶40 only where both are voiced and differ by less than 8% in the overlap. New input remains unsmoothed.
+**Shorter pitch windows.** At 200 ms with 3 s of history, TensorRT-RTX E joins D, F and G in reducing the RMVPE window from 630 to 310 ms. E uses this shortcut only at that setting. The 32 frames including both endpoints reduce work from 2.30 to 1.15 GMAC. E’s voice score went from 89.33 to 89.17 and its median time from 7.63 to 7.32 ms in alternating runs. E and D keep the previous estimate for the first 30 ms. F and G blend old and new estimates 60∶40 only where both are voiced and differ by less than 8% in the overlap. New input remains unsmoothed.This comparison isolates the shorter window. The standalone runtime also skips convolution work outside the receptive field, bringing short-window pitch estimation to 0.95 GMAC in the table below.
 
 **Grouped residual branches.** On PyTorch CUDA, center the width 3, 7 and 11 kernels, pad them to 11 and run three groups. Arithmetic increases but convolution calls fall from 72 to 24. D's median time per 200 ms packet fell from 10.08 to 9.47 ms. Removing the width 3 branch altogether dropped G's voice score from 85.87 to 72.13. To compare, replace the preset argument below with `--tier d --residuals grouped` and run again with `stock` on D. Grouping is off by default.
 
@@ -57,17 +57,27 @@ For stable vowels A also tries a fade spanning a whole number of periods. It ret
 - **Separate analysis and playback rates.** Keep the full 16 kHz window but only the 48 kHz tail needed for filtering and loudness. With PyTorch CUDA, 160 ms blocks and 10 s history, the two audio arrays per stream fell from 2.51 to 0.89 MiB. E's median fell from 12.49 to 11.65 ms while A's P99 rose from 21.03 to 21.58 ms.
 - **Spend precision where errors accumulate.** Use FP64 for the oscillator's two phase sums and keep casts on the GPU. On ONNX CUDA with TF32 disabled, waveform SNR against PyTorch rose from 58.81 to 86.81 dB. This measures numerical agreement.
 
+## Preserving quiet onsets while reducing startup work
+
+**Reuse exact silence.** With incremental inference on OpenVINO CPU in F and G, the graph shape check uses zeros and retains a read-only 495 KiB result per graph. Streams share it only during the initial guard interval when the entire input window is zero and no history write is due. Any nonzero signal, including a breath or a consonant, takes the original path. Pitch, phase and overlap advance as usual.
+
+On four P-core threads of an i7-12700K at 48 kHz, with 200 ms blocks, 3 s of history and an 85 ms crossfade, median processing time for the first silent block in G fell from 176.5 to 64.0 ms and from 184.2 to 63.6 ms for two voices. All 40 paired F and G runs produced identical 16-bit PCM, including whispers, breathing and speech after 4.2 seconds of silence. The timing gain applies only to silent starts.
+
+**Move index loading into warmup.** At 0% mix, a single zero-vector query primes a nonempty index up to 64 MiB. Its result never enters the audio. On PyTorch CUDA F with a 30 MiB index and 50% mix, median first-use index time fell from 16.26 to 0.63 ms. Warmup took an extra 13.46 ms. This shifts work away from the first query without reducing steady-state work.
+
 ## Reproducing the measurements
 
-One TensorRT-RTX stream, RTX 5090 D v2, 48 kHz RVC v2, 200 ms packets, 3 s history, 85 ms crossfade, original pitch, no index and 50% RMS mix. Voice scores average three 30 s clips of ordinary, high and expressive speech with one model. Stages and totals are independently rounded GMAC per block. Savings are relative to each preset without fine-grained convolution trimming or query reduction, with E using a 630 ms pitch window.
+Hybrid 1.20.0-rc.1, standalone TensorRT-RTX, RTX 5090 D v2, 48 kHz RVC v2, 200 ms blocks, 3 s history, 85 ms fade, original pitch, index off, 50% RMS mix. Each stage and total are in GMAC per block, rounded independently. Savings are relative to A. Voice scores give equal weight to 30 seconds each of ordinary, high-pitched and expressive speech.
 
 | Preset | Content | Pitch | Decoder | Total | Compute saved | Performance score | Voice score |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| A | 23.48 | 2.30 | 22.81 | 48.60 | 0.55% | 205.78 | 90.33 |
-| E | 23.48 | 1.15 | 22.81 | 47.45 | 2.91% | 210.77 | 89.17 |
-| D | 23.03 | 1.15 | 21.47 | 45.65 | 5.14% | 219.05 | 88.38 |
-| F | 20.80 | 1.15 | 20.81 | 42.76 | 9.90% | 233.87 | 87.40 |
-| G | 19.50 | 1.15 | 20.36 | 41.01 | 13.46% | 243.82 | 86.65 |
+| A | 23.48 | 2.30 | 22.81 | 48.60 | 0.00% | 205.78 | 90.33 |
+| E | 23.48 | 0.95 | 22.81 | 47.25 | 2.77% | 211.65 | 89.18 |
+| D | 23.03 | 0.95 | 21.47 | 45.45 | 6.46% | 220.00 | 88.47 |
+| F | 20.80 | 0.95 | 20.81 | 42.56 | 12.42% | 234.96 | 87.42 |
+| G | 19.50 | 0.95 | 20.36 | 40.82 | 16.01% | 245.01 | 86.51 |
+
+A fade change can reuse the GPU graph when window geometry, phase anchor and local mixing still match. The actual overlap and blend happen outside graph replay.
 
 Counting two floating-point operations per multiply-accumulate gives a performance score of `10000 / GMAC per block` at 200 ms. This estimates the main networks' compute demand. Postprocessing, transfers and parallel execution also affect elapsed time. Each section uses a separate comparison. Savings cannot be added.
 

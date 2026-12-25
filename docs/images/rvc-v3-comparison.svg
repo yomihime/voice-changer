@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="457" viewBox="0 0 1080 457" role="img" aria-labelledby="title desc">
 <title id="title">RVC v2   /   RTX 5090 D v2 · 48 kHz   ·   200 ms   /   3 s   /   80 ms</title>
-<desc id="desc">P50 / P95 per block. Hybrid E TensorRT-RTX: 5.89 / 9.60 ms, voice 89.20, performance 210.77, 1330 MiB. Hybrid D TensorRT-RTX: 4.92 / 7.88 ms, voice 88.73, performance 219.05, 1342 MiB. Hybrid F TensorRT-RTX: 4.21 / 6.46 ms, voice 86.90, performance 233.87, 1182 MiB. VCClient v3 DirectML: 11.00 / 15.87 ms, voice 84.89, performance 229.46, 1251 MiB. RVC Official PyTorch: 13.69 / 18.18 ms, voice 84.55, performance 222.92, 1342 MiB.</desc>
+<desc id="desc">P50 / P95 per block. Hybrid E TensorRT-RTX: 5.48 / 7.94 ms, voice 89.20, performance 211.65, 1104 MiB. Hybrid D TensorRT-RTX: 4.60 / 7.27 ms, voice 88.76, performance 220.00, 1076 MiB. Hybrid F TensorRT-RTX: 4.21 / 6.98 ms, voice 86.91, performance 234.96, 1014 MiB. VCClient v3 DirectML: 11.00 / 15.87 ms, voice 84.89, performance 229.46, 1251 MiB. RVC Official PyTorch: 13.69 / 18.18 ms, voice 84.55, performance 222.92, 1342 MiB.</desc>
 <g font-family="Segoe UI, Arial, sans-serif">
 <rect x="0" y="0" width="1080" height="457" rx="20" fill="#fbf9fc"/>
 <rect x="21" y="19" width="6" height="29" rx="3" fill="#b12464"/>
@@ -23,28 +23,28 @@
 <rect x="380" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="500" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="560" y="132" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="260" y="145" width="115.16" height="19" rx="4" fill="#eb9dbc"/>
-<rect x="260" y="145" width="70.73" height="19" rx="4" fill="#b12464"/>
-<text x="631" y="162" font-size="21" font-weight="700" text-anchor="end" fill="#b12464">5.89</text>
+<rect x="260" y="145" width="95.26" height="19" rx="4" fill="#eb9dbc"/>
+<rect x="260" y="145" width="65.74" height="19" rx="4" fill="#b12464"/>
+<text x="631" y="162" font-size="21" font-weight="700" text-anchor="end" fill="#b12464">5.48</text>
 <text x="640" y="161" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
-<text x="649" y="161" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">9.60</text>
+<text x="649" y="161" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">7.94</text>
 <text x="790" y="162" font-size="22" font-weight="600" text-anchor="end" fill="#252438">89.20</text>
-<text x="917" y="162" font-size="22" font-weight="600" text-anchor="end" fill="#252438">210.77</text>
-<text x="1049" y="162" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,330</text>
+<text x="917" y="162" font-size="22" font-weight="600" text-anchor="end" fill="#252438">211.65</text>
+<text x="1049" y="162" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,104</text>
 <text x="30" y="213" font-size="22" font-weight="700" text-anchor="start" fill="#252438">Hybrid D</text>
 <text x="30" y="236" font-size="17" font-weight="400" text-anchor="start" fill="#585b75">TensorRT-RTX</text>
 <rect x="260" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="380" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="500" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="560" y="195" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="260" y="208" width="94.57" height="19" rx="4" fill="#bab9df"/>
-<rect x="260" y="208" width="59.01" height="19" rx="4" fill="#565597"/>
-<text x="631" y="225" font-size="21" font-weight="700" text-anchor="end" fill="#565597">4.92</text>
+<rect x="260" y="208" width="87.29" height="19" rx="4" fill="#bab9df"/>
+<rect x="260" y="208" width="55.15" height="19" rx="4" fill="#565597"/>
+<text x="631" y="225" font-size="21" font-weight="700" text-anchor="end" fill="#565597">4.60</text>
 <text x="640" y="224" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
-<text x="649" y="224" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">7.88</text>
-<text x="790" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">88.73</text>
-<text x="917" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">219.05</text>
-<text x="1049" y="225" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,342</text>
+<text x="649" y="224" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">7.27</text>
+<text x="790" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">88.76</text>
+<text x="917" y="225" font-size="22" font-weight="600" text-anchor="end" fill="#252438">220.00</text>
+<text x="1049" y="225" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,076</text>
 <rect x="13" y="250" width="1054" height="61" rx="10" fill="#f1eff7"/>
 <text x="30" y="276" font-size="22" font-weight="700" text-anchor="start" fill="#252438">Hybrid F</text>
 <text x="30" y="299" font-size="17" font-weight="400" text-anchor="start" fill="#585b75">TensorRT-RTX</text>
@@ -52,14 +52,14 @@
 <rect x="380" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="500" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
 <rect x="560" y="258" width="1" height="45" rx="0" fill="#dcd9e6"/>
-<rect x="260" y="271" width="77.48" height="19" rx="4" fill="#bab9df"/>
-<rect x="260" y="271" width="50.56" height="19" rx="4" fill="#565597"/>
+<rect x="260" y="271" width="83.76" height="19" rx="4" fill="#bab9df"/>
+<rect x="260" y="271" width="50.55" height="19" rx="4" fill="#565597"/>
 <text x="631" y="288" font-size="21" font-weight="700" text-anchor="end" fill="#565597">4.21</text>
 <text x="640" y="287" font-size="18" font-weight="400" text-anchor="middle" fill="#585b75">/</text>
-<text x="649" y="287" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">6.46</text>
-<text x="790" y="288" font-size="22" font-weight="600" text-anchor="end" fill="#252438">86.90</text>
-<text x="917" y="288" font-size="22" font-weight="600" text-anchor="end" fill="#252438">233.87</text>
-<text x="1049" y="288" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,182</text>
+<text x="649" y="287" font-size="20" font-weight="400" text-anchor="start" fill="#585b75">6.98</text>
+<text x="790" y="288" font-size="22" font-weight="600" text-anchor="end" fill="#252438">86.91</text>
+<text x="917" y="288" font-size="22" font-weight="600" text-anchor="end" fill="#252438">234.96</text>
+<text x="1049" y="288" font-size="21" font-weight="500" text-anchor="end" fill="#252438">1,014</text>
 <text x="30" y="339" font-size="22" font-weight="700" text-anchor="start" fill="#252438">VCClient v3</text>
 <text x="30" y="362" font-size="17" font-weight="400" text-anchor="start" fill="#585b75">DirectML</text>
 <rect x="260" y="321" width="1" height="45" rx="0" fill="#dcd9e6"/>

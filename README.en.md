@@ -11,10 +11,10 @@
 ## Hear your first voice
 
 1. Extract the ZIP to a writable folder and open `Start.bat`. The download includes Client and Server. Bring a voice model you have permission to use.
-2. In **Server → Components**, prepare Python and uv. Choose **Get engine**, select **RVC Hybrid**, then use **Install ZIP**. Pick a [runtime for your model](docs/windows-setup.en.md#pth). For RVC, add the ContentVec 500 and RMVPE weights. You start each download yourself.
+2. In **Server → Components**, prepare Python and uv. Choose **Get engine**, select **RVC Hybrid**, then use **Install ZIP**. Pick a [runtime for your model](docs/windows-setup.en.md#pth). For RVC, add the two weights shown in Server. You start each download yourself.
 3. Start the service and wait for it to be ready. In **Client → Model Manager** on the same PC, import your voice. Choose a microphone and main output, then monitor through headphones. Turn the volume down a little, start conversion and say “Welcome home.”
 
-**Which runtime?** For RVC v2 PTH on a supported RTX card, install TensorRT-RTX and PyTorch CUDA and choose Auto. On older GPUs with limited TensorRT-RTX support, including the RTX 20 series, switch to PyTorch CUDA. For a compatible ONNX file or Beatrice ZIP, try OpenVINO on CPU.
+**Where to start?** Use Hybrid 1.19 with Desktop 1.0.0. Choose PyTorch CUDA for RVC v2 PTH and add TensorRT-RTX on a compatible RTX card. For ONNX or Beatrice, try OpenVINO CPU. [Check your version and components](docs/windows-setup.en.md#pth)
 
 **Want your teammates to hear it too?** Choose the playback end of a virtual audio cable as the main output in Client. Select its recording end as the microphone in your call app. Monitoring lets you listen privately.
 
@@ -30,20 +30,22 @@
 
 ## One recording, three engines
 
-Median processing time per 200 ms block was **5.89 ms for Hybrid Quality E**, 11.00 ms for VCClient v3 and 13.69 ms for RVC Official. To leave more room for a game, try Performance F. In this test, F needed about 2% less estimated computation and 69 MiB less dedicated VRAM than v3.
+**Hybrid Quality E took 5.48 ms** at the median per 200 ms block. To leave more room for a game, try Performance F.
 
 ![Processing time, voice score, performance score and dedicated VRAM for three engines. Dark bars show median time and light tips mark P95.](docs/images/rvc-v3-comparison.svg)
 
 The dark bar marks the median. The lighter tip marks the time by which 95% of blocks had finished. **Voice** scores timbre, spectrum, pitch and dynamics. A higher **performance score** means less estimated computation and can exceed 100. Parallel execution and memory transfers also affect processing time.
 
-The charts use a pre-release build of Hybrid 1.19.0. These results cover one RVC v2 model on an RTX 5090 D v2 with 3 s of history and an 80 ms crossfade. They do not measure listening preference or microphone-to-headphone latency. [Settings, data and scoring](docs/development/voice-score.en.md#rvc-benchmarks)
+Hybrid 1.20.0-rc.1 uses standalone TensorRT-RTX. VCClient v3 and RVC Official use earlier measurements with the same PC, model and source. These results apply only to this setup. Listening preference and end-to-end latency vary. [Settings, data and scoring](docs/development/voice-score.en.md#rvc-benchmarks)
+
+Try [Voice Score Kit](scoring/README.en.md) with your own voice. Drop the original and its conversion into the local browser app to compare pitch and dynamics. Add a reference conversion to get the voice score used in the chart.
 
 <details>
 <summary>Compare all five Hybrid presets (TensorRT-RTX)</summary>
 
 A refines high notes and joins. E suits conversation. D and F progressively reduce repeated work. G favors the lowest compute budget. Presets also adjust decoder history, pitch tracking and which features the encoder computes. [What changes across the five presets?](docs/hybrid.en.md#presets)
 
-![Five Hybrid presets. A scored 90.33 for voice and G took 4.06 ms per block at the median.](docs/images/hybrid-presets.svg)
+![Five Hybrid presets. A scored 90.33 for voice and G took 4.13 ms per block at the median.](docs/images/hybrid-presets.svg)
 
 This separate test used ordinary, high-pitched and expressive speech with an 85 ms crossfade. Compare presets within this chart only. [Data and settings](docs/development/voice-score.en.md#hybrid-presets) · [How the optimizations work](docs/development/hybrid-optimizations.en.md)
 

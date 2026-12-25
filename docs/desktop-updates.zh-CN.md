@@ -30,7 +30,9 @@ Desktop 包含两端应用。引擎和依赖在 Server「组件」中按需安�
 
 先停止变声和录音，按[备份清单](faq.zh-CN.md#backup)保存设置、模型和录音。
 
-- **Beta 或 RC**　分别更新 Client 和 Server。应用 Server 更新前先停止服务，再到「组件」单独更新使用中的引擎。RC 4 提供 Hybrid 1.19.0-rc.2 和 VCC 3.0.0，RVC Official 沿用 1.2.0。
+- **Beta 或 RC**　分别更新 Client 和 Server。应用 Server 更新前先停止服务，再到「组件」单独更新使用中的引擎。
+
+试用 Hybrid 1.20.0-rc.1 前，请先将 Client 和 Server 都更新至 1.1.0-rc.1。Desktop 1.0.0 请继续使用 Hybrid 1.19。轻量包文件名中的 `cpu` 表示分发形式，安装时仍可选择支持的 GPU 运行时。
 - **Alpha**　解压到新目录，在首次启动前迁移旧版设置和模型。
 
 ## 引擎更新和回滚

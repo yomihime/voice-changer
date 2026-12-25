@@ -9,6 +9,7 @@ Try a line you say every day. I find it much easier to hear the little differenc
 - [First setup](windows-setup.en.md)
 - [Choose components by model type](windows-setup.en.md#pth)
 - [Everyday controls and recording](windows-setup.en.md#everyday)
+- [Compare recordings and save waveforms and scores as HTML](../scoring/README.en.md)
 - [Tune latency while gaming](hybrid.en.md)
 - [Connect another PC or share with friends](server-gui.en.md)
 - [Update, roll back or move](desktop-updates.en.md)

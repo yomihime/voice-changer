@@ -9,6 +9,7 @@
 - [第一次变声](windows-setup.zh-CN.md)
 - [看文件后缀选组件](windows-setup.zh-CN.md#pth)
 - [常用操作和录音](windows-setup.zh-CN.md#everyday)
+- [对比录音，导出带波形和评分的 HTML 报告](../scoring/README.zh-CN.md)
 - [边玩游戏边调延迟](hybrid.zh-CN.md)
 - [连接另一台电脑，或和朋友共用](server-gui.zh-CN.md)
 - [更新、回退和迁移](desktop-updates.zh-CN.md)

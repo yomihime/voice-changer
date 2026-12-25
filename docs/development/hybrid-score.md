@@ -30,5 +30,5 @@
 160 ブロックで欠落、出力不足、リセットはありませんでした。往復時間は P50 が 17.19 ms、P95 が 21.51 ms でした。
 
 ```sh
-python scripts/score_hybrid.py source.wav reference.wav repeat1.wav repeat2.wav candidate.wav progress.jsonl
+python scoring/score_hybrid.py source.wav reference.wav repeat1.wav repeat2.wav candidate.wav progress.jsonl
 ```
