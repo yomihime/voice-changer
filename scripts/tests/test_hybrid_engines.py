@@ -229,13 +229,14 @@ class HybridLifecycle(unittest.TestCase):
         self.install(hybrid("1.6.0", with_openvino=True))
         previous = offline._state(self.data)["current"]["runtime"]
         self.install(hybrid("1.6.0", profile="cuda", with_openvino=True))
-        state = offline._state(self.data)
         path = self.data / "envs" / previous["id"] / "wheels" / "onnxruntime-1.0-py3-none-any.whl"
         pin = dict(filename=path.name, size=path.stat().st_size, sha256=offline_tools._sha256(path))
         wrong = dict(pin, sha256="0"*64)
-        recipes._reuse_wheels(self.data, state, offline.active(self.data), {"bad": wrong, "good": pin})
+        roots = recipes._wheel_roots(self.data)
+        self.assertIsNone(recipes._installed_wheel(roots, wrong))
+        self.assertEqual(recipes._installed_wheel(roots, pin), path)
         self.assertFalse(recipes._cached(self.data, wrong))
-        self.assertTrue(recipes._cached(self.data, pin))
+        self.assertFalse(recipes._cached(self.data, pin))  # No duplicate download cache.
 
     def test_inactive_dependency_change_is_pinned_and_does_not_select_engine(self):
         self.install(hybrid("1.6.0", with_openvino=True))

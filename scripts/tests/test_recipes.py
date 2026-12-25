@@ -88,6 +88,36 @@ class RecipeTests(unittest.TestCase):
         self.assertTrue(antlr["url"].startswith(self.url))
         self.assertNotEqual(antlr["sha256"], antlr["source_sha256"])
 
+    def test_reuse_other_engine_without_download_cache(self):
+        self.sample()
+        binding = dict(id="a"*12, mode="wheels")
+        item = dict(engine_id="rvc-official", id="b"*12, version="1.2.0",
+                    manifest="c"*64, sha256="d"*64, runtime=binding)
+        folder = self.data / "envs" / binding["id"]
+        (folder / "wheels").mkdir(parents=True)
+        (folder / "receipt.json").write_text(json.dumps(binding))
+        (self.data / "state").mkdir()
+        (self.data / "state/active.json").write_text(json.dumps(
+            dict(current=item, previous=None, settings={})))
+        for key, body in self.objects.items():
+            path = folder / "wheels" / (key + "-1.0-py3-none-any.whl")
+            path.write_bytes(body)
+        with patch.object(downloads.httpx, "Client") as client:
+            plan = recipes.plan(self.data, self.package)
+            self.assertEqual(plan["download_bytes"], 0)
+            self.assertEqual(plan["reused_wheel_bytes"], sum(map(len, self.objects.values())))
+            self.assertFalse((self.data / "cache").exists())
+            path.write_bytes(b"x" * len(body))
+            self.assertEqual(recipes.plan(self.data, self.package)["download_bytes"], len(body))
+            with self.assertRaisesRegex(ValueError, "Recipe changed"):
+                recipes.fetch(self.data, self.package, online=True, plan=plan)
+            path.write_bytes(body)
+            result = recipes.fetch(self.data, self.package, plan=plan)
+            self.assertEqual(result["downloaded_bytes"], 0)
+            self.assertTrue(all(r["origin"] == "installed" for r in result["wheels"]))
+            self.assertFalse((self.data / "cache/downloads").exists())
+            client.assert_not_called()
+
     def test_cancel_then_explicit_resume_and_offline_reuse(self):
         self.sample()
         calls = []

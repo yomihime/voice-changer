@@ -253,7 +253,7 @@ def _recommend_hybrid():
     return "ov-only"
 
 
-def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
+def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant, *, reuse=None):
     transfer.check()
     manifest = source.manifest
     if not source.archive or manifest.get("kind") != "engine" or manifest["wheels"]:
@@ -284,6 +284,8 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
             pins[pin] = hashes
     local = _local_wheels(wheel_dir, pins, transfer, excluded=excluded)
     rows, missing = [], []
+    roots = _wheel_roots(data)
+    reused_bytes = 0
     for pin, known in registered.items():
         transfer.check()
         name, version = pin
@@ -293,6 +295,13 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
             missing.append(f"{name}=={version}")
         source_file = ANTLR_SOURCE if pin == ANTLR and pin not in local else wheel
         cached = _cached(data, wheel)
+        if not cached and not required and pin not in local:
+            existing = _installed_wheel(roots, wheel)
+            if existing is not None:
+                cached = True
+                reused_bytes += wheel["size"]
+                if reuse is not None:
+                    reuse[wheel["filename"]] = existing
         source_cached = cached or (wheel is not source_file and _cached(data, source_file))
         url = "" if pin in local or required else downloads.wheel_index(network, name, version)
         rows.append(dict(wheel, name=name, version=version, url=url, cached=cached,
@@ -304,34 +313,36 @@ def _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant):
     downloads._check_path(data, output)
     return dict(engine=manifest["engine"], version=manifest["version"], package=package["path"],
                 sha256=package["sha256"], output=str(output), count=len(rows), wheels=rows,
-                cached=sum(row["cached"] for row in rows), downloaded=0,
+                cached=sum(row["cached"] for row in rows), downloaded=0, reused_wheel_bytes=reused_bytes,
                 download_bytes=sum(row["download_bytes"] for row in rows),
                 unresolved=missing, local_required=missing, ready=not missing,
                 mode=network.mode, source_id=network.pypi,
                 **(dict(variant=variant, hybrid_variants=list(variants)) if variants else {}))
 
 
-def _reuse_wheels(data, state, payload, selected, report=None):
-    """Reuse only exact catalog matches, including the rollback environment."""
-    roots = [payload]
-    for candidate in offline._installations(state):
-        binding = candidate.get("runtime", {})
-        if binding.get("mode") == "wheels" and offline._matches(r"[a-f0-9]{12}", binding.get("id")):
-            roots.append(data / "envs" / binding["id"])
-    for row in selected.values():
-        if report:
-            report("verify", row["filename"])
-        if _cached(data, row):
+def _wheel_roots(data):
+    """Use registered environments and full engine packages, never an arbitrary venv."""
+    state = offline._state(data)
+    roots = [folder / "wheels" for folder, _ in offline._wheel_environments(data, state)]
+    for item in offline._installations(state):
+        try:
+            roots.append(offline._location(data, item) / "p/wheels")
+        except (OSError, ValueError):
             continue
-        for root in dict.fromkeys(roots):
-            path = root / "wheels" / row["filename"]
-            downloads._check_path(data, path)
-            if not downloads._valid(path, row["sha256"], row["size"]):
+    return roots
+
+
+def _installed_wheel(roots, wheel):
+    for root in roots:
+        try:
+            if not offline._plain(root, optional=True):
                 continue
-            target = downloads.Artifact(row["size"], row["sha256"], ()).cache_path(data)
-            with path.open("rb") as stream:
-                downloads._publish(target, iter(lambda: stream.read(262144), b""), row["sha256"], row["size"])
-            break
+            path = root / wheel["filename"]
+            if downloads._valid(path, wheel["sha256"], wheel["size"]):
+                return path
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def installed_dependencies(data, engine, expected, *, prepare=None, report=None):
@@ -415,9 +426,7 @@ def installed_dependencies(data, engine, expected, *, prepare=None, report=None)
                 downloads._check_path(data, package)
                 if not downloads._valid(package, digest):
                     tmp.replace(package)
-            # Full offline ZIPs need no original archive or second download.
-            _, selected, _ = _selection(manifest, prepare)
-            _reuse_wheels(data, state, source.payload, selected, report)
+            # The normal plan/fetch path reads retained wheels directly.
             return dict(package=str(package), sha256=digest)
 
 
@@ -582,7 +591,9 @@ def fetch(data, package, *, wheel_dir=None, wheel_lock=None, online=False, netwo
     transfer = transfer or downloads.Transfer()
     transfer.check()
     with offline.lock(data), offline._source(package.absolute()) as source:
-        result = _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant)
+        # Resolve paths again under the install lock. A saved plan never supplies them.
+        reuse = {}
+        result = _prepare(data, source, network, transfer, wheel_dir, wheel_lock, variant, reuse=reuse)
         if plan is not None and not _confirmed(plan, result):
             raise ValueError("Recipe changed. Review a new plan before downloading.")
         if not result["ready"]:
@@ -617,7 +628,10 @@ def fetch(data, package, *, wheel_dir=None, wheel_lock=None, online=False, netwo
             row = rows[index]
             counter = progress.file(row)
             counter.check()
-            path, origin = _acquire(data, row, online, network, counter)
+            if row["filename"] in reuse:
+                path, origin = reuse[row["filename"]], "installed"
+            else:
+                path, origin = _acquire(data, row, online, network, counter)
             _check_wheel(path, (row["name"], row["version"]))
             paths[index] = path
             row.update(cached=True, source_cached=True, download_bytes=0, origin=origin)

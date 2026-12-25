@@ -16,6 +16,8 @@ Extract the Windows x64 desktop ZIP to a writable folder and open `Start.bat`. C
 2. Choose **Get engine**, download **RVC Hybrid**, then use **Install ZIP**. To add packages later, open **Dependencies** and select the installed engine.
 3. For RVC, add the ContentVec 500 and RMVPE weights. Skip this step if you only use Beatrice.
 
+When you add another engine, Server reuses matching packages already on your PC. The confirmation shows how much is left to download. On drives that support hard links, engines can also share identical large libraries. Use **Components** to update or remove engines so shared files stay intact.
+
 <a id="pth"></a>
 ### Which voice file do you have?
 
