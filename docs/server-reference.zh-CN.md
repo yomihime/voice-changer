@@ -12,7 +12,7 @@ Windows 默认使用 C++ 启动器。原生版解压后打开 `VoiceChangerServe
 
 切换已安装的引擎时，启动器核对引擎文件和环境登记信息，保存选择。启动服务前仍会完整校验运行环境。安装、更新和回退保留独立启动检查。
 
-在兼容的 RTX 上，Hybrid 1.19.0-rc.2 自动模式可以使用 [TensorRT-RTX](hybrid.zh-CN.md#runtime) 加速 A、E、D、F、G 五档。固定配置和客户端手动选择优先。Hybrid 1.10 起可在客户端「模型设置」中单独选择[嵌入器覆盖](hybrid.md#埋め込みモデルの選択)。
+在兼容的 RTX 上，Hybrid 1.19 自动模式可以使用 [TensorRT-RTX](hybrid.zh-CN.md#runtime) 加速 A、E、D、F、G 五档。固定配置和客户端手动选择优先。Hybrid 1.10 起可在客户端「模型设置」中单独选择[嵌入器覆盖](hybrid.md#埋め込みモデルの選択)。
 
 ### 安装引擎和依赖
 

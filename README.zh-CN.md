@@ -11,10 +11,10 @@
 ## 戴上耳机，先听听自己的声音
 
 1. 把 ZIP 解压到可写目录，打开 `Start.bat`。压缩包里有 Client 和 Server，音色模型需要另行准备。
-2. 在 **Server → 组件** 里准备 Python 和 uv。点击「在线获取引擎」，选择 **RVC Hybrid**，再用「安装引擎 ZIP」导入。选好[适合模型的运行环境](docs/windows-setup.zh-CN.md#pth)，使用 RVC 时还要准备 ContentVec 500 和 RMVPE 权重。下载均由你手动开始。
+2. 在 **Server → 组件** 里准备 Python 和 uv。点击「在线获取引擎」，选择 **RVC Hybrid**，再用「安装引擎 ZIP」导入。选好[适合模型的运行环境](docs/windows-setup.zh-CN.md#pth)，使用 RVC 时再按界面提示准备两份权重。下载均由你手动开始。
 3. 启动服务，等到就绪后，在同一台电脑的 **Client → 模型管理** 里导入音色。选好麦克风和主输出，把监听设为耳机。调低一点音量，开始变声，说一句「欢迎回来」试试吧。
 
-**运行环境怎么选？** RVC v2 PTH 搭配兼容的 RTX，安装 TensorRT-RTX 和 PyTorch CUDA，选择「自动」。RTX 20 系等旧显卡对 TensorRT-RTX 支持不完整，可以切换到 PyTorch CUDA。兼容的 ONNX 或 Beatrice ZIP 可以先试 OpenVINO CPU。
+**第一次怎么选？** Desktop 1.0.0 搭配 Hybrid 1.19。RVC v2 PTH 先选 PyTorch CUDA，兼容的 RTX 可以再加 TensorRT-RTX。ONNX 或 Beatrice 可以先试 OpenVINO CPU。[按版本选择组件](docs/windows-setup.zh-CN.md#pth)
 
 **想让队友也听见？** 把 Client 的主输出设为虚拟音频线的播放端，再把通话软件的麦克风设为这条线的录音端。耳机监听只负责让你自己听见。
 
@@ -30,20 +30,22 @@
 
 ## 同一段声音，三个引擎
 
-处理 200 ms 音频，**Hybrid 质量 E 的中位耗时为 5.89 ms**，VCClient v3 为 11.00 ms，RVC Official 为 13.69 ms。想给游戏多留些算力，可以试试性能 F。这组测试里，F 的估算计算量比 v3 低约 2%，专用显存少用 69 MiB。
+每 200 ms 音频，**Hybrid 质量 E 的处理耗时中位数为 5.48 ms**。想给游戏留些算力，也可以试试性能 F。
 
 ![三个引擎的单块耗时、声音分、性能分和专用显存。深色为中位耗时，浅色末端为 P95](docs/images/rvc-v3-comparison.svg)
 
 深色条表示中位耗时，浅色末端表示 95% 的分块能在这个时间内处理完。**声音分**综合衡量音色、频谱、抑扬和强弱。**性能分**越高，估算所需算力越少，可以超过 100 分。实际耗时还受计算并行度和内存传输影响。
 
-图中使用 Hybrid 1.19.0 发布前的构建。同一款 RVC v2 模型，RTX 5090 D v2，额外推理 3 秒，交叉淡化 80 ms。结果只适用于这组测试，不能代表主观听感或麦克风到耳机的总延迟。[测试参数、原始数表与评分方法](docs/development/voice-score.zh-CN.md#rvc-benchmarks)
+Hybrid 使用 1.20.0-rc.1 独立 TensorRT-RTX。VCClient v3 和 RVC Official 沿用同一台电脑、同一模型和素材的历史数据。结果仅适用于这组设置，不能代表个人听感或麦克风到耳机的总延迟。[测试参数、原始数表与评分方法](docs/development/voice-score.zh-CN.md#rvc-benchmarks)
+
+想用自己的声音试试？在 [Voice Score Kit](scoring/README.zh-CN.md) 的本地网页拖入原声和变声结果，就能对比音高和强弱。再加一份参考变声，就能按图中的方法计算声音分。
 
 <details>
 <summary>展开对比 Hybrid 五档预设（TensorRT-RTX）</summary>
 
 A 细调高音与拼接，E 适合日常交谈，D 和 F 逐步减少重复计算，G 优先减轻负载。每档还会调整解码历史、音高分析和内容编码的范围。 [五档预设怎么选](docs/hybrid.zh-CN.md#presets)
 
-![Hybrid 五档对比。A 档声音分 90.33，G 档单块中位耗时 4.06 ms](docs/images/hybrid-presets.svg)
+![Hybrid 五档对比。A 档声音分 90.33，G 档单块中位耗时 4.13 ms](docs/images/hybrid-presets.svg)
 
 这里用普通语音、高音和情绪语音三段素材，交叉淡化 85 ms。与上图的条件不同，请在图内比较。[数值与条件](docs/development/voice-score.zh-CN.md#hybrid-presets) · [了解背后的优化方法](docs/development/hybrid-optimizations.zh-CN.md)
 

@@ -91,18 +91,18 @@ def allowed_setting(body, device, *, hybrid=False):
     if key == "hybridProfile":
         if ":" in value:
             runtime, value = value.split(":", 1)
-            if runtime not in ("auto", "torch", "ort", "ov"):
+            if runtime not in ("auto", "rtx", "torch", "ort", "ov"):
                 return False
         return hybrid and PROFILE.fullmatch(value) is not None
     if key == "hybridRuntime":
-        return hybrid and value in ("auto", "torch", "ort", "ov")
+        return hybrid and value in ("auto", "rtx", "torch", "ort", "ov")
     if key == "modelSlotIndex" and hybrid and ":" in value:
         runtime, value = value.split(":", 1)
         if ":" in value:
             profile, value = value.split(":", 1)
             if not PROFILE.fullmatch(profile):
                 return False
-        if runtime not in ("auto", "torch", "ort", "ov"):
+        if runtime not in ("auto", "rtx", "torch", "ort", "ov"):
             return False
     limits = INTS.get(key) or (device and DEVICE_INTS.get(key))
     if limits:

@@ -6,33 +6,21 @@ import sys
 from pathlib import Path
 
 
-def graph_mac(model):
-    total = 0
-    for op in model.get_ordered_ops():
-        kind = op.get_type_name()
-        if kind not in ("Convolution", "GroupConvolution", "ConvolutionBackpropData",
-                        "MatMul", "GRUSequence"):
-            continue
-        inputs = [list(t.shape) for t in op.input_values()]
-        a, w = inputs[:2]
-        y = list(op.output(0).shape)
-        if kind == "ConvolutionBackpropData":
-            total += math.prod(a) * math.prod(w[1:])
-        elif kind == "GRUSequence":
-            total += a[0] * a[1] * (math.prod(inputs[3]) + math.prod(inputs[4]))
-        elif kind == "MatMul":
-            total += math.prod(y) * a[-2 if op.get_attributes()["transpose_a"] else -1]
-        else:
-            total += math.prod(y) * math.prod(w[2 if kind == "GroupConvolution" else 1:])
-    return total
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scoring.score_mac import graph_mac
 
 
 def graphs(pretrain, decoder, *, comparison=False):
     import openvino as ov
 
     core = ov.Core()
-    vec = core.read_model(pretrain / "content_vec_500.onnx")
-    f0 = core.read_model(pretrain / "rmvpe.onnx")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from hybrid.runtime import front_path, graph_path
+    encoder = graph_path("vec", front_path(pretrain, "vec"))
+    vec = core.read_model(encoder)
+    f0 = core.read_model(graph_path("f0", front_path(pretrain, "f0")))
     # Use the same L12 and pitch networks as cost proxies for the Torch front ends.
     result = {}
     # V3 sees context + chunk + fade + SOLA = 3290 ms. Its rolling
@@ -44,7 +32,6 @@ def graphs(pretrain, decoder, *, comparison=False):
         units = ov.Model([vec.output("unit12")], vec.get_parameters())
         result[name] = dict(vec=graph_mac(units), f0=graph_mac(f0))
     if comparison:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         for tier in "AEDFG":
             win = comparison_window(tier)
             f0.reshape({"waveform": [1, win.pitch_window * 160], "threshold": [1]})
@@ -63,7 +50,7 @@ def graphs(pretrain, decoder, *, comparison=False):
                 if win.pitch_window != comparison_window(tier).pitch_window:
                     f0.reshape({"waveform": [1, win.pitch_window * 160], "threshold": [1]})
                     count["f0"] = graph_mac(f0)
-                path = pretrain / "content_vec_500.onnx"
+                path = encoder
                 query = rtx.query_level("cuda-all-" + tier.lower(), path, win.graph_frames, frames, win.waveform)
                 if query:
                     source = rtx.stage_source(runtime, "vec", path, win.graph_frames, None, query)

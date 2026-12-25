@@ -1,0 +1,8 @@
+# Optional, only for rendering the frozen RVC target. Use Python 3.12.
+# Install matching torch/torchaudio builds for the desired device first.
+-r requirements-reference.txt
+torch==2.11.0
+torchaudio==2.11.0
+fairseq-fixed==0.12.3.1
+librosa==1.0.0
+numba==0.67.0

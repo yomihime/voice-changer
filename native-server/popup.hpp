@@ -30,6 +30,7 @@ struct Popup {
     int minDeps() const {return depStart+int(mainDeps.size());}
     int allDeps() const {return minDeps()+1;}
     bool fixed() const {return selection==L"fixed";}
+    bool standaloneOption() const {return !fixed() && includes(L"tensorrt-rtx-cu13-libs",L"rtx-only");}
     bool torchOption() const {return !fixed() && includes(L"torch",L"torch-cuda");}
     Text fullVariant() const {
         if (includes(L"tensorrt-rtx-cu13-libs",L"torch-rtx-all")) return L"torch-rtx-all";
@@ -51,7 +52,7 @@ struct Popup {
         add(L"onnxruntime",L"ONNX Runtime  ·  CPU");
         add(L"onnxruntime-gpu",L"ONNX Runtime  ·  CUDA");
         add(L"openvino",L"OpenVINO");
-        if (!fixed()) add(L"tensorrt-rtx-cu13-libs",L"TensorRT-RTX  ·  PyTorch CUDA");
+        if (!fixed()) add(L"tensorrt-rtx-cu13-libs",standaloneOption()?L"TensorRT-RTX  ·  RVC v2 32/40/48 kHz F0":L"TensorRT-RTX  ·  PyTorch CUDA");
         if (fixed()) {
             add(L"torchcrepe",L"CREPE");
             add(L"torchfcpe",L"FCPE");
@@ -140,10 +141,13 @@ struct Popup {
             if (name==L"onnxruntime") {cpu=!cpu;gpu=false;torch=false;}
             if (name==L"tensorrt-rtx-cu13-libs") {
                 rtx=!rtx;
-                if (rtx) {torch=true;gpu=gpu||cpu;cpu=false;}
+                if (rtx && !torch && standaloneOption()) gpu=cpu=ov=false;
+                else if (rtx) {torch=true;gpu=gpu||cpu;cpu=false;}
             }
-            if (!torch && !ov && !gpu && !cpu) return; // At least one runtime must remain.
-            if (torch) selection=gpu?(ov?L"torch-all":L"torch-ort"):(ov?L"torch-ov":L"torch-cuda");
+            if (!torch && !ov && !gpu && !cpu) {
+                if (!rtx || !standaloneOption()) return;
+                selection=L"rtx-only";
+            } else if (torch) selection=gpu?(ov?L"torch-all":L"torch-ort"):(ov?L"torch-ov":L"torch-cuda");
             else selection=gpu?(ov?L"cuda":L"cuda-only"):cpu?(ov?L"cpu":L"ort-only"):L"ov-only";
             if (torch && rtx) selection.insert(6,L"rtx-");
         }
@@ -299,6 +303,9 @@ struct Popup {
                     local(L"此引擎使用固定组合。前置库随组件一起安装。",
                           L"このエンジンは固定構成です。関連ライブラリも一緒に導入します。",
                           L"This engine requires a fixed set of components. Prerequisites are included."):
+                    standaloneOption()?local(L"单选 TensorRT-RTX 可免装 PyTorch。要保留 CUDA 备选，请同时勾选 PyTorch。",
+                          L"TensorRT-RTX 単体でも動作します。CUDA にも切り替えるなら PyTorch を追加してください。",
+                          L"TensorRT-RTX can run alone. Add PyTorch to keep CUDA as an alternative."):
                     torchOption()?local(L"PyTorch 需 NVIDIA 显卡。单选 ORT CPU 版会取消 CUDA 组件。ORT CUDA 版已含 CPU。",
                           L"PyTorch は NVIDIA 専用。ORT CPU 版を選ぶと CUDA が外れます。ORT CUDA 版は CPU にも対応。",
                           L"PyTorch needs NVIDIA. ORT CPU replaces CUDA components. ORT CUDA includes CPU."):
@@ -644,6 +651,19 @@ struct Popup {
                 ok=ok && selection==fullVariant() && includes(L"flatbuffers",selection) &&
                     includes(L"openvino-telemetry",selection) && !includes(L"onnxruntime",selection);
                 int cpu=depStart;
+                if (standaloneOption()) {
+                    const int rtx=depStart+4;
+                    press(minDeps());
+                    press(rtx);
+                    ok=ok && selection==L"rtx-only";
+                    press(depStart);
+                    ok=ok && selection==L"torch-rtx-cuda";
+                    press(depStart);
+                    ok=ok && selection==L"rtx-only";
+                    press(allDeps());
+                    press(rtx);
+                    ok=ok && selection==L"torch-all";
+                }
                 if (torchOption()) {
                     ++cpu;
                     press(cpu+1);

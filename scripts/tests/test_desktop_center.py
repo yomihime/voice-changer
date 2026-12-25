@@ -267,7 +267,7 @@ class Stub {
             return json.loads(result.stdout.decode("utf-8-sig"))
         return result.stderr
 
-    def stable_files(self):
+    def stable_files(self, *, hybrid_versions=None):
         folder = self.root / "stable"
         folder.mkdir()
         self.stable_center = desktop.compile_center(folder, self.key, stable.FEED)
@@ -276,12 +276,16 @@ class Stub {
             output = folder / publisher
             output.mkdir()
             rows = {k: [] for k in ids}
-            for sequence, version in enumerate(("1.0.0", "1.1.0"), 1):
+            for sequence, desktop_version in enumerate(("1.0.0", "1.1.0"), 1):
+                version = (hybrid_versions[sequence - 1] if hybrid_versions and publisher == stable.HYBRID
+                           else desktop_version)
                 for component in ids:
                     if component in ("vcc", "rvc-official") and sequence > 1:
                         continue
                     asset = output / stable.filename(component, version)
-                    minimums = dict(minClient="1.0.0", minServer="1.0.0" if publisher == stable.MAIN else version)
+                    minimums = dict(minClient="1.0.0", minServer="1.0.0" if publisher == stable.MAIN else desktop_version)
+                    if hybrid_versions and publisher == stable.HYBRID:
+                        minimums["minClient"] = desktop_version
                     if component in desktop.APP:
                         base = self.base / str(sequence) / desktop.release_zip(desktop.APP[component], str(sequence))
                         shutil.copyfile(base, asset)
@@ -343,6 +347,23 @@ class Stub {
             self.assertEqual((server / "packages" / archive.name).read_bytes(), archive.read_bytes())
         self.install_stable("server", manifests[stable.MAIN, 1], "1.0.0", ok=False)
         self.assertEqual((server / "scripts/vcctl.py").read_text(), "2")
+
+    def test_independent_hybrid_versions_require_both_peers(self):
+        manifests = self.stable_files(hybrid_versions=("1.19.0", "1.20.0"))
+        server = self.root / "Server"
+        hybrid = manifests[stable.HYBRID, 2]
+
+        def available(version):
+            state = self.channel(stable.FEED, "--target", "2", "--catalog", hybrid, app="server", cwd=server)
+            self.assertIn("Available  " + version, state["info"])
+
+        self.install_stable("server", manifests[stable.MAIN, 1], "1.0.0")
+        self.install_stable("client", manifests[stable.CLIENT, 1], "1.0.0")
+        available("1.19.0")
+        self.install_stable("server", manifests[stable.MAIN, 2], "1.1.0")
+        available("1.19.0")
+        self.install_stable("client", manifests[stable.CLIENT, 2], "1.1.0")
+        available("1.20.0")
 
     def test_stable_manifest_isolation_and_history(self):
         manifests = self.stable_files()

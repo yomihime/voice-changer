@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice Score Kit</title>
+<style>{{STYLE}}</style>
+</head>
+<body class="{{MODE}}">
+<header><div class="wrap">
+<div class="logo"><svg aria-hidden="true" width="42" height="42" viewBox="0 0 42 42" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"><path d="M4 19v5m7-12v19m7-25v30m7-22v14m7-11v8m7-5v2"/><path fill="#fff" stroke="none" d="M33 0Q34 7 41 8Q34 9 33 16Q32 9 25 8Q32 7 33 0"/></svg>Voice Score Kit</div>
+<div class="tools"><span class="local"><i></i><span data-i="local"></span></span><select id="lang" aria-label="Language"><option value="ja">日本語</option><option value="zh">简体中文</option><option value="en">English</option></select></div>
+</div></header>
+<main class="wrap">
+{{FORM}}
+<section id="output" aria-live="polite">
+<div class="row headline"><div><h1 data-i="results"></h1><span class="tag" id="kind"></span></div>
+<button id="save" class="outline onlyLive" disabled><span data-icon="download"></span><span data-i="save"></span></button>
+<button id="print" class="outline onlyReport" onclick="window.print()" data-i="print"></button></div>
+<div id="blank" class="card"><div class="emptyWave" aria-hidden="true"></div><p id="blankMsg" data-i="ready"></p></div>
+<div id="filled" hidden>
+<div class="card score">
+<div class="hero"><div class="ring"><svg viewBox="0 0 124 124"><circle cx="62" cy="62" r="55"></circle><circle id="arc" cx="62" cy="62" r="55" pathLength="100"></circle></svg><strong id="number"></strong><small>/ 100</small></div>
+<div><h2 id="grade"></h2><p id="scope"></p></div></div>
+<div id="factors"></div>
+</div>
+<div id="warning" hidden></div>
+<section class="card plot">
+<div class="row"><h2 data-i="waves"></h2>
+<div class="segments mini"><button id="split" data-i="split" aria-pressed="true"></button><button id="overlay" data-i="overlay" aria-pressed="false"></button></div></div>
+<div class="row legend"><div id="keys"></div><span>48 kHz &nbsp;·&nbsp; 30 s</span></div>
+<div id="chart"><canvas id="canvas"></canvas><div id="cursor" hidden><output></output></div></div>
+<div id="axis"></div>
+<div class="row scale"><span data-i="normalized"></span><div class="zooms"><button data-zoom="1" aria-pressed="true">1×</button><button data-zoom="2">2×</button><button data-zoom="5">5×</button><button data-zoom="10">10×</button></div></div>
+<input type="range" id="pan" min="0" value="0" hidden>
+</section>
+<section class="card info"><h2 data-i="detail"></h2>
+<div id="stats"></div>
+<details><summary data-i="raw"></summary><p id="stamp"></p><pre id="raw"></pre></details>
+</section>
+</div>
+</section>
+</main>
+<footer class="wrap"><span>Voice Score Kit &nbsp; / &nbsp; Protocol 2</span><span data-i="privacy"></span></footer>
+<script id="payload" type="application/json">{{DATA}}</script>
+<script>{{LANG}}</script>
+<script>{{DISPLAY}}</script>
+<script>{{INPUT}}</script>
+</body></html>

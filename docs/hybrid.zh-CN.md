@@ -2,18 +2,28 @@
 
 [主页](../README.zh-CN.md) · [日本語](hybrid.md) · 简体中文 · [English](hybrid.en.md)
 
+Desktop 1.0.0 请按 [Hybrid 1.19 的步骤](windows-setup.zh-CN.md#pth)安装。下文标明 1.20 的功能需要 Client 和 Server 均为 1.1.0-rc.1 或更高版本。
+
 用 RVC 边玩游戏边变声，或是开直播时，建议先选 **200 ms** 分块。让平时用的程序一起运行，听听有没有断音，再看看缓冲曲线。如果声音连贯、缓冲没有持续增长，就可以依次试试 160 ms 和 120 ms。偶尔断音也建议退回长一档。
 
 40 ms 和 80 ms 分块也能保留 85 ms 交叉淡化，但更容易受瞬时负载影响。多人共用时，Server 可以合并处理音高估计。这个选项会额外占用显存，默认关闭。
 
 RVC v2 和 Beatrice V2 rc.0 使用同一套模型槽位。更换引擎后，不兼容的模型仍可见。移动或删除会影响所有引擎。
 
+从 Hybrid 1.20 起使用 `hubert_base.pt` 和 `rmvpe.pt`。Server 已有相同权重就不用重复下载。PyTorch 直接读取，TensorRT-RTX 在内存中转换，OpenVINO 和 ONNX Runtime 首次使用时只生成并缓存所需的图。
+
 <a id="runtime"></a>
 ## 我的音色适合哪一种？
 
-1. 在 Server 勾选 **TensorRT-RTX** 和 **PyTorch CUDA**，确认后再下载。兼容的 RTX（Ampere 及以后，Windows WDDM）会默认推荐这两项。使用 ONNX 音色或自定义嵌入器时，再加装 ONNX Runtime 或 OpenVINO。
-2. Client 选择「自动」搭配超级质量 A、质量 E、均衡 D、性能 F 或超级性能 G。48 kHz、带 F0 的标准 RVC v2 PTH 使用默认嵌入器、开启 CUDA Graph 并关闭音高微批时，优先使用 TensorRT-RTX。首次会保留原始 PTH，另做转换和编译，之后复用缓存。准备失败时自动回到 PyTorch CUDA。想直接从原始 PTH 推理，手动选择 PyTorch CUDA 即可。
+从 Hybrid 1.20 起，兼容 RTX 搭配标准 32/40/48 kHz、带 F0 的 RVC v2 PTH，单选 **TensorRT-RTX** 就能使用全部五档。想随时切换到 PyTorch CUDA，可以同时勾选两项。
+
+新设置第一次使用时要编译计算图，可以在 Server 和 Client 看进度。保留磁盘缓存，下次启动就能复用。本机连接时打开「预测预热」，引擎会在空闲时提前准备选中的档位。显存里最多保留一套备用计算图，空间紧张时会自动释放。
+
+1. 在 Server 选择 **TensorRT-RTX**。兼容 RTX（Ampere 及以后、Windows WDDM、支持 CUDA 13 的驱动）默认推荐单独安装。使用其他嵌入器或一般 ONNX 音色时，请查看 ONNX Runtime 或 OpenVINO。
+2. 两项都装时，48 kHz、带 F0 的标准 RVC v2 PTH 使用默认嵌入器、开启 CUDA Graph 且关闭音高微批，才会在「自动」下优先使用 TensorRT-RTX。首次转换会保留原始 PTH，之后复用缓存。「自动」可在需要时回退到已安装的 PyTorch CUDA。
 3. **想听听差别，手动选一次试试。** 确认后，下次变声或转换文件时生效。指定的运行时无法使用时，Client 会停下来提示你。可以切回「自动」，或[检查可用选项](faq.zh-CN.md#runtime)。
+
+「自动」负责选择运行时。音质档位由你决定，游戏负载升高时也不会自动降档。
 
 <a id="presets"></a>
 
@@ -32,6 +42,24 @@ RVC v2 和 Beatrice V2 rc.0 使用同一套模型槽位。更换引擎后，不�
 表中处理方式以 Hybrid 1.19.0、标准 ContentVec、TensorRT-RTX、200 ms 分块和 3 秒额外推理为例。历史上限指能回看的过去，不会让你多等这么久。额外推理 3 秒时，A 和 E 最多都回看 2.96 秒。E 设为 10 秒时，会逐步缩短内容编码末三层的计算范围。不同设备和配置采用的路径可能不同。
 
 [算量与音质对比](development/hybrid-optimizations.zh-CN.md) · [RVC Sound Lab](https://yomihime.github.io/rvc-sound-lab/zh-CN.html#presets)
+
+## 想给 CPU 留点余量
+
+在 Server 的「推理策略」→「CPU 设置」里，可以选 Hybrid 的推理线程上限和核心类型。建议先用「自动」。只有 Windows 能区分的核心类型才会列出来。下次手动启动服务时自动保存并生效，GPU 推理中的 CPU 工作也会受影响。
+
+如果 Windows 识别出多个缓存组，还可以指定一组共享末级缓存的核心。只设线程数时，同类核心会优先选在同一组。平时边玩游戏边变声的话，记得开着游戏看看缓冲有没有持续增长。
+
+RVC 全程使用 OpenVINO CPU 时，可以试试「增量推理」。使用标准 `hubert_base.pt` 时，E / D / F / G 支持 200 ms 分块和 3 秒或 10 秒历史。要是觉得音色变了、重新开口时有点迟，可以关掉它。G 档搭配 3 秒历史也支持 400 ms。建议先试 200 ms，部分模型在这个分块下反而更轻快。
+
+RVC 只用 CPU 时，默认从负担较轻的 G 档开始。手动选过的档位会保留。G 档全程使用 OpenVINO CPU，搭配 3 秒历史和 200 或 400 ms 分块时，支持的模型会自动加速内容特征、音高估计和 48 kHz 语音合成。首次校准不用麦克风。如果高音有些不稳，可以试试 F 档。
+
+## 用笔记本核显变声
+
+RVC 可以先试 **G 档、200 ms 分块、3 秒历史**。在 Server 允许三个阶段使用 OpenVINO GPU，然后在 Client 里给三个阶段选同一块核显。还有余量的话，再试试 F 和 D。
+
+- 第一次编译可能要几分钟。切换模型或索引后，等准备完成再开口。
+- 核显与 CPU 共用内存。记得在游戏、共享屏幕或用电池时也看看缓冲曲线。RTF 常接近 1 或缓冲持续上涨，就先退回 G 档，或试试 400 ms 分块，代价是听到声音会更晚一点。
+- [核显轻量优化](https://github.com/yomihime/voice-changer-hybrid/blob/main/BUILD.md)默认关闭。实际生效的优化取决于设备和驱动。如果觉得开头或高音听起来不一样，可以关掉优化，用同一段语音对比。
 
 ## 想快一点切回熟悉的声音
 
@@ -54,13 +82,13 @@ RVC v2 和 Beatrice V2 rc.0 使用同一套模型槽位。更换引擎后，不�
 
 选中有配套索引的 RVC 模型，在 Client 的「推理与衔接」里就能看到「索引范围」。默认跟随档位，A 完整检索，E、D 查询最近 42 帧，F、G 查询最近 16 帧。每帧约 20 ms，长分块会自动扩大查询范围，覆盖拼接区域。
 
-缩短范围可以减轻检索负担。如果觉得音色变了，可以切回「完整检索」听听差异。索引混合为 0% 时，任何范围都不会触发检索。
+觉得音色有变化时，可以切回「完整检索」对比。混合为 0% 时，索引不会参与变声。Hybrid 1.20 可能在启动时提前读取小索引，减少第一次调高混合比例时的停顿。
 
 ## RVC 与延迟
 
 - **支持 CUDA 质量预设时，默认使用质量 E。** 日常使用选 E，负载较高时选均衡 D，需要进一步提速时选性能 F。手动保存的选择会保留。
 - 超级质量 A 和超级性能 G 面向特殊需求，不建议日常使用。A 适合硬件充裕、愿意用更多算力追求音质的用户。G 适合低配设备或多路并发，优先保障处理速度，允许牺牲部分音质。
-- 服务端提供五档预设时，CPU、OpenVINO GPU、NPU 和 ROCm 也可以在「推理设置」里选择质量。建议先试质量 E。各设备实际使用的精度和速度有所不同。旧设置仍然有效。
+- 服务端提供五档预设时，CPU、OpenVINO GPU、NPU 和 ROCm 也可以在「推理设置」里选择质量。CPU 建议从 G 档开始，GPU 可以先试质量 E。各设备实际使用的精度和速度有所不同。旧设置仍然有效。
 - OpenVINO 用户按名称选择显卡。CPU 用户先用短音频确认能否跟上实时处理。
 - 吐字不完整时，先试 3 秒额外推理与 85 ms 交叉淡化。断音时增大分块，延迟积累时在静音处重置缓冲。声音不符时检查模型训练时使用的嵌入器。
 - Intel NPU 和 ROCm 均为实验性功能。Windows 下在 Hybrid 独立环境手动安装 [AMD 版 PyTorch](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installryz/windows/install-pytorch.html)。在 Server 允许 ROCm 并重启服务，再到 Client 选择。支持标准内容特征、音高提取和原始 RVC v2 PTH 解码。仅有 ONNX 的音色若要在 ROCm 上解码，仍需 MIGraphX。限独占会话，尚未在 AMD 硬件上验证。

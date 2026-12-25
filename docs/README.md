@@ -9,6 +9,7 @@
 - [まずは声を出してみよう](windows-setup.md)
 - [モデルに合うものを選ぶ](windows-setup.md#pth)
 - [よく使う操作と録音](windows-setup.md#everyday)
+- [録音を比べて波形とスコアを HTML に保存する](../scoring/README.md)
 - [ゲーム中の音切れや遅れを減らす](hybrid.md)
 - [別の PC や友だちと使う](server-gui.md)
 - [更新・引っ越し](desktop-updates.md)

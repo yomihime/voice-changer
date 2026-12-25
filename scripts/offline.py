@@ -39,10 +39,14 @@ HYBRID_RUNTIMES = {
 HYBRID_RTX_VARIANTS = {key.replace("torch-", "torch-rtx-"): key
                        for key in HYBRID_RUNTIMES if key.startswith("torch-")}
 HYBRID_RUNTIMES.update({key: HYBRID_RUNTIMES[base] for key, base in HYBRID_RTX_VARIANTS.items()})
+HYBRID_RUNTIMES["rtx-only"] = ("rtx",)
 HYBRID_VARIANTS = tuple(HYBRID_RUNTIMES)
 HYBRID_TORCH_VARIANTS = tuple(v for v, runtimes in HYBRID_RUNTIMES.items() if "torch" in runtimes)
-HYBRID_CUDA_VARIANTS = ("cuda", "cuda-only", *HYBRID_TORCH_VARIANTS)
-HYBRID_RESOURCES = ("content_vec_500.onnx", "rmvpe.onnx")
+HYBRID_CUDA_VARIANTS = ("cuda", "cuda-only", "rtx-only", *HYBRID_TORCH_VARIANTS)
+HYBRID_LEGACY_RESOURCES = ("content_vec_500.onnx", "rmvpe.onnx")
+HYBRID_RESOURCES = ("hubert_base.pt", "rmvpe.pt")
+HYBRID_FRONT_FILES = ("hybrid/front_weights.py", "hybrid/front_graph.py", "hybrid/ov_history.py",
+                      "hybrid/ov_decoder.py", "hybrid/ov_content.py")
 RVC_CONVERTER = (
     "server/model_converter/__init__.py",
     "server/model_converter/__main__.py",
@@ -71,7 +75,15 @@ BEATRICE_FILES = (
     "server/model_converter/beatrice/portable.py", "server/model_converter/beatrice/filters.npz",
     *(f"server/model_converter/beatrice/rc0-{ms}.z" for ms in (80, 160, 200)),
 )
+HYBRID_NATIVE_FILES = (
+    "hybrid/rtx_native.py", "hybrid/rtx_graph.py", "hybrid/rtx_store.py",
+    "hybrid/rtx_pitch.py", "hybrid/rtx_bridge.ptx",
+    "server/model_converter/rvc/portable.py", "server/model_converter/rvc/rvc48.z",
+    "server/model_converter/rvc/rvc32.z", "server/model_converter/rvc/rvc40.z",
+)
 HYBRID_FILES = (
+    *HYBRID_NATIVE_FILES,
+    *HYBRID_FRONT_FILES,
     "hybrid/beatrice_ov.py",
     *BEATRICE_FILES,
     *RVC_CONVERTER,
@@ -147,18 +159,28 @@ def lock_file(engine_id):
     return HYBRID_LOCK if engine_id == "rvc-hybrid" else LOCK_FILE
 
 
+def hybrid_resources(version):
+    if not _matches(VERSION, version) or len(version) > 100:
+        raise ValueError("invalid Hybrid version")
+    number = tuple(map(int, version.split("+")[0].split("-")[0].split(".")))
+    return HYBRID_RESOURCES if number >= (1, 20, 0) else HYBRID_LEGACY_RESOURCES
+
+
 def hybrid_variants(version):
     """Only engines from 1.3.0 onward can run with either provider absent."""
     if not _matches(VERSION, version) or len(version) > 100:
         return ()
     release, _, prerelease = version.partition("+")[0].partition("-")
     number = tuple(map(int, release.split(".")))
-    if number >= (1, 19, 0):
+    if number >= (1, 20, 0):
         return HYBRID_VARIANTS
+    previous = tuple(v for v in HYBRID_VARIANTS if v != "rtx-only")
+    if number >= (1, 19, 0):
+        return previous
     if number > (1, 16, 0) or (number == (1, 16, 0) and not prerelease):
-        return tuple(v for v in HYBRID_VARIANTS if v not in HYBRID_RTX_VARIANTS)
+        return tuple(v for v in previous if v not in HYBRID_RTX_VARIANTS)
     if number > (1, 3, 0) or (number == (1, 3, 0) and not prerelease):
-        return tuple(v for v in HYBRID_VARIANTS if v not in HYBRID_TORCH_VARIANTS)
+        return tuple(v for v in previous if v not in HYBRID_TORCH_VARIANTS)
     return ()
 
 
@@ -181,7 +203,7 @@ def _manifest(raw):
                 expected.update(engine="rvc-hybrid", profile="cpu")
                 if obj.get("wheels") and obj.get("profile") in (hybrid_variants(obj.get("version")) or ("cpu", "cuda")):
                     expected["profile"] = obj["profile"]
-                if obj.get("resources") != list(HYBRID_RESOURCES):
+                if obj.get("resources") != list(hybrid_resources(obj.get("version"))):
                     raise ValueError("invalid Hybrid resources")
             fields.update(("resources", "wheels"))
             names = obj.get("resources")
@@ -217,6 +239,10 @@ def _index(raw, manifest):
         required = (REQUIRED - {"runtime/python.exe"}) | {LOCK_FILE}
         if hybrid:
             required = {*HYBRID_FILES, lock}
+            if "rtx-only" not in hybrid_variants(manifest["version"]):
+                required.difference_update(HYBRID_NATIVE_FILES)
+            if hybrid_resources(manifest["version"]) == HYBRID_LEGACY_RESOURCES:
+                required.difference_update(HYBRID_FRONT_FILES)
             if "torch-rtx-cuda" not in hybrid_variants(manifest["version"]):
                 required.discard("hybrid/rtx.py")
             version = manifest["version"].split("+")[0]
@@ -266,7 +292,7 @@ def _index(raw, manifest):
             profile = manifest["profile"]
             packages = [n.split("/")[1].split("-")[0].casefold() for n in wheels]
             runtimes = HYBRID_RUNTIMES[profile]
-            rtx = ["tensorrt_rtx_cu13_bindings", "tensorrt_rtx_cu13_libs"] if profile in HYBRID_RTX_VARIANTS else []
+            rtx = ["tensorrt_rtx_cu13_bindings", "tensorrt_rtx_cu13_libs"] if profile in HYBRID_RTX_VARIANTS or profile == "rtx-only" else []
             if sorted(n for n in packages if n.startswith("tensorrt")) != rtx:
                 raise ValueError("Hybrid TensorRT-RTX wheels do not match the profile")
             ort = "onnxruntime_gpu" if profile in HYBRID_CUDA_VARIANTS else "onnxruntime"
@@ -889,8 +915,10 @@ def _activate(data, item, probe, *, rollback=False, repair=False, selecting=Fals
     previous = old["current"]
     if repair:
         previous, settings = old["previous"], old["settings"]
-        if previous and previous.get("runtime") and previous["runtime"] == old["current"].get("runtime"):
-            # The previous engine uses the same unavailable environment.
+        if (previous and previous.get("runtime") and previous["runtime"] == old["current"].get("runtime")
+                and previous["runtime"] != item.get("runtime")):
+            # A replaced broken environment also invalidates its rollback.
+            # A verified runtime reused to repair just the worker remains safe.
             previous, settings = None, None
     try:
         if rollback:
@@ -1147,12 +1175,18 @@ def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None, report=No
                 # broken installation as the rollback target.
                 replacement = (checked.get("runtime_state") in ("available", "wheels")
                                and current.get("runtime", {}).get("spec") == manifest.get("runtime"))
+                # Reusing a verified environment says nothing about the worker
+                # payload. Check its full inventory before rejecting a reinstall.
+                # _prepare_environment verifies the shared runtime before use.
+                reinstall = same and checked.get("runtime_state") == "reused"
                 try:
+                    if reinstall:
+                        _verified(data, current, verify_runtime=False)
                     _plugin(data, current, verify=replacement)
                 except FileNotFoundError:
                     repair = True
                 except ValueError:
-                    if not replacement:
+                    if not (replacement or reinstall):
                         raise
                     repair = True
             if same and not repair:

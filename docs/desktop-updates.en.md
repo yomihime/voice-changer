@@ -30,7 +30,9 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 
 Stop conversion and recording, then [back up your settings, models and recordings](faq.en.md#backup).
 
-- **Beta or RC**　Update Client and Server separately. Stop the service before applying the Server update. Update your engine separately in Components. RC 4 offers Hybrid 1.19.0-rc.2 and VCC 3.0.0. RVC Official stays at 1.2.0.
+- **Beta or RC**　Update Client and Server separately. Stop the service before applying the Server update. Update your engine separately in Components.
+
+For Hybrid 1.20.0-rc.1, update both Client and Server to 1.1.0-rc.1 first. Stay on Hybrid 1.19 with Desktop 1.0.0. The `cpu` suffix identifies the lightweight package. You can still choose a compatible GPU runtime during setup.
 - **Alpha**　Extract to a fresh folder and migrate settings and models before the first launch.
 
 ## Update or roll back an engine

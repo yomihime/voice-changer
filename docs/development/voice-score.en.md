@@ -18,37 +18,49 @@ One private 48 kHz RVC v2 PTH model with F0, two Japanese utterances, one female
 
 | Engine | Voice | Performance | T (TFLOP) | VRAM (MiB) | P50 | P95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Hybrid Quality E · TensorRT-RTX | 89.20 | 210.77 | 0.47446 | 1330 | 5.89 ms | 9.60 ms |
-| Hybrid Balanced D · TensorRT-RTX | 88.73 | 219.05 | 0.45652 | 1342 | 4.92 ms | 7.88 ms |
-| Hybrid Performance F · TensorRT-RTX | 86.90 | 233.87 | 0.42759 | 1182 | 4.21 ms | 6.46 ms |
+| Hybrid Quality E · TensorRT-RTX | 89.20 | 211.65 | 0.47247 | 1104 | 5.48 ms | 7.94 ms |
+| Hybrid Balanced D · TensorRT-RTX | 88.76 | 220.00 | 0.45454 | 1076 | 4.60 ms | 7.27 ms |
+| Hybrid Performance F · TensorRT-RTX | 86.91 | 234.96 | 0.42561 | 1014 | 4.21 ms | 6.98 ms |
 | VCClient v3 · DirectML | 84.89 | 229.46 | 0.43581 | 1251 | 11.00 ms | 15.87 ms |
 | RVC Official | 84.55 | 222.92 | 0.44860 | 1342 | 13.69 ms | 18.18 ms |
 
 | Engine | Timbre change | Spectral shape | Pitch contour | Dynamics |
 | --- | ---: | ---: | ---: | ---: |
-| Hybrid Quality E · TensorRT-RTX | 91.97 | 91.07 | 80.50 | 91.33 |
-| Hybrid Balanced D · TensorRT-RTX | 90.59 | 90.81 | 80.83 | 91.42 |
-| Hybrid Performance F · TensorRT-RTX | 88.01 | 88.72 | 80.41 | 89.76 |
+| Hybrid Quality E · TensorRT-RTX | 91.98 | 91.07 | 80.50 | 91.33 |
+| Hybrid Balanced D · TensorRT-RTX | 90.59 | 90.80 | 80.95 | 91.43 |
+| Hybrid Performance F · TensorRT-RTX | 88.02 | 88.73 | 80.41 | 89.77 |
 | VCClient v3 · DirectML | 91.20 | 90.51 | 75.86 | 73.40 |
 | RVC Official | 91.65 | 90.36 | 74.27 | 72.93 |
 
 
-- Windows 11 x64 (26300) · i7-12700K · RTX 5090 D v2 (621.47) · Python 3.12.14 · PyTorch 2.11.0+cu130
+- Windows 11 x64 (26300) · i7-12700K · RTX 5090 D v2 (621.47) · Python 3.12.14
 - JVNV · `F2_happy_regular_38` + `M1_happy_regular_26` · 48 kHz mono PCM16 · 165 × 9,600 samples (33 s) · silence 1 s + F2 + 0.5 s + M1 + 3.5 s + zero padding
-- RVC v2 · HuBERT Base L12 · RMVPE 0.03 · speaker 0 · pitch ±0 · index 0 · 200 ms / history 3 s / crossfade 80 ms
-- Hybrid RMVPE · E / D / F 310 ms · ContentVec 500 · L12
-- Hybrid 1.19.0-rc.2.local · CUDA Graph · RMS 0.5 · SOLA 12 ms
-  - E / D / F (Auto) · TensorRT-RTX 1.8.2.18 · FP16 HuBERT weights · D, F mixed FP16 decoder convolutions · F mixed RMVPE
+- RVC v2 · L12 · RMVPE 0.03 · speaker 0 · pitch ±0 · index 0 · 200 ms / history 3 s / crossfade 80 ms
+- Hybrid · hubert_base.pt (L12) · rmvpe.pt · RMVPE E / D / F 310 ms
+- Hybrid 1.20.0-rc.1 · TensorRT-RTX 1.8.2.18 · CUDA Graph · RMS 0.5 · SOLA 12 ms
+  - E / D / F · FP16 HuBERT weights · D, F mixed FP16 decoder convolutions · F mixed RMVPE
 - [VCClient v.3.0.0](https://github.com/w-okada/voice-changer/tree/ed1be2409e24347e5aa2a73d48a14d807c99c306/src/engines/rvc) · [rvcn / MSVC](../../third_party/rvcn/UPSTREAM.md) · DirectML FP32 · single graph · rolling F0 · SOLA 10 ms
 - [RVC Official](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/tree/81eed5e8f68b6bed1789f682fe78cdd324495afc) · 1.2.0 · PyTorch CUDA FP16 · CUDA Graph · SOLA 12 ms
 
-We warmed up each of the five paths for nine blocks, then ran them one at a time in rotating order for five rounds, resetting each stream between rounds. P50 and P95 are the median and 95th percentile of 825 blocks per path. Dedicated VRAM is the median for each inference process and its children during conversion, sampled roughly every 100 ms on Windows. It excludes startup peaks and does not establish minimum requirements.
+Standalone TensorRT-RTX used 10 warm-up blocks, rotating preset order for five runs with fresh stream state, 825 timed blocks per preset. VCClient v3 and RVC Official use earlier measurements on the same machine, model, input, history and fade, with nine warm-up blocks and five runs. VRAM is the median dedicated memory of the inference process sampled about every 100 ms during conversion. Startup peaks are excluded. Background load may differ.
 
 We aligned the first 30 seconds. Timbre change and spectral shape use a full-context FP32 conversion from the same model as the reference. Pitch and dynamics use the original recording. We took the weighted geometric mean (35%, 30%, 20%, 15% in table order) and averaged five runs.
 
 Counting each core multiply–accumulate as two operations gives `T = 2 × MACs per block / 0.2 / 10¹²`. We used common L12 and RMVPE graphs and approximated the v3 decoder with Official cropped to the same windows. The Hybrid decoder received 316 frames for E, 180 for D and 100 for F. Hybrid synthesized 600 ms of waveform per block, v3 290 ms and Official 310 ms. The TensorRT-RTX paths run the flow on the last 84 frames. The score excludes precision, memory traffic and parallelism.
 
-[Compute](../../scripts/voice_cost.py) · [Scoring](../../scripts/score_voice.py) · [Reference audio](../../scripts/voice_reference.py)
+### Compare presets with your own recording
+
+Choose **Three tracks** in [Voice Score Kit](../../scoring/README.en.md). Keep the original and [reference conversion](../../scoring/README.en.md#target) fixed. Replace only the conversion under test and export one HTML report per preset. The two-track preservation score omits timbre and cannot be compared with the voice scores above.
+
+Audio alone gives you acoustic metrics. The performance score needs the operation count and duration per block. Round-trip times require a stream log. Engine times and VRAM in the table were measured separately.
+
+[Compute](../../scripts/voice_cost.py) · [Scoring](../../scoring/score_voice.py) · [Reference audio](../../scoring/voice_reference.py) · [Waveforms and scoring rules](../../scoring/PROTOCOL.en.md#waveforms)
+
+Run this from the repository root to package the scoring tools separately.
+
+```sh
+python scripts/build_scorekit.py voice-score-kit.zip
+```
 
 <a id="hybrid-presets"></a>
 
@@ -58,11 +70,11 @@ Same GPU and Hybrid build, 48 kHz RVC v2, 200 ms blocks, 3 s history, 85 ms cros
 
 | Preset | Voice | Performance | P50 (ms) | P95 (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| A | 90.33 | 205.78 | 6.66 | 9.46 |
-| E | 89.17 | 210.77 | 6.19 | 8.56 |
-| D | 88.38 | 219.05 | 5.28 | 7.29 |
-| F | 87.40 | 233.87 | 4.53 | 6.71 |
-| G | 86.65 | 243.82 | 4.06 | 6.26 |
+| A | 90.33 | 205.78 | 8.07 | 11.06 |
+| E | 89.18 | 211.65 | 5.47 | 7.98 |
+| D | 88.47 | 220.00 | 4.51 | 7.06 |
+| F | 87.42 | 234.96 | 4.21 | 6.77 |
+| G | 86.51 | 245.01 | 4.13 | 6.69 |
 
 [Optimization methods](hybrid-optimizations.en.md)
 
@@ -171,11 +183,11 @@ Clamp each factor to [0, 1]. The score is `100 × C^0.35 × S^0.30 × P^0.20 × 
 Scoring requires NumPy, SciPy, SoundFile and praat-parselmouth. Use a trusted checkpoint with CUDA-enabled Torch for the target and OpenVINO to count graph operations. The last two commands illustrate replay for an interrupted CPU path. Match each replay with the live log for the same path.
 
 ```sh
-python scripts/voice_reference.py source.wav model.pth pretrain target.wav
+python scoring/voice_reference.py source.wav model.pth pretrain target.wav --device cuda
 python scripts/voice_cost.py --pretrain pretrain --onnx model.hybrid.onnx --pth model.pth
-python scripts/score_voice.py source.wav target.wav live.wav progress.jsonl --mac 59558549632
+python scoring/score_kit.py source.wav target.wav live.wav --aligned-target --telemetry progress.jsonl --mac 59558549632
 python scripts/voice_replay.py source.wav model.hybrid.onnx pretrain cpu cpu-replay.wav
-python scripts/score_voice.py source.wav target.wav cpu-replay.wav cpu-progress.jsonl --mac 59558549632 --replay
+python scoring/score_kit.py source.wav target.wav cpu-replay.wav --aligned-target --telemetry cpu-progress.jsonl --mac 59558549632 --replay
 ```
 
 ## Measurements

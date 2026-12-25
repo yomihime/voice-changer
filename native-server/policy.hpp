@@ -7,6 +7,10 @@ inline Text App::invalidPolicy() const {
     if (current.runtimePolicy && !current.runtimes)
         return tr(L"请至少允许一种已安装的运行时。",L"導入済みのランタイムを 1 つ以上許可してください。",
                   L"Allow at least one installed runtime.");
+    if (current.standaloneRtx)
+        return tr(L"请允许 TensorRT-RTX、所有阶段的 CUDA 和 CUDA Graph。",
+                  L"TensorRT-RTX、全段階の CUDA と CUDA Graph を許可してください。",
+                  L"Allow TensorRT-RTX, CUDA at all stages and CUDA Graph.");
     if (current.runtimePolicy && current.valid() && current.permits(HybridLaunch::Torch))
         return tr(L"PyTorch 需要全程允许 CUDA 并开启 CUDA Graph。也可以允许其他可用路线。",
                   L"PyTorch には全段階の CUDA と CUDA Graph が必要です。他の経路も選択できます。",
@@ -38,6 +42,11 @@ inline bool App::preparePolicy(HybridLaunch& launch) {
         return reject(tr(L"请重新选择预热模型。",L"モデルを選び直してください。",L"Select the models again."));
     launch=packagePolicy();
     if (!launch.launchable()) return reject(invalidPolicy());
+    if (!cpuLimit(launch.cpuCores)) {
+        cpuPage=true;
+        return reject(tr(L"当前不可用，请重新选择 CPU 核心。",L"CPU コアを選び直してください。",
+                         L"Selected CPU cores unavailable. Choose another group."));
+    }
     auto settings=inference.settings();
     if (settings!=savedPolicy && (!savedPolicy.is_null() || settings!=defaultPolicy().settings())) {
         if (!savePreference("hybridPolicy",settings)) {
@@ -71,6 +80,12 @@ inline void App::policyAction(int id) {
         InvalidateRect(win,nullptr,FALSE);
         return;
     }
+    if (id==CpuPage && page==Policy && hasCpuOptions()) {
+        cpuPage=!cpuPage;
+        cachePage=slotPage=false;
+        InvalidateRect(win,nullptr,FALSE);
+        return;
+    }
     if (id==CachePage && page==Policy && hasCache()) {
         cachePage=!cachePage;
         InvalidateRect(win,nullptr,FALSE);
@@ -78,10 +93,32 @@ inline void App::policyAction(int id) {
     }
     if (page!=Policy || !canEditPolicy()) return;
     auto available=packagePolicy();
-    if (id==WarmPicker) {
+    if (cpuPage && hasCpuOptions()) {
+        if (id==CpuReset) {
+            inference.cpuThreads=0;
+            inference.cpuCores=L"auto";
+            inference.cpuHistory=false;
+        } else if (id==CpuFamily) {
+            Args labels;
+            const auto keys=cpuChoices();
+            for (const auto& key:keys) labels.push_back(coreName(key));
+            int picked=menu(id,labels,coreName(inference.cpuCores));
+            if (picked<0 || !canEditPolicy()) return;
+            inference.cpuCores=keys.at(picked);
+            inference.cpuThreads=std::min(inference.cpuThreads,cpuLimit(inference.cpuCores));
+        } else if (id==CpuThreads) {
+            Args labels;
+            for (int i=0;i<=cpuLimit(inference.cpuCores);++i) labels.push_back(threadName(i));
+            int picked=menu(id,labels,threadName(inference.cpuThreads));
+            if (picked<0 || !canEditPolicy()) return;
+            inference.cpuThreads=picked;
+        } else if (id==CpuHistory && available.permits(HybridLaunch::Ov)) {
+            inference.cpuHistory=!inference.cpuHistory;
+        } else return;
+    } else if (id==WarmPicker) {
         run(tr(L"读取模型列表",L"モデルを読み込み中",L"Reading models"),
             [c=cli]{return c.call({L"engines",L"slots"});},[this](Json j){
-                if (page!=Policy || cachePage || !get(j,"slots").is_array()) return;
+                if (page!=Policy || cachePage || cpuPage || !get(j,"slots").is_array()) return;
                 slotRows=j["slots"];
                 for (auto& key:splitWarmSlots(inference.slots)) {
                     if (std::none_of(slotRows.begin(),slotRows.end(),[&](const Json& row){return field(row,"slot")==key;}))
@@ -188,6 +225,37 @@ inline void App::drawPolicy(Surface s,int x,int w) {
                label+L"   "+(on?tr(L"开",L"オン",L"On"):tr(L"关",L"オフ",L"Off")),38);
     };
     const Text cacheTitle=tr(L"推理档位缓存",L"プリセットキャッシュ",L"Preset cache");
+    if (cpuPage && hasCpuOptions()) {
+        const int limit=cpuLimit(inference.cpuCores);
+        const auto choices=cpuChoices();
+        const bool caches=cacheGroup(choices.back());
+        s.box(x,84,w,449,p.paper,16,p.line);
+        s.label(x+22,97,w-280,36,tr(L"CPU 推理",L"CPU 推論",L"CPU inference"),p.ink,19,600);
+        button(CpuReset,x+w-265,96,120,Outline,edit,tr(L"恢复默认",L"初期設定",L"Reset"),36);
+        button(CpuPage,x+w-135,96,113,Soft,true,tr(L"返回",L"戻る",L"Back"),36);
+        s.label(x+22,142,w-44,48,tr(L"限制仅作用于 Hybrid 工作进程，包括 GPU 推理的 CPU 部分。下次启动服务时生效。",
+            L"Hybrid の処理全体に適用します。GPU 推論の CPU 処理も含みます。次回の起動時に有効になります。",
+            L"Applies to the Hybrid worker, including CPU work for GPU routes. Takes effect on the next start."),p.muted,14,400,DT_WORDBREAK);
+        s.label(x+22,200,205,40,caches?tr(L"核心 / 缓存组",L"コア / キャッシュ",L"Cores / cache"):tr(L"核心类型",L"コアの種類",L"Core type"),p.ink,16,600);
+        button(CpuFamily,x+233,200,w-255,Selector,edit && (choices.size()>1 || !limit),
+               limit?coreName(inference.cpuCores):tr(L"不可用",L"使用不可",L"Unavailable"));
+        s.label(x+22,255,205,40,tr(L"推理线程上限",L"推論スレッドの上限",L"Inference thread limit"),p.ink,16,600);
+        button(CpuThreads,x+233,255,w-255,Selector,edit && limit,threadName(std::min(inference.cpuThreads,limit)));
+        s.label(x+22,307,w-44,46,caches?
+            tr(L"同一缓存组的核心共享末级缓存。手动限制线程数时，会优先使用同组的不同物理核心。",
+               L"同じグループのコアは最終レベルのキャッシュを共有します。スレッド数を指定すると同じグループの物理コアを優先します。",
+               L"A group shares the last-level cache. Manual thread limits favor separate physical cores in one group."):
+            tr(L"自动由引擎分配。手动设置时优先使用不同的物理核心。",
+            L"自動ではエンジンに任せます。手動では別々の物理コアを優先します。",
+            L"Auto lets the engine decide. Manual limits use separate physical cores first."),p.muted,14,400,DT_WORDBREAK);
+        s.box(x+22,353,w-44,1,p.line);
+        s.label(x+22,365,w-215,40,tr(L"增量推理 · 实验性",L"差分推論 · 試験提供",L"Incremental inference · Experimental"),p.ink,16,600);
+        toggle(CpuHistory,x+w-185,365,163,inference.cpuHistory && available.permits(HybridLaunch::Ov),available.permits(HybridLaunch::Ov),L"OpenVINO");
+        s.label(x+22,419,w-44,97,tr(L"全程 OpenVINO CPU。E / D / F / G 支持 200 ms 分块和 3 或 10 秒历史。G 档搭配 3 秒历史也可选 400 ms。能减轻负载，音色可能略变，重新开口时可能有延迟。",
+            L"全段 OpenVINO CPU で E / D / F / G は 200 ms、履歴 3 秒か 10 秒に対応。G は履歴 3 秒なら 400 ms も使えます。負荷が軽くなりますが、声色の変化や話し始めの遅れが出ることがあります。",
+            L"OpenVINO CPU only. E / D / F / G support 200 ms blocks with 3 or 10 s of history. G also supports 400 ms with 3 s. Reduces load but may affect timbre or delay speech after a pause."),p.muted,14,400,DT_WORDBREAK);
+        return;
+    }
     if (slotPage) {
         auto selected=splitWarmSlots(inference.slots);
         s.box(x,84,w,449,p.paper,16,p.line);
@@ -245,7 +313,7 @@ inline void App::drawPolicy(Surface s,int x,int w) {
         const bool warning=!available.cacheDisk && !available.cacheRam;
         s.label(x+22,458,w-44,60,warning?tr(L"磁盘和内存均已关闭，切换档位可能重新编译。",L"切り替え時に再コンパイルが発生することがあります。",
             L"Without disk or RAM caching, switching may require recompilation."):
-            !available.permits(HybridLaunch::Torch) || available.pitchBatch?
+            !available.standaloneRtx && (!available.permits(HybridLaunch::Torch) || available.pitchBatch)?
             tr(L"使用兼容的 RTX 路线时生效。请允许 PyTorch 并关闭音高微批处理。",
                L"対応する RTX 経路用です。PyTorch を許可し、ピッチ一括処理をオフにしてください。",
                L"Requires a compatible RTX route. Allow PyTorch and disable pitch batching."):
@@ -270,6 +338,10 @@ inline void App::drawPolicy(Surface s,int x,int w) {
             tr(L"引擎启动失败。请检查日志、CUDA 驱动和允许的设备。",
                L"起動できませんでした。ログ、CUDA ドライバー、許可したデバイスを確認してください。",
                L"Startup failed. Check the logs, CUDA driver and permitted devices."):
+        available.standaloneRtx?
+            tr(L"RVC v2 32/40/48 kHz F0 · 需全程 CUDA 和 CUDA Graph",
+               L"RVC v2 32/40/48 kHz F0 · 全段階の CUDA と CUDA Graph が必要です",
+               L"RVC v2 32/40/48 kHz F0 · Requires CUDA and CUDA Graph throughout."):
         showRuntimes && available.permits(HybridLaunch::Torch)?
             tr(L"PyTorch 直读 RVC v2 PTH，需全程允许 CUDA 并开启 CUDA Graph。取消勾选会保留安装。",
                L"PyTorch は RVC v2 PTH を直接読み込みます。全段階で CUDA と CUDA Graph を許可してください。",
@@ -301,7 +373,7 @@ inline void App::drawPolicy(Surface s,int x,int w) {
            L"実行方法は各クライアントで選べます。次の手動起動時に保存して適用します。",
            L"Clients choose their own routes. Settings are saved and applied at the next manual start.");
     if (showRuntimes) {
-        const Text names[]{L"PyTorch",L"ONNX Runtime",L"OpenVINO"};
+        const Text names[]{available.standaloneRtx?L"TensorRT-RTX":L"PyTorch",L"ONNX Runtime",L"OpenVINO"};
         for (int i=0;i<3;++i) {
             const int span=(w-28)/3, bit=1<<i;
             const bool installed=(installedRuntimes()&bit)!=0, on=(available.runtimes&bit)!=0;
@@ -351,8 +423,9 @@ inline void App::drawPolicy(Surface s,int x,int w) {
     toggle(WarmCuda,x+w-339,310,159,available.warmCuda,available.canWarmCuda(),L"cuda-vec");
     toggle(WarmAll,x+w-172,310,150,available.warmAll,available.canWarmAll(),L"cuda-all");
     for (int id:{WarmCpu,WarmCuda,WarmAll}) buttons.at(id).accessiblePrefix=warmTitle+L" ";
-    s.label(x+22,353,w-280,40,tr(L"额外预热模型（最多 4 个）",L"追加モデル（最大 4 件）",L"Extra models (up to 4)"),p.ink,15,500);
-    button(WarmPicker,x+w-243,353,221,Selector,edit,available.slots.empty()?
+    if (hasCpuOptions()) button(CpuPage,x+w-154,353,132,Soft,true,tr(L"CPU 设置",L"CPU 設定",L"CPU settings"),38);
+    s.label(x+22,353,w-(hasCpuOptions()?417:280),40,tr(L"额外预热模型（最多 4 个）",L"追加モデル（最大 4 件）",L"Extra models (up to 4)"),p.ink,15,500);
+    button(WarmPicker,x+w-(hasCpuOptions()?387:243),353,221,Selector,edit,available.slots.empty()?
         tr(L"选择模型",L"モデルを選択",L"Select models"):L"#"+available.slots,38);
     if (hasCache()) button(CachePage,x+w-210,395,188,Soft,true,cacheTitle+L"  ›",29);
     if (showRuntimes) s.label(x+22,395,w-(hasCache()?244:44),26,hint,available.launchable()?p.muted:p.red,14);

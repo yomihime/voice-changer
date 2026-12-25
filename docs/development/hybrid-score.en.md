@@ -30,5 +30,5 @@ Sum `weight × clamp(1 − (E − B) / D, 0, 1)` across the rows. Headroom is `1
 160 blocks, no drops, underruns or resets. Round trip was 17.19 ms at P50 and 21.51 ms at P95.
 
 ```sh
-python scripts/score_hybrid.py source.wav reference.wav repeat1.wav repeat2.wav candidate.wav progress.jsonl
+python scoring/score_hybrid.py source.wav reference.wav repeat1.wav repeat2.wav candidate.wav progress.jsonl
 ```

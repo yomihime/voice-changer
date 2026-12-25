@@ -52,6 +52,24 @@ class ProfileTests(unittest.TestCase):
         with patch.dict(os.environ, {flag: "0"}):
             self.assertFalse(enabled())
 
+    def test_native_rtx_has_no_torch_or_external_converter(self):
+        (self.plugin / "hybrid").mkdir()
+        for name in ("policy.py", "precision.py", "prepare.py"):
+            (self.plugin / "hybrid" / name).touch()
+        self.receipt(profile="rtx-only", version="1.20.0-alpha.1")
+        with patch.dict(os.environ, {}, clear=True), patch.object(vcctl, "_hybrid_exporter", side_effect=AssertionError):
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual(env["VC_HYBRID_RUNTIMES"], "rtx")
+            self.assertEqual(env["VC_HYBRID_ACCEL"], "graph")
+            self.assertNotIn("VC_HYBRID_EXPORT_PYTHON", env)
+            for value in ("0", "32", "64", "layer", "conv", "128", "bad"):
+                with patch.dict(os.environ, VC_HYBRID_RTX_REFRESH=value):
+                    actual = vcctl._env(self.data, self.plugin).get("VC_HYBRID_RTX_REFRESH")
+                    self.assertEqual(actual, value if value in ("0", "32", "64", "layer", "conv") else None)
+            for key, val in (("VC_HYBRID_RUNTIMES", "torch"), ("VC_HYBRID_POLICY", "131"), ("VC_HYBRID_ACCEL", "off")):
+                with patch.dict(os.environ, {key: val}), self.assertRaises(ValueError):
+                    vcctl._env(self.data, self.plugin)
+
     def test_rtx_caches_are_independent_and_local_to_the_selected_engine(self):
         (self.plugin / "hybrid").mkdir()
         (self.plugin / "hybrid/policy.py").touch()
@@ -77,6 +95,98 @@ class ProfileTests(unittest.TestCase):
             self.assertNotIn("VC_HYBRID_RTX_RAM", vcctl._env(self.data, self.plugin, checking=True))
             self.assertNotIn("VC_HYBRID_RTX_VRAM", vcctl._env(self.data))
 
+    def test_cpu_sets_preserve_affinity_and_choose_physical_cores_first(self):
+        rows = [(0, 0, 2, 0), (1, 0, 2, 0), (2, 1, 2, 0), (3, 1, 2, 0), (4, 2, 1, 0), (5, 3, 0, 0)]
+        pools = profiles._cpu_sets(rows, 0b111110)
+        self.assertEqual(pools, dict(auto=[1, 2, 4, 5, 3], p=[1, 2, 3], e=[4], lpe=[5]))
+        self.assertEqual(profiles._cpu_sets(rows[:4], 15), dict(auto=[0, 2, 1, 3]))
+        with patch.dict(os.environ, {}, clear=True), patch.object(profiles, "cpu_sets", return_value=pools):
+            self.assertEqual(profiles.cpu_options({}), {})
+            self.assertEqual(profiles.cpu_options(dict(cpuThreads=2, cpuCores="p")),
+                             dict(VC_HYBRID_CPU_MASK="6", VC_HYBRID_CPU_THREADS="2"))
+            self.assertEqual(profiles.cpu_options(dict(cpuThreads=4, cpuCores="e")),
+                             dict(VC_HYBRID_CPU_MASK="16", VC_HYBRID_CPU_THREADS="1"))
+            with self.assertRaises(ValueError):
+                profiles.cpu_options(dict(cpuThreads=65))
+            with patch.object(profiles, "cpu_sets", return_value={"auto": [0, 1]}), self.assertRaises(ValueError):
+                profiles.cpu_options(dict(cpuCores="lpe"))
+
+    def test_interleaved_cache_domains_keep_a_manual_pool_local(self):
+        # Two homogeneous 8-core domains, interleaved numbering and SMT.
+        rows = [(i, i // 2, 0, (i // 2) % 2) for i in range(32)]
+        pools = profiles._cpu_sets(rows, (1 << 32) - 1)
+        self.assertEqual(set(pools), {"auto", "llc0", "llc1"})
+        self.assertEqual(pools["auto"][:8], list(range(0, 32, 4)))
+        self.assertEqual(pools["auto"][8:16], list(range(2, 32, 4)))
+        self.assertEqual(pools["llc1"][8:], list(range(3, 32, 4)))
+        limited = profiles._cpu_sets(rows, 0xcccccccf)
+        self.assertEqual(limited["auto"][:8], pools["llc1"][:8])
+        self.assertEqual(limited["llc0"], [0, 1])
+        with patch.dict(os.environ, {}, clear=True), patch.object(profiles, "cpu_sets", return_value=limited):
+            self.assertEqual(profiles.cpu_options({}), {})
+            self.assertEqual(profiles.cpu_options(dict(cpuThreads=8))["VC_HYBRID_CPU_MASK"], str(0x44444444))
+            self.assertEqual(profiles.cpu_options(dict(cpuCores="llc0", cpuThreads=4)),
+                             dict(VC_HYBRID_CPU_MASK="3", VC_HYBRID_CPU_THREADS="2"))
+            with self.assertRaises(ValueError):
+                profiles.cpu_options(dict(cpuCores="llc3"))
+
+    def test_windows_cache_indices_are_distinct_from_numa_and_reservations(self):
+        import ctypes as ct
+        import struct
+        from unittest.mock import Mock
+
+        def record(cpu, cache, flags):
+            return struct.pack("<IIIH6B12x", 32, 0, cpu + 100, 0, cpu, cpu, cache, 0, 0, flags)
+
+        data = record(0, 3, 0) + record(1, 7, 0) + record(2, 3, 2) + record(3, 7, 6)
+
+        def fill(buf, _size, used, *_):
+            ct.cast(used, ct.POINTER(ct.c_ulong))[0] = len(data)
+            if buf is not None:
+                ct.memmove(buf, data, len(data))
+            return buf is not None
+
+        def affinity(proc, mask, system):
+            ct.cast(mask, ct.POINTER(ct.c_size_t))[0] = 15
+            return True
+
+        api = Mock()
+        api.GetActiveProcessorGroupCount.return_value = 1
+        api.GetProcessAffinityMask.side_effect = affinity
+        api.GetSystemCpuSetInformation.side_effect = fill
+        with patch.object(profiles.sys, "platform", "win32"), patch.object(ct, "WinDLL", return_value=api, create=True):
+            self.assertEqual(profiles.cpu_sets(), dict(auto=[1, 3, 0], llc3=[0], llc7=[1, 3]))
+            api.GetActiveProcessorGroupCount.return_value = 2
+            self.assertEqual(profiles.cpu_sets(), {})
+
+    def test_saved_cpu_limits_only_apply_to_supported_workers(self):
+        worker = self.plugin / "hybrid"
+        worker.mkdir()
+        for filename in ("policy.py", "precision.py"):
+            (worker / filename).touch()
+        self.receipt(profile="torch-all", version="1.20.0")
+        self.enterContext(patch.object(offline, "worker_python", return_value=self.data / "venv/Scripts/python.exe"))
+        path = self.data / ".runtime/server-gui/settings.json"
+        path.parent.mkdir(parents=True)
+        saved = dict(policy="111", runtimes="ov", cpuCores="p", cpuThreads=2, cpuHistory=True)
+        path.write_text(json.dumps(dict(hybridPolicy=saved)))
+        flags = dict(VC_HYBRID_CPU_MASK="5", VC_HYBRID_CPU_THREADS="2", VC_HYBRID_OV_HISTORY="1",
+                     VC_HYBRID_OV_CPU_PLAN="both", VC_HYBRID_CPU_DEFAULT="g")
+        with patch.dict(os.environ, {"VC_HYBRID_CPU_MASK": "255", "VC_HYBRID_OV_CPU_PLAN": "both"}, clear=True), patch.object(
+                profiles, "cpu_sets", return_value={"p": [0, 2, 4], "llc1": [4, 6]}):
+            self.assertTrue(flags.keys().isdisjoint(vcctl._env(self.data, self.plugin)))
+            (worker / "worker.json").write_text(json.dumps({"cpu_policy": True}))
+            env = vcctl._env(self.data, self.plugin)
+            self.assertEqual({k: env.get(k) for k in flags}, flags)
+            for plan in ("off", "floatdecoder", "floatcontent"):
+                with patch.dict(os.environ, VC_HYBRID_OV_CPU_PLAN=plan):
+                    self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_OV_CPU_PLAN"], plan)
+            saved["cpuCores"] = "llc1"
+            path.write_text(json.dumps(dict(hybridPolicy=saved)))
+            self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_CPU_MASK"], "80")
+            self.assertTrue(flags.keys().isdisjoint(vcctl._env(self.data, self.plugin, checking=True)))
+            self.assertTrue(flags.keys().isdisjoint(vcctl._env(self.data)))
+
     def test_stream_research_flags_only_reach_hybrid_inference(self):
         (self.plugin / "hybrid").mkdir()
         (self.plugin / "hybrid/policy.py").touch()
@@ -85,10 +195,13 @@ class ProfileTests(unittest.TestCase):
         flags = dict(VC_HYBRID_IDLE_SKIP="0", VC_HYBRID_ADAPTIVE_FADE="1",
                      VC_HYBRID_ADAPTIVE_INDEX="1", VC_HYBRID_OCTAVE_GUARD="1",
                      VC_HYBRID_TRIM_RESIDUALS="0", VC_HYBRID_OV_CACHE_DIR=str(self.data.resolve()),
-                     VC_HYBRID_OV_CACHE_MB="768")
+                     VC_HYBRID_EXPERIMENTAL_DECODER="1", VC_HYBRID_OV_GPU_POLYPHASE="0", VC_HYBRID_OV_Q72="1", VC_HYBRID_OV_IGPU="1",
+                     VC_HYBRID_OV_CACHE_MB="768", VC_HYBRID_OV_HISTORY="1")
         with patch.dict(os.environ, flags, clear=True):
             env = vcctl._env(self.data, self.plugin)
             self.assertEqual({k: env[k] for k in flags}, flags)
+            with patch.dict(os.environ, VC_HYBRID_OV_HISTORY="0"):
+                self.assertEqual(vcctl._env(self.data, self.plugin)["VC_HYBRID_OV_HISTORY"], "0")
             self.assertTrue(flags.keys().isdisjoint(vcctl._env(self.data, self.plugin, checking=True)))
             self.assertTrue(flags.keys().isdisjoint(vcctl._env(self.data)))
             with patch.dict(os.environ, VC_HYBRID_OV_CACHE_DIR="relative", VC_HYBRID_IDLE_SKIP="no"):

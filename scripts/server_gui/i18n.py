@@ -13,6 +13,9 @@ def display_language(choice, system_tag):
 
 # Chinese source -> Japanese, English. The order matches the native client.
 MESSAGES = {
+    "如月怜 (yomihime)   ·   Based on VCClient by w-okada": (
+        "如月怜 (yomihime)   ·   原作 VCClient／w-okada",
+        "如月怜 (yomihime)   ·   Based on VCClient by w-okada"),
     "音高微批处理": ("ピッチ一括処理", "Pitch batching"),
     "合并多路音高估计，额外占用显存。需全程 PyTorch CUDA 和 CUDA Graph。": (
         "複数の音声をまとめて処理し、VRAM を多く使います。全段 PyTorch CUDA と CUDA Graph が必要です。",
@@ -226,9 +229,9 @@ MESSAGES = {
     "安全清理": ("まとめて削除", "Safe cleanup"),
     "正在清理…": ("削除中…", "Cleaning up…"),
     "清理完成": ("削除しました", "Cleanup complete"),
-    "服务数据 {0} MiB，预计可释放 {1} MiB。\n仅清理下载缓存和过期组件。保留模型、设置、回滚版本及 GPU 缓存。离线重装可能需要重新下载。": (
-        "サーバーデータ {0} MiB、解放可能な容量 {1} MiB。\nダウンロードキャッシュと未使用の構成のみ削除します。モデル、設定、復元用の版と GPU キャッシュは保持します。再インストール時に再取得が必要な場合があります。",
-        "Server data {0} MiB, estimated savings {1} MiB.\nOnly downloads and unused components are removed. Models, settings, rollback versions and GPU cache are kept. Reinstalling may require downloading files again."),
+    "服务数据 {0} MiB，预计可释放 {1} MiB。共享依赖已节省 {2} MiB。\n仅清理下载缓存和过期组件。保留模型、设置、回滚版本及 GPU 缓存。离线重装可能需要重新下载。": (
+        "サーバーデータ {0} MiB、解放可能な容量 {1} MiB。共有で {2} MiB 削減。\nダウンロードキャッシュと未使用の構成のみ削除します。モデル、設定、復元用の版と GPU キャッシュは保持します。再インストール時に再取得が必要な場合があります。",
+        "Server data {0} MiB, estimated savings {1} MiB. Sharing saves {2} MiB.\nOnly downloads and unused components are removed. Models, settings, rollback versions and GPU cache are kept. Reinstalling may require downloading files again."),
     "插件不含模型和预训练权重。仅启动 Host 时无需安装插件。": (
         "モデルと事前学習済みの重みは別途用意してください。Host 単体ならプラグインは不要です。",
         "Models and pretrained weights are separate. Host can run without a plugin.",

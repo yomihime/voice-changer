@@ -11,10 +11,10 @@
 ## まずはヘッドホンで、ひとこと
 
 1. ZIP を書き込みできるフォルダーに展開して、`Start.bat` を開きます。Client と Server が入っています。使いたい声のモデルは別に用意してください。
-2. **Server → 構成** で Python と uv を準備し、「エンジンを取得」から **RVC Hybrid** を選んで「ZIP から導入」へ。[モデルに合う実行環境](docs/windows-setup.md#pth)を選び、RVC なら ContentVec 500 と RMVPE も用意します。ダウンロードは手動です。
+2. **Server → 構成** で Python と uv を準備し、「エンジンを取得」から **RVC Hybrid** を選んで「ZIP から導入」へ。[モデルに合う実行環境](docs/windows-setup.md#pth)を選び、RVC なら 画面に表示された重みも用意します。ダウンロードは手動です。
 3. サービスを開始したら、同じ PC の **Client → モデル管理** で声を追加します。マイクと主出力を選び、モニターをヘッドホンに。音量を少し下げて変声を始めたら、いつもの声で「おかえり」と言ってみてください。
 
-**実行環境に迷ったら**　RVC v2 PTH と対応する RTX なら TensorRT-RTX と PyTorch CUDA を入れ、「自動」を選びます。RTX 20 シリーズなど、TensorRT-RTX に十分対応していない GPU では PyTorch CUDA に切り替えてください。対応する ONNX や Beatrice の ZIP には OpenVINO の CPU も使えます。
+**まずはどれを選ぶ？**　Desktop 1.0.0 では Hybrid 1.19 を使います。RVC v2 PTH なら PyTorch CUDA、対応する RTX なら TensorRT-RTX も追加できます。ONNX や Beatrice なら OpenVINO CPU からどうぞ。[バージョン別の準備](docs/windows-setup.md#pth)
 
 **通話に届けるには**　仮想オーディオケーブルの再生側を Client の主出力に、録音側を通話アプリのマイクに指定します。モニターは自分で聴くための出力です。
 
@@ -30,20 +30,22 @@
 
 ## 同じ声を 3 つのエンジンで比べると
 
-200 ms の音声を処理する時間の中央値は **Hybrid E で 5.89 ms**、VCClient v3 で 11.00 ms、RVC Official で 13.69 ms でした。ゲーム用に少し余裕を残したいときは F も試してみてください。この条件では、F の推定演算量は v3 より約 2% 少なく、専用 VRAM も 69 MiB 少なく済みました。
+200 ms の声を処理する時間の中央値は、**Hybrid 高品質 E で 5.48 ms**。ゲームと一緒に使うなら、演算量を抑えたパフォーマンス F も試してみてください。
 
 ![3 エンジンの処理時間、音声スコア、性能スコア、専用 VRAM。濃い部分が中央値、薄い部分の先端が P95](docs/images/rvc-v3-comparison.svg)
 
 濃い棒は中央値、薄い部分の先端は 95% のブロックが処理を終える時間です。**音声スコア**は音色・スペクトル・抑揚・強弱を評価します。**性能スコア**は高いほど必要な演算が少なく、100 を超えることもあります。実際の処理時間は並列度やメモリ転送にも左右されます。
 
-図は Hybrid 1.19.0 の公開前ビルドによる測定です。同一の RVC v2 モデル、RTX 5090 D v2、履歴 3 秒、フェード 80 ms での測定です。聴こえ方やマイクから耳までの遅延は環境によって変わります。[測定条件・数値・採点方法](docs/development/voice-score.md#rvc-benchmarks)
+Hybrid 1.20.0-rc.1 の単体 TensorRT-RTX で測定しました。VCClient v3 と RVC Official は同じ PC、モデル、音源での過去の測定値です。結果はこの条件に限られ、聴き心地や通話全体の遅延は環境で変わります。[測定条件・数値・採点方法](docs/development/voice-score.md#rvc-benchmarks)
+
+自分の声でも試してみませんか。[Voice Score Kit](scoring/README.md) で原音と変換結果をブラウザーにドロップすると、抑揚と強弱を比べられます。お手本を加えると、グラフと同じ方法で音声スコアも出せます。
 
 <details>
 <summary>Hybrid の 5 段階を比較する（TensorRT-RTX）</summary>
 
 声の高さを細かく追う A、普段の会話に E、ゲームと一緒なら D や F。G は短い履歴で負荷を抑えます。演算精度に加えて、声をどこまで聴き返すか、音のつなぎ目をどう整えるかも変わります。 [声に合わせて選ぶ 5 段階](docs/hybrid.md#presets)
 
-![Hybrid の 5 段階。A の音声スコアは 90.33、G の処理時間の中央値は 4.06 ms](docs/images/hybrid-presets.svg)
+![Hybrid の 5 段階。A の音声スコアは 90.33、G の処理時間の中央値は 4.13 ms](docs/images/hybrid-presets.svg)
 
 会話・高音・感情表現の 3 区間、フェード 85 ms で別に測定しました。上の図とは直接比較できません。[数値と測定条件](docs/development/voice-score.md#hybrid-presets) · [計算を減らすしくみ](docs/development/hybrid-optimizations.md)
 

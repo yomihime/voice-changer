@@ -30,6 +30,7 @@ class Artifact:
     digest: str
     sources: tuple[str, ...]
     wheel: str = ""
+    label: str = ""
 
     def __post_init__(self):
         if (type(self.size) is not int or self.size <= 0
@@ -101,6 +102,10 @@ class _Transient(Exception):
     pass
 
 
+class _RangeRejected(_Transient):
+    pass
+
+
 @contextmanager
 def _response(client, url, *, resume=None, transfer=None):
     # GitHub assets can redirect to a short-lived signed URL. Do not log it.
@@ -118,6 +123,8 @@ def _response(client, url, *, resume=None, transfer=None):
             if response.is_redirect and "location" in response.headers:
                 url = urljoin(url, response.headers["location"])
                 continue
+            if resume and response.status_code == 416:
+                raise _RangeRejected("HTTP 416")
             if response.status_code in (408, 429, 500, 502, 503, 504):
                 raise _Transient(f"HTTP {response.status_code}")
             if response.status_code != 200 and not (resume and response.status_code == 206):
@@ -238,20 +245,28 @@ def acquire(data, asset, *, online=False, archive=None, network=None, transfer=N
     reason = "No registered source"
     network = network or sources.load(data)
     with httpx.Client(timeout=httpx.Timeout(30, connect=10), **network.client_options()) as client:
-        for source in asset.sources:
+        for index, source in enumerate(asset.sources):
+            if index:
+                transfer.check()
+                # Validators are scoped to one origin/path, even for identical bytes.
+                path.with_suffix(".etag").unlink(missing_ok=True)
+                transfer.event("retry", f"{asset.label or asset.wheel or 'artifact'} (source {index+1}/{len(asset.sources)})")
             for attempt in range(2):
                 try:
                     transfer.check()
                     if asset.wheel:
                         transfer.event("index", asset.wheel)
                     url = _wheel_url(client, source, asset.wheel, transfer) if asset.wheel else source
-                    transfer.event("download", f"{asset.wheel or 'artifact'} ({asset.size:,} B)")
+                    transfer.event("download", f"{asset.label or asset.wheel or 'artifact'} ({asset.size:,} B)")
                     _download(client, url, path, asset, transfer)
                     return path, "download"
                 except (httpx.TransportError, _Transient) as exc:
+                    if isinstance(exc, _RangeRejected):
+                        # A stale range must not make every future click fail with 416.
+                        path.with_suffix(".etag").unlink(missing_ok=True)
                     reason = str(exc) if isinstance(exc, _Transient) else type(exc).__name__
                     if not attempt:
-                        transfer.event("retry", f"{asset.wheel or 'artifact'} ({reason})")
+                        transfer.event("retry", f"{asset.label or asset.wheel or 'artifact'} ({reason})")
                         time.sleep(.5)
                 except ValueError as exc:
                     reason = str(exc)
@@ -276,28 +291,59 @@ def resource_plan(data, name):
                 download_bytes=0 if cached or target.exists() else asset.size)
 
 
-def install_resource(data, name, *, online=False, network=None, transfer=None, archive=None):
+def resource_plans(data, names):
+    if not names or len(names) != len(set(names)):
+        raise ValueError("Choose each weight once")
+    return [resource_plan(data, name) for name in names]
+
+
+def install_resources(data, names, *, online=False, network=None, transfer=None, archive=None):
+    """Resolve the entire user selection under one lease. Keep completed files on retry."""
+    if archive is not None and len(names) != 1:
+        raise ValueError("Import one local weight at a time")
     with offline.lock(data):
-        plan = resource_plan(data, name)
-        if plan["installed"]:
-            return dict(plan, source="installed")
-        asset = Artifact(plan["size"], plan["sha256"], (plan["url"],))
-        path, source = acquire(data, asset, online=online, network=network, transfer=transfer, archive=archive)
-        target = Path(plan["path"])
-        _check_path(data, target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Copy before publishing. Changes to the user's copy cannot corrupt the cache.
-        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
-            staging = Path(folder) / target.name
-            with path.open("rb") as stream:
-                _publish(staging, iter(lambda: stream.read(256 * 1024), b""), asset.digest, asset.size)
-            if transfer:
-                transfer.check()
-            if os.name == "nt":
-                staging.rename(target)  # Windows rejects an existing destination.
-            else:
-                os.link(staging, target)
-        return dict(plan, installed=True, cached=True, download_bytes=0, source=source)
+        plans = resource_plans(data, names)
+        results = []
+        progress = transfer or Transfer()
+        for i, plan in enumerate(plans, 1):
+            progress.check()
+            label = f"{i}/{len(plans)}  {plan['name']}"
+            progress.progress = (0, plan["size"])
+            progress.event("prepare", label)
+            try:
+                results.append(_install_weight(data, plan, online, network, progress, archive, label))
+            except RuntimeError as exc:
+                raise RuntimeError(f"{label}: {exc}") from exc
+            progress.progress = (plan["size"], plan["size"])
+            progress.event("verified", label)
+        return results
+
+
+def install_resource(data, name, **options):
+    return install_resources(data, [name], **options)[0]
+
+
+def _install_weight(data, plan, online, network, progress, archive, label):
+    if plan["installed"]:
+        return dict(plan, source="installed")
+    asset = Artifact(plan["size"], plan["sha256"], (plan["url"], *plan.get("mirrors", ())), label=label)
+    path, source = acquire(data, asset, online=online, network=network,
+                           transfer=progress, archive=archive)
+    progress.event("verify", label)
+    target = Path(plan["path"])
+    _check_path(data, target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Copy before publishing. Changes to the user's copy cannot corrupt the cache.
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        staging = Path(folder) / target.name
+        with path.open("rb") as stream:
+            _publish(staging, iter(lambda: stream.read(256 * 1024), b""), asset.digest, asset.size)
+        progress.check()
+        if os.name == "nt":
+            staging.rename(target)  # Windows rejects an existing destination.
+        else:
+            os.link(staging, target)
+    return dict(plan, installed=True, cached=True, download_bytes=0, source=source)
 
 
 def _uv():

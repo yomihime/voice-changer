@@ -105,6 +105,21 @@ class PortableControl(unittest.TestCase):
             self.assertEqual(options["missing_resources"], ["hubert_base.pt", *needed])
             self.assertEqual(set(options["optional_resources"]), set(names[1:]) - set(needed))
 
+    def test_resource_group_preflight_and_offline_mode(self):
+        from scripts import downloads, offline
+        names = ["content_vec_500.onnx", "rmvpe.onnx"]
+        args = [names[0], "--also", names[1]]
+        with patch.object(offline, "status", return_value={"resources": names}), \
+                patch.object(downloads.httpx, "Client") as client:
+            plans = self.command("resources", "plan", *args)["plans"]
+            self.assertEqual([p["name"] for p in plans], names)
+            self.command("resources", "install", *args, ok=False)
+            self.command("resources", "install", *args, "--online", ok=False)
+            self.command("resources", "plan", *args, "--also", names[0], ok=False)
+            self.command("resources", "plan", *args, "--also", "rmvpe.pt", ok=False)
+            self.command("resources", "install", *args, "--archive", "test", ok=False)
+            client.assert_not_called()
+
     def test_resources_need_active_declaration_and_explicit_download(self):
         from scripts import downloads, offline
         with patch.object(downloads.httpx, "Client") as client:

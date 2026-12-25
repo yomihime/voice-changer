@@ -7,7 +7,7 @@ inline Args recipeVariants(const Json& plan) {
     const auto& offered=get(plan,"hybrid_variants");
     if (get(plan,"engine")=="rvc-hybrid" && offered.is_array())
         for (auto id:{"cpu","ov-only","ort-only","cuda-only","cuda","torch-cuda","torch-ort","torch-ov","torch-all",
-                     "torch-rtx-cuda","torch-rtx-ort","torch-rtx-ov","torch-rtx-all"})
+                     "rtx-only","torch-rtx-cuda","torch-rtx-ort","torch-rtx-ov","torch-rtx-all"})
             if (std::find(offered.begin(),offered.end(),id)!=offered.end()) found.push_back(wide(id));
     return found;
 }
@@ -20,6 +20,7 @@ inline Args recipeArgs(bool fetch,const Text& zip,const fs::path& path,const Tex
 }
 
 inline Text App::variantName(const Text& variant) const {
+    if (variant==L"rtx-only") return L"TensorRT-RTX";
     if (variant.rfind(L"torch-rtx-",0)==0) return L"TensorRT-RTX + "+variantName(L"torch-"+variant.substr(10));
     if (variant==L"cpu") return L"CPU · OpenVINO + ORT";
     if (variant==L"ov-only") return tr(L"仅 OpenVINO",L"OpenVINO のみ",L"OpenVINO only");

@@ -14,16 +14,21 @@ Extract the Windows x64 desktop ZIP to a writable folder and open `Start.bat`. C
 
 1. Set up Python and uv in Components. You choose when to start each download.
 2. Choose **Get engine**, download **RVC Hybrid**, then use **Install ZIP**. To add packages later, open **Dependencies** and select the installed engine.
-3. For RVC, add the ContentVec 500 and RMVPE weights. Skip this step if you only use Beatrice.
+3. For RVC, match the weights to your engine in the table below. Skip this step for Beatrice alone.
 
-When you add another engine, Server reuses matching packages already on your PC. The confirmation shows how much is left to download. On drives that support hard links, engines can also share identical large libraries. Use **Components** to update or remove engines so shared files stay intact.
+When you add another engine, Server 1.1.0-rc.1 reuses matching packages already on your PC. The confirmation shows how much is left to download. On drives that support hard links, engines can also share identical large libraries. Use **Components** to update or remove engines so shared files stay intact.
 
 <a id="pth"></a>
-### Which voice file do you have?
+### Match the components to your Hybrid version and voice model
+
+| Version | RVC weights | Standard PTH on a compatible RTX card |
+| --- | --- | --- |
+| Desktop 1.0.0 · Hybrid 1.19 | `content_vec_500.onnx` + `rmvpe.onnx` | PyTorch CUDA with optional TensorRT-RTX |
+| Desktop 1.1.0-rc.1 · Hybrid 1.20.0-rc.1 | `hubert_base.pt` + `rmvpe.pt` | Standalone TensorRT-RTX for 32/40/48 kHz voices with F0 |
 
 | Model | What to prepare before starting the service |
 | --- | --- |
-| Standard RVC v2 PTH | On a compatible NVIDIA GPU, choose PyTorch CUDA to open the file directly. No separate converter needed. For supported RTX cards, add [TensorRT-RTX](hybrid.en.md#runtime). |
+| Standard RVC v2 PTH | To read the original PTH directly or use an older card such as an RTX 20 series, choose a compatible PyTorch CUDA build. [Runtime guide](hybrid.en.md#runtime) |
 | Compatible RVC v2 ONNX | Choose ONNX Runtime or OpenVINO. Skip the converter. |
 | [Beatrice V2 rc.0 ZIP](hybrid.en.md#beatrice) | Install OpenVINO and try the CPU first. |
 
@@ -60,6 +65,7 @@ Try saying “Good morning” into your headphones. Change the pitch and say it 
 | --- | --- |
 | Listen back | Record the main output on the live page. Stop recording and open the recordings folder. With bypass on, the recording also includes your original voice. |
 | Compare voices without a microphone | Drop one WAV into file conversion, check the destination and press F9. |
+| Compare pitch and dynamics | Save the original and its conversion as mono 48 kHz WAV files and drop both into [Voice Score Kit](../scoring/README.en.md). |
 | Find the delay | Open the latency breakdown to compare the main output and monitor. Audio devices and external noise removal add their own delay. |
 
 Conversion and recording keep running in the tray. When the call ends, check whether recording or bypass is still on.

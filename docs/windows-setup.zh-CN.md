@@ -14,16 +14,21 @@
 
 1. 在「组件」里准备 Python 和 uv。所有下载都由你手动开始。
 2. 点「在线获取引擎」，选择 **RVC Hybrid**，再用「安装引擎 ZIP」导入。需要补装时，点「安装依赖」选择已安装的引擎。
-3. 使用 RVC 时准备 ContentVec 500 和 RMVPE 权重。只使用 Beatrice 可跳过。
+3. 使用 RVC 时，按下表准备对应版本的权重。只用 Beatrice 可以跳过。
 
-添加第二个引擎时，Server 会复用本地已有的相同依赖包。确认界面只计算还需下载的部分。在支持硬链接的磁盘上，相同的大型库文件也会共享。请通过「组件」更新或移除引擎，避免直接修改共享文件。
+使用Server 1.1.0-rc.1 添加第二个引擎时，会复用本地已有的相同依赖包。确认界面只计算还需下载的部分。在支持硬链接的磁盘上，相同的大型库文件也会共享。请通过「组件」更新或移除引擎，避免直接修改共享文件。
 
 <a id="pth"></a>
-### 看一眼文件后缀，就知道要准备什么了
+### 按 Hybrid 版本和音色格式选择组件
+
+| 使用的版本 | RVC 基础权重 | 兼容 RTX 上的标准 PTH |
+| --- | --- | --- |
+| Desktop 1.0.0 · Hybrid 1.19 | `content_vec_500.onnx` + `rmvpe.onnx` | PyTorch CUDA，可加装 TensorRT-RTX |
+| Desktop 1.1.0-rc.1 · Hybrid 1.20.0-rc.1 | `hubert_base.pt` + `rmvpe.pt` | 32/40/48 kHz、带 F0 时可单装 TensorRT-RTX |
 
 | 手里的音色 | 启动服务前准备 |
 | --- | --- |
-| 标准 RVC v2 PTH | 兼容的 NVIDIA 显卡选 PyTorch CUDA。直接读取原文件，无需另装转换器。兼容的 RTX 可以同时安装 [TensorRT-RTX](hybrid.zh-CN.md#runtime)。 |
+| 标准 RVC v2 PTH | 想直接读取原文件，或使用 RTX 20 系等旧卡，选兼容的 PyTorch CUDA。[如何选择运行时](hybrid.zh-CN.md#runtime) |
 | 兼容的 RVC v2 ONNX | 选 ONNX Runtime 或 OpenVINO，无需转换器。 |
 | [Beatrice V2 rc.0 ZIP](hybrid.zh-CN.md#beatrice) | 安装 OpenVINO，先试试 CPU。 |
 
@@ -60,6 +65,7 @@
 | --- | --- |
 | 录下来慢慢听 | 在实时变声里点「录制主输出」，停止后打开「录音目录」。如果开着直通，录音里也会有原声。 |
 | 不打开麦克风，比较两种音色 | 在「文件变声」里拖入一份 WAV，确认保存位置，按 F9。 |
+| 对比变声前后的音高和强弱 | 把同一次录音的原声和变声结果保存为 48 kHz 单声道 WAV，拖入 [Voice Score Kit](../scoring/README.zh-CN.md)。 |
 | 看声音等在了哪里 | 打开「延迟分析」，分别看主输出和监听。声卡和外部降噪软件带来的等待还要另算。 |
 
 最小化到托盘后，变声和录音都会继续。聊完天，记得看看录音和原声直通有没有关掉。

@@ -493,6 +493,33 @@ bool checkVariants(App& app,HDC dc) {
     app.layout({dc,96,2,{false}},900,600);
     if (!app.buttons.at(PermitTorch).enabled || !app.packagePolicy().launchable() ||
         app.buttons.count(PitchBatch)) return false;
+    engine["hybrid_cpu_sets"]={{"auto",20},{"p",16},{"e",4}};
+    app.layout({dc,96,2,{false}},900,600);
+    if (!app.buttons.count(CpuPage) || app.cpuLimit(L"p")!=16 || app.cpuLimit(L"lpe")) return false;
+    app.action(CpuPage);
+    app.layout({dc,96,2,{false}},900,600);
+    if (!app.cpuPage || !app.buttons.at(CpuHistory).enabled || !app.buttons.at(CpuFamily).enabled) return false;
+    engine["hybrid_cpu_sets"]={{"auto",32},{"llc0",16},{"llc1",16}};
+    app.layout({dc,96,2,{false}},900,600);
+    if (!app.buttons.at(CpuFamily).enabled || app.cpuChoices()!=Args{L"auto",L"llc0",L"llc1"}) return false;
+    app.inference.cpuCores=L"llc1";
+    app.packagePolicy().apply(variables);
+    if (app.inference.settings()["cpuCores"]!="llc1" || app.cpuLimit(L"llc1")!=16 ||
+        std::count(variables.begin(),variables.end(),L"VC_HYBRID_CPU_CORES=llc1")!=1) return false;
+    engine["hybrid_cpu_sets"]={{"auto",20},{"p",16},{"e",4}};
+    app.action(CpuHistory);
+    app.inference.cpuThreads=4;
+    app.inference.cpuCores=L"p";
+    app.packagePolicy().apply(variables);
+    for (auto key:{L"VC_HYBRID_CPU_THREADS=4",L"VC_HYBRID_CPU_CORES=p",L"VC_HYBRID_OV_HISTORY=1"})
+        if (std::count(variables.begin(),variables.end(),key)!=1) return false;
+    if (app.inference.settings()["cpuThreads"]!=4 || app.inference.settings()["cpuCores"]!="p") return false;
+    app.action(CpuReset);
+    app.packagePolicy().apply(variables);
+    if (app.inference.settings().contains("cpuThreads") || app.inference.cpuHistory ||
+        std::count(variables.begin(),variables.end(),L"VC_HYBRID_CPU_CORES=p")) return false;
+    app.action(CpuPage);
+    engine.erase("hybrid_cpu_sets");
     engine["hybrid_preset_cache"]=true;
     app.layout({dc,96,2,{false}},900,600);
     app.action(CachePage);
@@ -546,6 +573,14 @@ bool checkVariants(App& app,HDC dc) {
     app.packagePolicy().apply(variables);
     if (variables!=Args{L"VC_HYBRID_RUNTIMES=torch",L"VC_HYBRID_POLICY=333",
                         L"VC_HYBRID_METRICS=0",L"VC_HYBRID_ACCEL=graph"}) return false;
+    auto priorEngine=engine;
+    engine.update({{"hybrid_variant","rtx-only"},{"hybrid_rtx_only",true},{"hybrid_torch",false},
+                   {"hybrid_ort",false},{"hybrid_ov",false}});
+    if (!app.packagePolicy().launchable() || app.packagePolicy().canBatch()) return false;
+    variables.clear();
+    app.packagePolicy().apply(variables);
+    if (variables.empty() || variables.front()!=L"VC_HYBRID_RUNTIMES=rtx") return false;
+    engine=priorEngine;
     app.action(CudaGraph);
     if (app.packagePolicy().launchable()) return false;
     app.action(CudaGraph);
@@ -690,6 +725,16 @@ int exercise(App& app, const fs::path& output) {
     for (const auto& pin:fixedPins) if (field(pin,"name")==L"torch") torch=pin;
     torch["variants"]={"torch-cuda","torch-ort","torch-ov","torch-all"};
     extended.push_back(torch);
+    for (auto& pin:extended) {
+        auto& variants=pin["variants"];
+        Json original=variants;
+        for (const auto& v:original) {
+            auto id=v.get<std::string>();
+            if (id.rfind("torch-",0)==0) variants.push_back("torch-rtx-"+id.substr(6));
+        }
+    }
+    extended.push_back({{"name","tensorrt-rtx-cu13-libs"},{"version","test"},
+        {"variants",{"rtx-only","torch-rtx-all","torch-rtx-cuda","torch-rtx-ort","torch-rtx-ov"}}});
     if (!checkPreferences(app)) return 48;
     if(!product::version("10.0.0.1").empty() || !product::version("C:/user").empty() ||
        product::version("1.0.0-alpha.1")!="1.0.0-alpha.1") return 104;
@@ -830,9 +875,17 @@ int exercise(App& app, const fs::path& output) {
             {"hybrid_variant","torch-all"},{"runtime_mode","wheels"},{"resources",{"private.bin"}}};
         setup.doctor["missing_resources"]={"private.bin"};
         if (setup.setupAction()!=Weight) return 119;
+        setup.doctor["component"]["resources"]={"content_vec_500.onnx","rmvpe.onnx"};
+        setup.doctor["missing_resources"]=setup.doctor["component"]["resources"];
+        if (setup.missingWeightArgs()!=Args{L"content_vec_500.onnx",L"--also",L"rmvpe.onnx"}) return 126;
+        setup.draw({dc,96,0,{false}},900,600);
+        if (!setup.buttons.at(GetWeights).enabled ||
+            setup.buttons.at(GetWeights).x+setup.buttons.at(GetWeights).w>setup.buttons.at(Weight).x ||
+            setup.buttons.at(Weight).x+setup.buttons.at(Weight).w>setup.buttons.at(Import).x) return 127;
         setup.doctor["missing_resources"]=Json::array();
         if (setup.setupAction()!=Toggle) return 120;
         setup.draw({dc,96,0,{false}},900,600);
+        if (setup.buttons.count(GetWeights) || !setup.missingWeightArgs().empty()) return 128;
         setup.action(GoPanel);
         if (setup.page!=Panel || setup.busy() || setup.host.alive()) return 125;
         setup.page=Components;
@@ -1081,10 +1134,28 @@ int exercise(App& app, const fs::path& output) {
         app.securityPage=app.wan=false;
         change(app.wanBox,L"");
         app.page=Policy;
+        app.engines[1]["hybrid_cpu_sets"]={{"auto",20},{"p",16},{"e",4}};
+        app.cpuPage=true;
+        if (!render(L"cpu-settings",900,600,policyRender)) return 125;
+        app.engines[1]["hybrid_cpu_sets"]={{"auto",32},{"llc0",16},{"llc1",16}};
+        app.inference.cpuCores=L"llc1";
+        app.inference.cpuThreads=6;
+        if (!render(L"cpu-cache",900,600,policyRender)) return 127;
+        app.inference.cpuCores=L"auto";
+        app.inference.cpuThreads=0;
+        app.cpuPage=false;
+        if (!render(L"cpu-entry",900,600,policyRender)) return 126;
+        app.engines[1].erase("hybrid_cpu_sets");
         app.engines[1]["hybrid_preset_cache"]=true;
         app.cachePage=true;
         app.inference.cacheRam=true;
         if (!render(L"cache",900,600,policyRender)) return 123;
+        auto savedEngine=app.engines[1];
+        app.engines[1].update({{"hybrid_variant","rtx-only"},{"hybrid_rtx_only",true},{"hybrid_torch",false},
+                               {"hybrid_ort",false},{"hybrid_ov",false},{"hybrid_pitch_batch",false}});
+        if (!render(L"cache-standalone",900,600,policyRender) || !app.buttons.count(CacheTime) ||
+            !app.buttons.count(CachePredict) || !app.buttons.count(CacheDisk) || !app.buttons.count(CacheSize)) return 124;
+        app.engines[1]=savedEngine;
         app.cachePage=app.inference.cacheRam=false;
         app.engines[1].erase("hybrid_preset_cache");
         app.slotOffset=0;
@@ -1150,7 +1221,7 @@ int exercise(App& app, const fs::path& output) {
         if (!render(L"dependencies-all",choice.width,choice.height,[&](Surface s){choice.paint(s,true);})) return 86;
         Popup components(scale,lang,night);
         components.heading=app.name(Fetch)+L"   ·   RVC Hybrid";
-        components.setDependencies(extended,L"torch-cuda",false);
+        components.setDependencies(extended,L"rtx-only",false);
         if (!components.inspectControls() ||
             !render(L"runtime-install",components.width,components.height,[&](Surface s){components.paint(s,true);})) return 113;
         for (auto id:{L"VCC",L"RVC Official"}) {

@@ -18,37 +18,49 @@
 
 | エンジン | 音声 | 性能 | T (TFLOP) | VRAM (MiB) | P50 | P95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Hybrid 高品質 E · TensorRT-RTX | 89.20 | 210.77 | 0.47446 | 1330 | 5.89 ms | 9.60 ms |
-| Hybrid バランス D · TensorRT-RTX | 88.73 | 219.05 | 0.45652 | 1342 | 4.92 ms | 7.88 ms |
-| Hybrid 高速 F · TensorRT-RTX | 86.90 | 233.87 | 0.42759 | 1182 | 4.21 ms | 6.46 ms |
+| Hybrid 高品質 E · TensorRT-RTX | 89.20 | 211.65 | 0.47247 | 1104 | 5.48 ms | 7.94 ms |
+| Hybrid バランス D · TensorRT-RTX | 88.76 | 220.00 | 0.45454 | 1076 | 4.60 ms | 7.27 ms |
+| Hybrid 高速 F · TensorRT-RTX | 86.91 | 234.96 | 0.42561 | 1014 | 4.21 ms | 6.98 ms |
 | VCClient v3 · DirectML | 84.89 | 229.46 | 0.43581 | 1251 | 11.00 ms | 15.87 ms |
 | RVC Official | 84.55 | 222.92 | 0.44860 | 1342 | 13.69 ms | 18.18 ms |
 
 | エンジン | 音色の変化 | スペクトル | 音高 | 強弱 |
 | --- | ---: | ---: | ---: | ---: |
-| Hybrid 高品質 E · TensorRT-RTX | 91.97 | 91.07 | 80.50 | 91.33 |
-| Hybrid バランス D · TensorRT-RTX | 90.59 | 90.81 | 80.83 | 91.42 |
-| Hybrid 高速 F · TensorRT-RTX | 88.01 | 88.72 | 80.41 | 89.76 |
+| Hybrid 高品質 E · TensorRT-RTX | 91.98 | 91.07 | 80.50 | 91.33 |
+| Hybrid バランス D · TensorRT-RTX | 90.59 | 90.80 | 80.95 | 91.43 |
+| Hybrid 高速 F · TensorRT-RTX | 88.02 | 88.73 | 80.41 | 89.77 |
 | VCClient v3 · DirectML | 91.20 | 90.51 | 75.86 | 73.40 |
 | RVC Official | 91.65 | 90.36 | 74.27 | 72.93 |
 
 
-- Windows 11 x64 (26300) · i7-12700K · RTX 5090 D v2 (621.47) · Python 3.12.14 · PyTorch 2.11.0+cu130
+- Windows 11 x64 (26300) · i7-12700K · RTX 5090 D v2 (621.47) · Python 3.12.14
 - JVNV · `F2_happy_regular_38` + `M1_happy_regular_26` · 48 kHz mono PCM16 · 165 × 9,600 samples (33 s) · 無音 1 s + F2 + 0.5 s + M1 + 3.5 s + 末尾のゼロ埋め
-- RVC v2 · HuBERT Base L12 · RMVPE 0.03 · speaker 0 · pitch ±0 · index 0 · 200 ms / 履歴 3 s / クロスフェード 80 ms
-- Hybrid RMVPE · E / D / F 310 ms · ContentVec 500 · L12
-- Hybrid 1.19.0-rc.2.local · CUDA Graph · RMS 0.5 · SOLA 12 ms
-  - E / D / F (Auto) · TensorRT-RTX 1.8.2.18 · FP16 HuBERT weights · D, F mixed FP16 decoder convolutions · F mixed RMVPE
+- RVC v2 · L12 · RMVPE 0.03 · speaker 0 · pitch ±0 · index 0 · 200 ms / 履歴 3 s / クロスフェード 80 ms
+- Hybrid · hubert_base.pt (L12) · rmvpe.pt · RMVPE E / D / F 310 ms
+- Hybrid 1.20.0-rc.1 · TensorRT-RTX 1.8.2.18 · CUDA Graph · RMS 0.5 · SOLA 12 ms
+  - E / D / F · FP16 HuBERT weights · D, F mixed FP16 decoder convolutions · F mixed RMVPE
 - [VCClient v.3.0.0](https://github.com/w-okada/voice-changer/tree/ed1be2409e24347e5aa2a73d48a14d807c99c306/src/engines/rvc) · [rvcn / MSVC](../../third_party/rvcn/UPSTREAM.md) · DirectML FP32 · single graph · rolling F0 · SOLA 10 ms
 - [RVC Official](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/tree/81eed5e8f68b6bed1789f682fe78cdd324495afc) · 1.2.0 · PyTorch CUDA FP16 · CUDA Graph · SOLA 12 ms
 
-5 経路でそれぞれ 9 ブロックをウォームアップし、順番を変えて 5 周、毎周ストリームをリセットしました。各 825 ブロックの中央値（P50）と 95 パーセンタイル（P95）です。専用 VRAM は変換中の各推論プロセスと子プロセスの使用量を Windows で約 100 ms ごとに測った中央値です。起動時のピークや最低動作要件は含みません。
+Hybrid は単体 TensorRT-RTX で 10 ブロックを準備し、毎回履歴をリセットして 5 周、各 825 ブロックを測定しました。VCClient v3 と RVC Official は同じ PC、モデル、入力、履歴、フェードでの過去の値です。こちらは準備 9 ブロック、5 周です。専用 VRAM は変換中に約 100 ms ごとに測ったプロセスの中央値で、起動時のピークは含みません。測定時の負荷は異なります。
 
 先頭 30 秒を時間合わせし、音色とスペクトルは同じモデルの一括 FP32 変換、音高と強弱は原音と比べます。4 項目の重み付き幾何平均（表の順に 35 / 30 / 20 / 15%）を取り、5 周で平均しました。
 
 主要な積和演算を 1 回あたり 2 演算として、`T = 2 × MAC / 0.2 / 10¹²`。共通の L12 と RMVPE を使い、V3 のデコーダは同じ範囲に切り出した Official で近似しました。E は 316 フレームの内容特徴を受け取り、D は 180、F は 100 フレームです。波形の生成範囲は Hybrid が 600 ms、v3 が 290 ms、Official が 310 ms です。TensorRT-RTX ではフローの計算を末尾 84 フレームに絞っています。精度や並列度、メモリ転送は点数に含まれません。
 
-[演算数](../../scripts/voice_cost.py) · [採点](../../scripts/score_voice.py) · [参照音声](../../scripts/voice_reference.py)
+### 自分の音声で比べる
+
+[Voice Score Kit](../../scoring/README.md) の「3 本で比較」を使います。原音と[お手本](../../scoring/README.md#target)を固定し、プリセットごとに変換結果だけを差し替えて、HTML を 1 つずつ保存します。「2 本で比較」の保持スコアは音色を評価しないため、表の音声スコアとは分けてください。
+
+音声だけで計算できるのは音響指標です。性能スコアには 1 ブロックの演算量と長さ、往復時間には実行ログが必要です。表のエンジン処理時間や VRAM は別に測定しています。
+
+[演算数](../../scripts/voice_cost.py) · [採点](../../scoring/score_voice.py) · [参照音声](../../scoring/voice_reference.py) · [波形と採点のしくみ](../../scoring/PROTOCOL.md#waveforms)
+
+リポジトリのルートで採点ツールをまとめるには、次のコマンドを実行します。
+
+```sh
+python scripts/build_scorekit.py voice-score-kit.zip
+```
 
 <a id="hybrid-presets"></a>
 
@@ -58,11 +70,11 @@
 
 | 設定 | 音声 | 性能 | P50 (ms) | P95 (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| A | 90.33 | 205.78 | 6.66 | 9.46 |
-| E | 89.17 | 210.77 | 6.19 | 8.56 |
-| D | 88.38 | 219.05 | 5.28 | 7.29 |
-| F | 87.40 | 233.87 | 4.53 | 6.71 |
-| G | 86.65 | 243.82 | 4.06 | 6.26 |
+| A | 90.33 | 205.78 | 8.07 | 11.06 |
+| E | 89.18 | 211.65 | 5.47 | 7.98 |
+| D | 88.47 | 220.00 | 4.51 | 7.06 |
+| F | 87.42 | 234.96 | 4.21 | 6.77 |
+| G | 86.51 | 245.01 | 4.13 | 6.69 |
 
 [最適化のしくみ](hybrid-optimizations.md)
 
@@ -171,11 +183,11 @@
 採点には NumPy、SciPy、SoundFile、praat-parselmouth を使います。目標音声は信頼できる PTH と CUDA 対応の Torch 環境で準備します。グラフ集計には OpenVINO を使います。最後の 2 行は途切れた CPU 経路の再処理例です。必ず同じ経路のリアルタイムログを指定します。
 
 ```sh
-python scripts/voice_reference.py source.wav model.pth pretrain target.wav
+python scoring/voice_reference.py source.wav model.pth pretrain target.wav --device cuda
 python scripts/voice_cost.py --pretrain pretrain --onnx model.hybrid.onnx --pth model.pth
-python scripts/score_voice.py source.wav target.wav live.wav progress.jsonl --mac 59558549632
+python scoring/score_kit.py source.wav target.wav live.wav --aligned-target --telemetry progress.jsonl --mac 59558549632
 python scripts/voice_replay.py source.wav model.hybrid.onnx pretrain cpu cpu-replay.wav
-python scripts/score_voice.py source.wav target.wav cpu-replay.wav cpu-progress.jsonl --mac 59558549632 --replay
+python scoring/score_kit.py source.wav target.wav cpu-replay.wav --aligned-target --telemetry cpu-progress.jsonl --mac 59558549632 --replay
 ```
 
 ## 測定データ

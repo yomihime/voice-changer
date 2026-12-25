@@ -30,5 +30,5 @@
 共 160 块，无丢块、欠载或重置。往返时间 P50 为 17.19 ms，P95 为 21.51 ms。
 
 ```sh
-python scripts/score_hybrid.py source.wav reference.wav repeat1.wav repeat2.wav candidate.wav progress.jsonl
+python scoring/score_hybrid.py source.wav reference.wav repeat1.wav repeat2.wav candidate.wav progress.jsonl
 ```
