@@ -22,7 +22,7 @@ enum Action {
     VecCpu, VecCuda, PitchCpu, PitchCuda, DecoderCpu, DecoderCuda, VecOv, PitchOv, DecoderOv, AllowNpu, AllowRocm,
     PermitTorch, PermitOrt, PermitOv, WarmCpu, WarmCuda, WarmAll, CudaGraph, PitchBatch,
     CpuPage, CpuFamily, CpuThreads, CpuHistory, CpuReset,
-    CachePage, CacheDisk, CacheRam, CachePredict, CacheOff, CacheAuto, CacheKeep, CacheSize, CacheTime,
+    CachePage, CacheDisk, CacheFast, CacheRam, CachePredict, CacheOff, CacheAuto, CacheKeep, CacheSize, CacheTime,
     WarmPicker, WarmPrev, WarmNext, WarmClear, WarmFirst, WarmLast=WarmFirst+5, ShareLoad,
     AccentChoice, AccentLast=AccentChoice+accentCount-1,
     Overview, CopyReport, ProjectHome, ClientHome, HybridHome, UserGuide, ReportIssue, Converter,
@@ -367,6 +367,7 @@ struct App {
         return key==L"auto"?64:0;
     }
     bool hasCache() const {return hasPolicy() && get(component(),"hybrid_preset_cache")==true;}
+    bool hasFastCache() const {return hasCache() && hybridVariant()==L"rtx-only" && get(component(),"hybrid_rtx_fast")==true;}
     bool hasPrecision() const {return hasPolicy() && hasCuda() && get(component(),"hybrid_precision")==true;}
     bool hasRocm() const {return hasPolicy() && get(component(),"hybrid_rocm")==true;}
     bool hasNpu() const {return hasPolicy() && get(component(),"hybrid_npu")==true;}
@@ -390,6 +391,7 @@ struct App {
     HybridLaunch packagePolicy() const {
         auto result=inference.forPackage(hasCuda(),hybridVariant(),hasStageOptions(),installedRuntimes());
         if (!hasPitchBatch()) result.pitchBatch=false;
+        if (!hasFastCache()) result.cacheFast=false;
         if (!hasCpuOptions() || !result.permits(HybridLaunch::Ov|HybridLaunch::Ort)) {
             result.cpuCores=L"auto";
             result.cpuThreads=0;
@@ -538,6 +540,7 @@ struct App {
             inference.graph=get(savedPolicy,"graph")==true;
             inference.pitchBatch=get(savedPolicy,"pitchBatch")==true;
             inference.cacheDisk=get(savedPolicy,"cacheDisk")!=false;
+            inference.cacheFast=get(savedPolicy,"cacheFast")==true;
             inference.cacheRam=get(savedPolicy,"cacheRam")==true;
             auto setting=[&](const char* key,int low,int high,int fallback){
                 auto& v=get(savedPolicy,key);
@@ -789,15 +792,17 @@ struct App {
     }
     void command(int id, Args args, bool download = false, std::function<void(Json)> next = {}) {
         if (busy()) return;
-        if (download) {
+        const bool generating=id==Weight && std::find(args.begin(),args.end(),L"--generate")!=args.end();
+        if (download || generating) {
             cancelable = true;
             cancelFile = work / (uuid() + L".cancel");
             progressFile = work / (uuid() + L".json");
             fs::create_directories(work);
-            args.insert(args.end(), {L"--online", L"--cancel-file",cancelFile.native(),
+            if (download) args.push_back(L"--online");
+            args.insert(args.end(), {L"--cancel-file",cancelFile.native(),
                                     L"--progress-file",progressFile.native()});
         }
-        Text label=id==Fetch?tr(L"安装依赖",L"依存関係の導入",L"Installing dependencies"):name(id);
+        Text label=generating?tr(L"生成精简权重",L"軽量版を作成",L"Creating compact weights"):id==Fetch?tr(L"安装依赖",L"依存関係の導入",L"Installing dependencies"):name(id);
         run(label, [c=cli,args] {return c.call(args);}, [this,label,next](Json result) {
             note(label + L"   ✓");
             if (next) next(result);
@@ -931,6 +936,48 @@ struct App {
         });
         trackTask(GetWeights,name(GetWeights),true);
     }
+    void optionalWeight(const Json& item) {
+        const auto key=field(item,"name"), base=field(item,"base");
+        if (get(item,"invalid")==true) {
+            note(key+tr(L"  文件异常，请先移走再重试。",L"  ファイルを移動してからやり直してください。",L"  Invalid file. Move it aside and retry."));
+            return;
+        }
+        if (get(item,"needs_base")==true) {
+            note(tr(L"长窗口需要完整版，请先安装 ",L"長い区間には通常版が必要です。先に導入してください  ",L"Long windows need the original. Install first  ")+base);
+            return;
+        }
+        if (get(item,"installed")==true) {
+            note(key+tr(L"  ✓  请在 Client 的推理设置里选择。",L"  ✓  Client の推論設定で選べます。",L"  ✓  Select in Client inference settings."));
+            return;
+        }
+        const bool generate=get(item,"can_generate")==true;
+        Args labels{(generate?tr(L"从完整版生成",L"通常版から作成",L"Generate from original"):
+            tr(L"生成前先安装",L"作成にはこちらが必要です",L"Required for generation"))+L"  ·  "+base,
+            tr(L"导入精简权重  ·  .pth", L"軽量版を読み込む  ·  .pth",L"Import compact weights  ·  .pth")};
+        if (get(item,"downloadable")==true)
+            labels.push_back(tr(L"下载并校验",L"ダウンロードして検証",L"Download and verify"));
+        int n=menu(Weight,labels);
+        if (n<0) return;
+        Args args{L"resources",L"install",key};
+        Text info=key+L"   ·   "+amount(get(item,"size"))+L"\n\n";
+        if (!n) {
+            if (!generate) {
+                note(tr(L"请先在「管理权重」中安装 ",L"「重みを管理」から先に導入してください  ",L"Install in Manage weights first  ")+base);
+                return;
+            }
+            args.push_back(L"--generate");
+            info+=base+tr(L"\n在本机用 CPU 生成，可能需要几分钟。保留完整版。",L"\nこの PC の CPU で作成します。数分かかることがあります。通常版は残ります。",
+                         L"\nUses this PC's CPU and may take a few minutes. Keeps the original.");
+        } else if (n==1) {
+            auto path=pick(win,L"Hybrid\0*.pth\0\0");
+            if (path.empty()) return;
+            args.insert(args.end(),{L"--archive",path});
+            info+=path+tr(L"\n仅导入可信来源的 Hybrid 精简权重。",L"\n信頼できる Hybrid 軽量版を選んでください。",L"\nUse a trusted Hybrid compact file only.");
+        } else info+=field(item,"url")+L"\nSHA-256  "+field(item,"sha256");
+        info+=tr(L"\n\n安装后在 Client 推理设置中选择，不会自动启用。",L"\n\n導入後に Client の推論設定で選べます。自動では切り替わりません。",
+                 L"\n\nSelect in Client inference settings after installation. No automatic switch.");
+        if (ask(info) && !locked()) command(Weight,args,n==2);
+    }
     void resource(int id) {
         bool uv = id == Uv;
         Args names;
@@ -946,8 +993,19 @@ struct App {
                 if (std::find(missing.begin(),missing.end(),utf8(names[i]))!=missing.end())
                     labels[i]+=tr(L"  ·  缺少",L"  ·  未取得",L"  ·  Missing");
         }
-        int n = names.size() == 1 ? 0 : menu(id,labels);
+        const auto& choices=get(doctor,"weight_choices");
+        if (!uv && isHybrid() && choices.is_array()) {
+            for (const auto& item:choices) {
+                const auto key=field(item,"name");
+                const bool core=field(item,"tag")==L"core32";
+                labels.push_back(key+(core?tr(L"  ·  32 帧",L"  ·  32 フレーム",L"  ·  32 frames"):
+                    tr(L"  ·  精简",L"  ·  軽量",L"  ·  Compact"))+
+                    (get(item,"installed")==true?Text(L"   ✓"):L"   "+amount(get(item,"size"))));
+            }
+        }
+        int n = labels.size() == 1 ? 0 : menu(id,labels);
         if (n < 0) return;
+        if (size_t(n)>=names.size()) return optionalWeight(choices.at(size_t(n)-names.size()));
         Text family = uv ? L"tools" : L"resources";
         auto key = names[n];
         run(name(id), [c=cli,family,key] {return c.call({family,L"plan",key});},

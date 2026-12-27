@@ -950,6 +950,14 @@ class ServerWindowView(FramelessMainWindow):
             actions.addWidget(button)
         group.addLayout(actions)
         self.weight_buttons = {}
+        self.bank_row = QWidget()
+        row = QHBoxLayout(self.bank_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.bank_combo = ComboBox()
+        self.bank_apply = self._caption(PushButton("准备权重"))
+        row.addWidget(self.bank_combo, 1)
+        row.addWidget(self.bank_apply)
+        self.bank_row.hide()
         if self.launcher:
             for name in ("hubert_base.pt", "content_vec_500.onnx", "rmvpe.onnx", "rmvpe.pt",
                          "rvc-upstream-hubert-base/config.json",
@@ -960,6 +968,7 @@ class ServerWindowView(FramelessMainWindow):
                 button.hide()
                 self.weight_buttons[name] = button
                 group.addWidget(button)
+        group.addWidget(self.bank_row)
         group.addWidget(label("只在点击后下载。Python 归档仅缓存，不替换正在运行的解释器。", "muted", wrap=True))
         self.uv_note = label("仅从 wheel 安装依赖时需要。", "muted", wrap=True)
         group.addWidget(self.uv_note)

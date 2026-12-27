@@ -433,7 +433,8 @@ class ModelLibrary:
         if (params.get("voiceChangerType") != "RVC" or model.samplingRate not in (32000, 40000, 48000)
                 or model.embChannels != 768 or model.embOutputLayer != 12
                 or model.useFinalProj or (not model.isONNX and not getattr(model, "can_prepare_stream", False))
-                or (model.isONNX and (model.precision != "fp32" or not model.f0 or model.samplingRate != 48000))):
+                or (model.isONNX and (model.precision != "fp32" or not model.f0
+                                      or model.samplingRate not in (40000, 48000)))):
             return params
         from voice_changer.RVC.onnx_tools import convert_onnx, inspect_onnx
         from voice_changer.RVC.stream_graph import prepare_stream_graph
@@ -445,7 +446,7 @@ class ModelLibrary:
                 graph = Path(temp) / "export.onnx"
                 convert_onnx(source, graph, "fp32")
             try:
-                if model.f0 and model.samplingRate == 48000:
+                if model.f0 and model.samplingRate in (40000, 48000):
                     prepare_stream_graph(graph, destination)
                 else:
                     graph.rename(destination)
@@ -458,6 +459,8 @@ class ModelLibrary:
             require(0 < safe_stat(destination).st_size <= SIZES["model"], "invalid_onnx")
             inspect_onnx(destination, hybrid=True)
             params["hybridFile"] = destination.name
+            if model.f0 and model.samplingRate == 40000:
+                params["hybridGrid"] = 1
         return params
 
     def commit(self, upload, data):

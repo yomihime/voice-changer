@@ -312,13 +312,16 @@ bool checkPreferences(App& app) {
         app.loadPreferences(existing);
         app.inference.warmCpu=app.inference.warmCuda=app.inference.metrics=true;
         app.inference.warmAll=app.inference.graph=app.inference.pitchBatch=true;
+        app.inference.cacheFast=true;
+        app.inference.cacheVramSeconds=120;
         app.inference.slots=L"3,3";
         if (app.preparePolicy(launch) || read(app.prefs)!=existing) return false;
         app.page=Panel;
         app.inference.slots=L"3, 4";
         if (!app.preparePolicy(launch)) return false;
         existing["hybridPolicy"]={{"policy","333"},{"metrics",true},{"warmCpu",true},{"warmAll",true},
-                                  {"warmCuda",true},{"graph",true},{"pitchBatch",true},{"warmSlots","3,4"}};
+                                  {"warmCuda",true},{"graph",true},{"pitchBatch",true},{"warmSlots","3,4"},
+                                  {"cacheFast",true},{"cacheVramSeconds",120}};
         app.inference={};
         app.loadPreferences(read(app.prefs));
         if (app.inference.settings()!=existing["hybridPolicy"] || app.inference.slots!=L"3,4") return false;
@@ -525,7 +528,7 @@ bool checkVariants(App& app,HDC dc) {
     app.action(CachePage);
     app.layout({dc,96,2,{false}},900,600);
     if (!app.cachePage || app.buttons.count(WarmCpu) || !app.buttons.at(CachePredict).enabled) return false;
-    if (!app.buttons.at(CacheTime).enabled || app.buttons.at(CacheSize).enabled) return false;
+    if (!app.buttons.at(CacheTime).enabled || app.buttons.at(CacheSize).enabled || app.buttons.count(CacheFast)) return false;
     app.action(CacheDisk); app.action(CacheRam); app.action(CachePredict);
     app.inference.cacheRamMiB=8192;
     app.inference.cacheVramSeconds=120;
@@ -536,7 +539,8 @@ bool checkVariants(App& app,HDC dc) {
     app.packagePolicy().apply(variables);
     for (auto key:{L"VC_HYBRID_RTX_DISK=0",L"VC_HYBRID_RTX_RAM=1",L"VC_HYBRID_RTX_VRAM=keep",L"VC_HYBRID_PREDICT=0"})
         if (std::count(variables.begin(),variables.end(),key)!=1) return false;
-    if (app.inference.settings()["cacheVram"]!="keep") return false;
+    if (app.inference.settings()["cacheVram"]!="keep" ||
+        std::count(variables.begin(),variables.end(),L"VC_HYBRID_RTX_VRAM_SECONDS=120")) return false;
     app.action(CacheOff);
     app.layout({dc,96,2,{false}},900,600);
     if (app.buttons.at(CachePredict).enabled || app.buttons.at(CacheTime).enabled || !app.buttons.at(CacheSize).enabled) return false;
@@ -580,7 +584,29 @@ bool checkVariants(App& app,HDC dc) {
     variables.clear();
     app.packagePolicy().apply(variables);
     if (variables.empty() || variables.front()!=L"VC_HYBRID_RUNTIMES=rtx") return false;
+    engine["hybrid_preset_cache"]=true;
+    app.layout({dc,96,2,{false}},900,600);
+    app.action(CachePage);
+    app.layout({dc,96,2,{false}},900,600);
+    if (app.buttons.count(CacheFast)) return false;
+    engine["hybrid_rtx_fast"]=true;
+    app.layout({dc,96,2,{false}},900,600);
+    if (!app.buttons.at(CacheFast).enabled || app.inference.settings().contains("cacheFast")) return false;
+    app.action(CacheFast);
+    app.packagePolicy().apply(variables);
+    if (app.inference.settings()["cacheFast"]!=true ||
+        std::count(variables.begin(),variables.end(),L"VC_HYBRID_RTX_FAST=1")!=1) return false;
+    app.action(CacheDisk);
+    app.layout({dc,96,2,{false}},900,600);
+    app.action(CacheFast);
+    app.packagePolicy().apply(variables);
+    if (app.buttons.at(CacheFast).enabled || !app.inference.cacheFast ||
+        std::count(variables.begin(),variables.end(),L"VC_HYBRID_RTX_FAST=1")) return false;
+    app.action(CacheDisk);
+    app.action(CachePage);
     engine=priorEngine;
+    app.layout({dc,96,2,{false}},900,600);
+    if (app.packagePolicy().cacheFast) return false;
     app.action(CudaGraph);
     if (app.packagePolicy().launchable()) return false;
     app.action(CudaGraph);
@@ -605,7 +631,7 @@ bool checkVariants(App& app,HDC dc) {
 bool checkSharing(App& app,HDC dc) {
     Args vars{L"vc_hybrid_parallel=streams",L"VC_HYBRID_PROFILE=cuda-vec",L"VC_HYBRID_WARM_SLOTS=99",
               L"VC_HYBRID_POLICY=111",L"VC_HYBRID_METRICS=1",L"VC_HYBRID_WARM_PROFILES=cuda-all",
-              L"VC_HYBRID_ACCEL=graph",L"VC_HYBRID_RUNTIMES=ov",L"vc_hybrid_pitch_batch=1",L"X=1"};
+              L"VC_HYBRID_ACCEL=graph",L"VC_HYBRID_RUNTIMES=ov",L"vc_hybrid_pitch_batch=1",L"vc_hybrid_rtx_fast=1",L"X=1"};
     HybridLaunch launch;
     launch.apply(vars);
     if (vars!=Args{L"X=1",L"VC_HYBRID_POLICY=333",L"VC_HYBRID_METRICS=0",L"VC_HYBRID_ACCEL=off"}) return false;
@@ -1153,8 +1179,12 @@ int exercise(App& app, const fs::path& output) {
         auto savedEngine=app.engines[1];
         app.engines[1].update({{"hybrid_variant","rtx-only"},{"hybrid_rtx_only",true},{"hybrid_torch",false},
                                {"hybrid_ort",false},{"hybrid_ov",false},{"hybrid_pitch_batch",false}});
-        if (!render(L"cache-standalone",900,600,policyRender) || !app.buttons.count(CacheTime) ||
+        app.engines[1]["hybrid_rtx_fast"]=true;
+        if (!render(L"cache-standalone",900,600,policyRender) || !app.buttons.count(CacheTime) || !app.buttons.count(CacheFast) ||
             !app.buttons.count(CachePredict) || !app.buttons.count(CacheDisk) || !app.buttons.count(CacheSize)) return 124;
+        app.inference.cacheDisk=false;
+        if (!render(L"cache-disabled",900,600,policyRender) || app.buttons.at(CacheFast).enabled) return 124;
+        app.inference.cacheDisk=true;
         app.engines[1]=savedEngine;
         app.cachePage=app.inference.cacheRam=false;
         app.engines[1].erase("hybrid_preset_cache");

@@ -43,6 +43,14 @@ def supports_cpu_policy(plugin):
     return _feature(plugin, "cpu_policy")
 
 
+def supports_front_bank(plugin):
+    return _feature(plugin, "front_bank") and all((plugin / name).is_file() for name in offline.HYBRID_BANK_FILES)
+
+
+def supports_rtx_fast(plugin):
+    return _feature(plugin, "rtx_fast")
+
+
 def _feature(plugin, key):
     """Older engines do not advertise these optional controls."""
     path = plugin / "hybrid/worker.json"

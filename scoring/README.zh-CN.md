@@ -78,7 +78,7 @@ python3 -m venv .venv
 
 **已有参考变声。** 用你认可的高质量设置转换同一个 `dry.wav`，保存 48 kHz 单声道结果。运行 `.\Score.bat dry.wav target.wav candidate.wav`，让工具自动对齐。无需安装额外依赖。
 
-**用套件生成。** 需要可信的 48 kHz、带 F0 的 RVC v2 推理模型 `model.pth`。在套件目录新建 `pretrain`，把下列两份原始权重放进去。已有相同文件可复用。脚本会核对 SHA-256，不会自动下载。权重和音色模型需自行准备并遵守其使用条款。
+**用套件生成。** 需要可信的 40 或 48 kHz、带 F0 的 RVC v2 推理模型 `model.pth`。在套件目录新建 `pretrain`，把下列两份原始权重放进去。已有相同文件可复用。脚本会核对 SHA-256，不会自动下载。权重和音色模型需自行准备并遵守其使用条款。
 
 示例把文件放在套件目录下。可将命令中的模型名换成自己的文件名，路径含空格时请加双引号。
 
@@ -110,7 +110,7 @@ scoring/
 .\Score.bat dry.wav target.wav candidate.wav --aligned-target --output reference.json
 ```
 
-生成器用前 30 秒整段 FP32 推理，固定说话人 0、原调、无索引，直接输出 48 kHz 单声道浮点 WAV。比较时待测端也请使用同一模型并关闭索引。`--aligned-target` 只用于这种已对齐的参考，待测结果仍会自动对齐。
+生成器用前 30 秒整段 FP32 推理，固定说话人 0、原调、无索引，直接输出 48 kHz 单声道浮点 WAV。比较时待测端也请使用同一模型并关闭索引。`--aligned-target` 只用于这种已对齐的参考，待测结果仍会自动对齐。40 kHz 模型先在原采样率下去掉首尾各一秒的上下文，再按 6∶5 重采样至 48 kHz。
 
 `auto` 优先 CUDA，其他情况用 CPU。可指定 `--device cpu` 或 `--device cuda`。GPU 需匹配的 PyTorch 和 torchaudio 构建。同一块显卡重复生成也可能有细微差异，CPU 和 GPU 之间的差异可能更大。**每组比较只生成一次，保留这份 target.wav 和哈希**。如需换模型或原声，另建一组文件。已有输出不会被覆盖。
 

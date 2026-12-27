@@ -271,6 +271,7 @@ class ServerWindow(ServerWindowView):
         self.apply_language(index)
         if self.launcher and self._components_state:
             self._list_packages()
+            self._show_banks(self._components_state)
         if self.preview:
             self._preview_log()
         else:
@@ -357,6 +358,7 @@ class ServerWindow(ServerWindowView):
                 self.engine_combo.setCurrentIndex(self.engine_combo.count() - 1)
         self.engine_combo.blockSignals(False)
         self._show_profiles(state)
+        self._show_banks(state)
         self.active_version.setText(Message("{0}", version) if version else "未安装")
         self.runtime_label.setText(RUNTIME_LABELS.get(state.get("runtime_mode"), "当前运行环境"))
         self.active_runtime.setText(state.get("runtime_id", ""))
@@ -548,6 +550,7 @@ class ServerWindow(ServerWindowView):
         self.uv_button.clicked.connect(lambda: self._download_tool("uv"))
         self.python_button.clicked.connect(lambda: self._download_tool("python"))
         self.cancel_download.clicked.connect(self._cancel_download)
+        self.bank_apply.clicked.connect(self._prepare_bank)
         for name, button in self.weight_buttons.items():
             button.clicked.connect(lambda _=False, key=name: self._download_tool(key))
 
@@ -584,7 +587,9 @@ class ServerWindow(ServerWindowView):
     def _show_progress(self):
         if self._transfer:
             current, total = self._transfer.progress
-            if total:
+            if total == 100:
+                self._progress_note.setText(Message("正在准备精简权重 · {0}%", current))
+            elif total:
                 self._progress_note.setText(f"{current / total:.0%}   ·   {current / 1e6:.1f} / {total / 1e6:.1f} MB")
 
     def _finish_download(self):
@@ -622,6 +627,52 @@ class ServerWindow(ServerWindowView):
             self._request_refresh()
 
         self._submit(run, complete, operation="download")
+
+    def _show_banks(self, state):
+        if not hasattr(self, "bank_combo"):
+            return
+        combo = self.bank_combo
+        combo.clear()
+        for item in state.get("weight_choices", ()):
+            if item["installed"] or item["invalid"] or item["needs_base"]:
+                continue
+            name = item["name"]
+            if item["can_generate"]:
+                combo.addItem(self.translated(Message("从完整版生成 {0}", name)), userData=(name, "generate"))
+            combo.addItem(self.translated(Message("导入 {0}", name)), userData=(name, "import"))
+            if item["downloadable"]:
+                combo.addItem(self.translated(Message("下载精简版 {0}", name)), userData=(name, "download"))
+        self.bank_row.setVisible(combo.count() > 0)
+
+    def _prepare_bank(self):
+        if self.preview or self._operation or not self.bank_apply.isEnabled() or not self.bank_combo.count():
+            return
+        name, mode = self.bank_combo.currentData()
+        archive = None
+        if mode == "import":
+            path, _ = QFileDialog.getOpenFileName(self, name, str(self.root), "Hybrid (*.pth)")
+            if not path:
+                return
+            archive = Path(path)
+        if mode == "download" and self._network is None:
+            return
+        detail = ("在本机使用 CPU 生成，可能需要几分钟。保留完整版，在 Client 的推理设置中选择。"
+                  if mode == "generate" else "请仅使用可信的 Hybrid 精简权重。安装后在 Client 的推理设置中选择。")
+        if not self._confirm(self.bank_combo.currentText(), detail, "准备权重", self.bank_apply):
+            return
+        module = launcher_module("hybrid_weights")
+        network = self._network
+
+        def prepare(transfer):
+            return module.install(self._network_dir, name, generate=mode == "generate", archive=archive,
+                                  online=mode == "download", network=network, transfer=transfer)
+
+        def done(_):
+            self.uv_note.setText(Message("{0} 已就绪", name))
+            self._scan()
+
+        self.uv_note.setText(Message("正在准备精简权重 · {0}%", 0))
+        self._run_transfer(prepare, done)
 
     def _download_tool(self, name):
         if self.preview or self._operation or not self.uv_button.isEnabled() or self._network is None:
@@ -1484,6 +1535,7 @@ class ServerWindow(ServerWindowView):
                     self.bind_text(button.setText, Message(caption, display, size))
             for button in (self.uv_button, self.python_button, *self.weight_buttons.values()):
                 button.setEnabled(can_check and not self._scanning and self._network is not None)
+            self.bank_row.setEnabled(can_check and not self._scanning)
             for option in (*self.source_combos.values(), self.proxy_url):
                 option.setEnabled(self._operation != "download")
         if self.launcher:

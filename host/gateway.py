@@ -14,7 +14,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from .pcm import Stream, relay
-from .sessions import AudioSession, MODEL_TIMEOUT, SharedSessions, error, inference_load
+from .sessions import AudioSession, MODEL_TIMEOUT, SharedSessions, WEIGHT_PAIR, error, inference_load
 
 
 HOP = {
@@ -40,6 +40,7 @@ MODEL_ROUTE = b"/_vcc/models"
 COVER_ROUTE = re.compile(r"/api/v1/cover/(0|[1-9][0-9]?|[1-4][0-9]{2})")
 MAX_COVER = 4 * 1024 * 1024
 SESSION_WRITES["/api/v1/session/models"] = MODEL_ROUTE
+SESSION_WRITES["/api/v1/session/live_profile"] = b"/_vcc/live_profile"
 
 
 async def remote_info(response, device):
@@ -163,6 +164,8 @@ class Gateway:
             route = SESSION_WRITES[path]
             if not session.owns(headers):
                 response = error("session_expired", 409)
+            elif route == b"/_vcc/live_profile" and (remote or not self.hybrid):
+                response = error("unsupported_profile", 403)
             elif session.lane is not None and route in (MODEL_ROUTE, b"/update_model_info"):
                 response = error("shared_read_only", 409)
             elif route == b"/test" and session.transport == "pcm-v1":
@@ -236,7 +239,8 @@ class Gateway:
             route = (r"(?:cuda-all(?:-[edfg])?|mix-g(?P<card>[0-9]|1[0-5])[ae]-"
                      r"g(?P=card)[afg]-g(?P=card)[ad](?:-q[aedfg])?)")
             if len(hints) != 1 or not re.fullmatch(
-                    r"[0-9]{1,3}:[a-f0-9]{32}:" + route + r":[0-9]{1,3}:[0-9]{1,6}:[0-9]{1,5}", hints[0]):
+                    r"[0-9]{1,3}:[a-f0-9]{32}:" + route + r":[0-9]{1,3}:[0-9]{1,6}:[0-9]{1,5}"
+                    + r"(?:@" + WEIGHT_PAIR.pattern + r")?", hints[0]):
                 return error("invalid_setting", 400)
             if session.busy or self.shared.lanes:
                 return error("session_busy", 409)
@@ -311,10 +315,11 @@ class Gateway:
                 return error("instance_mismatch", 409)
             profiles = request.headers.getlist("x-vcc-profile")
             runtimes = request.headers.getlist("x-vcc-runtime")
-            if "x-vcc-mode" in request.headers or "x-vcc-slot" in request.headers or profiles or runtimes:
+            weights = request.headers.getlist("x-vcc-weights")
+            if "x-vcc-mode" in request.headers or "x-vcc-slot" in request.headers or profiles or runtimes or weights:
                 if request.headers.getlist("x-vcc-mode") != ["shared-v1"]:
                     return error("unsupported_session_mode", 400)
-                if len(profiles) > 1 or len(runtimes) > 1:
+                if len(profiles) > 1 or len(runtimes) > 1 or len(weights) > 1:
                     return error("shared_profile", 409)
                 slots = request.headers.getlist("x-vcc-slot")
                 if slots and (len(slots) != 1 or not 1 <= len(slots[0]) <= 3 or not slots[0].isascii()
@@ -322,7 +327,8 @@ class Gateway:
                     return error("invalid_slot", 400)
                 return await self.shared.acquire(int(slots[0]) if slots else None, remote="lan" in request.scope,
                                                  profile=profiles[0] if profiles else None,
-                                                 runtime=runtimes[0] if runtimes else None)
+                                                 runtime=runtimes[0] if runtimes else None,
+                                                 weights=weights[0] if weights else None)
             if self.shared.lanes:
                 return error("session_busy", 409)
             return self.session.acquire(remote="lan" in request.scope)
@@ -412,6 +418,8 @@ class Gateway:
                 # forward() removes client-supplied x-vcc-* headers. Bind
                 # staged files to this lease without disclosing its token.
                 headers.append((b"x-vcc-control", b"models"))
+            elif route == b"/_vcc/live_profile":
+                headers.append((b"x-vcc-control", b"live-profile"))
             elif url.path.startswith("/_vcc/"):
                 return await error("not_found", 404)(scope, request.receive, send)
         except (httpx.InvalidURL, UnicodeError):
@@ -457,22 +465,37 @@ class Gateway:
         except httpx.HTTPError:
             return await error("worker_transport", 502)(scope, request.receive, send)
         try:
+            if (url.path == "/update_settings" and response.is_success and self.hybrid
+                    and session is self.session and endpoint is self.worker.endpoint):
+                self.worker.refresh_status.set()
             remote_catalog = None
             if "lan" in scope and url.path in ("/info", "/update_settings"):
                 try:
                     remote_catalog = await remote_info(response, scope["lan"]["server_device_control"])
                 except (ValueError, TypeError, RecursionError, httpx.HTTPError):
                     return await error("invalid_catalog_response", 502)(scope, request.receive, send)
-            # A reset can happen between the response headers and the
-            # final PCM bytes. Buffer only the bounded audio response.
-            audio = None
-            if url.path == "/test":
-                audio = bytearray()
+            # Hold audio until the binding check and live acknowledgements
+            # until the exclusive model status has caught up with the Worker.
+            live = (url.path == "/_vcc/live_profile" and response.is_success
+                    and session is self.session and self.hybrid)
+            buffered = None
+            if url.path == "/test" or live:
+                buffered = bytearray()
+                limit = 4096 if live else 655360
                 try:
                     async for chunk in response.aiter_raw():
-                        if len(audio) + len(chunk) > 655360:
-                            return await error("invalid_audio_response", 502)(scope, request.receive, send)
-                        audio.extend(chunk)
+                        if len(buffered) + len(chunk) > limit:
+                            raise ValueError("oversized response")
+                        buffered.extend(chunk)
+                    if live and self.worker.endpoint is endpoint:
+                        ack = json.loads(buffered)
+                        if not isinstance(ack, dict):
+                            raise ValueError("invalid acknowledgement")
+                        if ack.get("state") == "ok":
+                            await self.worker.refresh_after_commit(ack.get("slot"))
+                except (ValueError, RecursionError):
+                    kind = "invalid_profile_response" if live else "invalid_audio_response"
+                    return await error(kind, 502)(scope, request.receive, send)
                 except httpx.HTTPError:
                     return await error("worker_transport", 502)(scope, request.receive, send)
             if self.worker.endpoint is not endpoint:
@@ -492,8 +515,8 @@ class Gateway:
                 session.legacy_http = True
             await send({"type": "http.response.start", "status": response.status_code,
                         "headers": forward(response.headers.raw)})
-            if audio is not None:
-                return await send({"type": "http.response.body", "body": bytes(audio)})
+            if buffered is not None:
+                return await send({"type": "http.response.body", "body": bytes(buffered)})
             async for chunk in response.aiter_raw():
                 await send({"type": "http.response.body", "body": chunk, "more_body": True})
             await send({"type": "http.response.body", "body": b""})

@@ -78,7 +78,7 @@ Freeze one conversion of the same dry file to the same destination voice for all
 
 **Using an existing converter.** Convert the exact same `dry.wav` with your preferred high-quality settings and save the mono 48 kHz result. Run `.\Score.bat dry.wav target.wav candidate.wav` for automatic alignment. No extra dependencies are needed.
 
-**Using this kit.** Supply a trusted 48 kHz RVC v2 inference checkpoint with F0, named `model.pth`. Create a `pretrain` folder inside the kit and place these two original files there. Reuse matching files if available. The script checks SHA-256 and never downloads weights. Obtain models and weights separately under their respective terms.
+**Using this kit.** Supply a trusted 40 or 48 kHz RVC v2 inference checkpoint with F0, named `model.pth`. Create a `pretrain` folder inside the kit and place these two original files there. Reuse matching files if available. The script checks SHA-256 and never downloads weights. Obtain models and weights separately under their respective terms.
 
 The example uses files in the kit folder. Substitute your own checkpoint name and quote paths containing spaces.
 
@@ -110,7 +110,7 @@ To render from the command line instead, run these two commands after installati
 .\Score.bat dry.wav target.wav candidate.wav --aligned-target --output reference.json
 ```
 
-The renderer processes the first 30 seconds in one FP32 pass and writes mono 48 kHz float WAV. Use the same model, speaker 0, zero pitch shift and no index for the candidate. Use `--aligned-target` only for a sample-aligned reference like this one. The candidate is still aligned automatically.
+The renderer processes the first 30 seconds in one FP32 pass and writes mono 48 kHz float WAV. Use the same model, speaker 0, zero pitch shift and no index for the candidate. Use `--aligned-target` only for a sample-aligned reference like this one. The candidate is still aligned automatically. For a 40 kHz model, the renderer removes one second of context at each end at the native rate, then resamples to 48 kHz at a 6:5 ratio.
 
 `auto` selects CUDA if available and CPU otherwise. You can request `--device cpu` or `--device cuda`. GPU rendering requires matching PyTorch and torchaudio builds. Even the same GPU can give slightly different samples on a repeat run. CPU and GPU renders may differ more. **Keep one target.wav and its hash for every comparison group.** Start a new group when changing the dry recording or model. Existing files are never overwritten.
 

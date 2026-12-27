@@ -328,10 +328,14 @@ class LanTest(unittest.IsolatedAsyncioTestCase):
         for text in (b"key=volumeMode&val=sqrt", b"key=rmvpeThreshold&val=0.03",
                      b"key=indexScope&val=short", b"key=indexScope&val=full",
                      b"key=hybridProfile&val=torch:cuda-all-e", b"key=hybridRuntime&val=auto",
+                     b"key=hybridProfile&val=cuda-all@full.core32", b"key=hybridRuntime&val=ov@v384.w256",
                      b"key=modelSlotIndex&val=ov:cpu:1"):
             self.assertTrue(allowed_setting(text, False, hybrid=True))
             self.assertFalse(allowed_setting(text, False))
         for text in (b"key=hybridProfile&val=bad:cpu", b"key=hybridRuntime&val=untrusted",
+                     b"key=hybridWindow&val=auto:cpu:75:144000:4080@full.full",
+                     b"key=hybridRuntime&val=ov@v384.w256@full.full", b"key=tran&val=0@full.full",
+                     b"key=hybridProfile&val=cpu@../rmvpe.pt", b"key=modelSlotIndex&val=ov:cpu:1@full.full",
                      b"key=indexScope&val=bad",
                      b"key=volumeMode&val=invalid", b"key=rmvpeThreshold&val=nan", b"key=rmvpeThreshold&val=1.1"):
             self.assertFalse(allowed_setting(text, False, hybrid=True))
@@ -472,6 +476,14 @@ class TlsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await client.post(acquire, json={}, headers=identity)).status_code, 400)
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as local:
             control = {"x-vcc-instance": instance}
+            # The mixed route above is exclusive. Allow the independent telemetry
+            # poller to report the final CPU route before configuring its pool.
+            for _ in range(60):
+                info = (await local.get("/api/v1/status")).raise_for_status().json()
+                if info["audio_session"].get("shared_capacity"):
+                    break
+                await asyncio.sleep(.05)
+            self.assertGreater(info["audio_session"].get("shared_capacity", 0), 0)
             (await local.post("/api/v1/shared/config/2/1", headers=control)).raise_for_status()
             blocked = await client.post(acquire, json={}, headers={**identity, "x-vcc-profile": "cuda-vec"})
             self.assertEqual(blocked.json()["error"]["code"], "shared_profile")

@@ -308,10 +308,20 @@ class DesktopEntryTest(unittest.TestCase):
         self.assertFalse(list((self.root / "dist").rglob("*.zip")))
 
     def make_tools(self):
-        node = ROOT / ".runtime/node-v24.20.0-win-x64/node.exe"
+        # Match desktop.ps1 after a cleanup or on a fresh checkout.
+        version = json.loads((ROOT / "scripts/runtime-versions.json").read_bytes())["node"]["version"]
+        folder = Path(".runtime") / f"node-{version}-win-x64"
+        node = ROOT / folder / "node.exe"
         if not node.is_file():
-            self.skipTest("Local Node 24 toolchain unavailable")
-        tools = self.root / ".runtime/node-v24.20.0-win-x64"
+            system = shutil.which("node.exe")
+            if not system:
+                self.skipTest("Node 24.20 or later (24.x) unavailable")
+            major, minor, *_ = subprocess.check_output(
+                [system, "--version"], text=True, timeout=5).strip().removeprefix("v").split(".")
+            if major != "24" or int(minor) < 20:
+                self.skipTest("Node 24.20 or later (24.x) unavailable")
+            node = Path(system)
+        tools = self.root / folder
         tools.mkdir(parents=True)
         shutil.copyfile(node, tools / "node.exe")
         (tools / "cargo.exe").touch()

@@ -117,6 +117,7 @@ class PackageTests(unittest.TestCase):
                          "scripts/lan_control.py", "host/lan_admin.py"):
                 self.assertIn(name, package.namelist())
             self.assertIn("scripts/hybrid_profiles.py", package.namelist())
+            self.assertIn("scripts/hybrid_weights.py", package.namelist())
             self.assertIn("scripts/windows-hybrid-wheels.json", package.namelist())
             self.assertEqual(package.read("scripts/windows-hybrid-cuda.lock"),
                              (builder.ROOT / offline.HYBRID_CUDA_LOCK).read_bytes())
@@ -161,7 +162,10 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(set(source.files), {*builder.LICENSES, *offline.HYBRID_FILES, offline.HYBRID_LOCK})
             self.assertFalse(any(n.startswith(("third_party/", "runtime/", "wheels/")) or
                                  n.endswith((".pt", ".onnx", ".wav", ".pyc")) for n in source.files))
-            self.assertEqual(json.loads(source.archive.read("payload/hybrid/worker.json"))["engine_id"], "rvc-hybrid")
+            worker = json.loads(source.archive.read("payload/hybrid/worker.json"))
+            self.assertEqual(worker["engine_id"], "rvc-hybrid")
+            self.assertIs(worker["front_bank"], True)
+            self.assertFalse(any(n.endswith(".pth") for n in source.files))
         with self.assertRaisesRegex(ValueError, "Missing"):
             offline.plan(self.root, output / builder.HYBRID, root=output)
 

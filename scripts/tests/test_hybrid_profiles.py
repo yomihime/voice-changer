@@ -70,6 +70,42 @@ class ProfileTests(unittest.TestCase):
                 with patch.dict(os.environ, {key: val}), self.assertRaises(ValueError):
                     vcctl._env(self.data, self.plugin)
 
+    def test_fast_cache_requires_opt_in_disk_and_standalone_worker_support(self):
+        worker = self.plugin / "hybrid"
+        worker.mkdir()
+        for name in ("policy.py", "precision.py", "prepare.py"):
+            (worker / name).touch()
+        self.receipt(profile="rtx-only", version="1.20.0-alpha.1")
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        path = self.data / ".runtime/server-gui/settings.json"
+        path.parent.mkdir(parents=True)
+        flag = "VC_HYBRID_RTX_FAST"
+
+        def launch(**prefs):
+            path.write_text(json.dumps(dict(hybridPolicy=dict(policy="333", graph=True, **prefs))))
+            return vcctl._env(self.data, self.plugin)
+
+        self.assertNotIn(flag, launch(cacheFast=True))
+        (worker / "worker.json").write_text(json.dumps({"rtx_fast": True}))
+        self.assertNotIn(flag, launch())
+        self.assertNotIn(flag, launch(cacheFast="true"))
+        self.assertNotIn(flag, launch(cacheFast=True, cacheDisk=False))
+        for delay in (5, 3600):
+            env = launch(cacheFast=True, cacheVramSeconds=delay)
+            self.assertEqual(env[flag], "1")
+            self.assertEqual(env["VC_HYBRID_RTX_VRAM_SECONDS"], str(delay))
+        self.assertNotIn(flag, vcctl._env(self.data, self.plugin, checking=True))
+        for override in ("0", "true", "2"):
+            with patch.dict(os.environ, {flag: override}):
+                self.assertNotIn(flag, launch(cacheFast=True))
+        with patch.dict(os.environ, {flag: "1"}):
+            self.assertEqual(launch()[flag], "1")
+            with patch.dict(os.environ, VC_HYBRID_RTX_DISK="0"):
+                self.assertNotIn(flag, launch())
+            self.receipt(profile="torch-rtx-all", version="1.19.0-rc.1")
+            with patch.object(offline, "worker_python", return_value=self.data / "python.exe"):
+                self.assertNotIn(flag, launch(cacheFast=True))
+
     def test_rtx_caches_are_independent_and_local_to_the_selected_engine(self):
         (self.plugin / "hybrid").mkdir()
         (self.plugin / "hybrid/policy.py").touch()
@@ -378,13 +414,16 @@ class ProfileTests(unittest.TestCase):
             vcctl._env(self.data, self.plugin)
 
     def test_background_start_preserves_named_controls_only(self):
-        with patch.dict(os.environ, VC_HYBRID_POLICY="111", VC_HYBRID_ACCEL="off", VC_HYBRID_SLOT="3"), \
+        with patch.dict(os.environ, VC_HYBRID_POLICY="111", VC_HYBRID_ACCEL="off", VC_HYBRID_SLOT="3",
+                        VC_HYBRID_RTX_FAST="1", VC_HYBRID_RTX_VRAM_SECONDS="60"), \
              patch.object(vcctl.subprocess, "Popen") as start, \
              patch.object(vcctl, "_wait", return_value={"worker": {"state": "ready"}}):
             vcctl._start(self.data, 18888)
             env = start.call_args.kwargs["env"]
         self.assertEqual(env["VC_HYBRID_POLICY"], "111")
         self.assertEqual(env["VC_HYBRID_ACCEL"], "off")
+        self.assertEqual(env["VC_HYBRID_RTX_FAST"], "1")
+        self.assertEqual(env["VC_HYBRID_RTX_VRAM_SECONDS"], "60")
         self.assertNotIn("VC_HYBRID_SLOT", env)
 
     def test_local_scans_suggest_hybrid_unless_an_engine_is_selected(self):

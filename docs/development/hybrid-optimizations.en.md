@@ -14,6 +14,14 @@ At 48 kHz, a 200 ms block contains 9,600 samples. Adding an 85 ms crossfade and 
 
 For D, this reduces decoder work from 23.49 to 21.47 GMAC, saving 4.19% across the pipeline. On an i7-12700K running OpenVINO CPU, removing unused history reduced G's P95 processing time for 320 ms packets from **314.29 to 213.21 ms**. At 200 ms, P95 still reached 202.70 ms. Leave room for other applications.
 
+### How much can a 40 kHz decoder skip?
+
+A standard 40 kHz RVC v2 voice with F0 generates 400 samples every 10 ms. The four stages upsample by 10, 10, 2 and 2. They skip the first 100, 1,600, 3,400 and 6,800 positions on their respective grids. Pitch and phase retain their full history. If the graph cannot guarantee enough context for resampling, level matching and crossfades, the decoder keeps the original length.
+
+On TensorRT-RTX at quality E with 200 ms blocks and 3 s of history, decoder work per full refresh fell from **148.89 to 24.94 GMAC**. The total fell from **173.32 to 49.37 GMAC**. G starts with a short window, so fewer operations can leave processing time almost unchanged.
+
+OpenVINO pads the first two 16-tap kernels on the right, splits them into ten phases and combines adjacent inputs in a matrix multiplication. The output still starts at offset 3. CPU preset G can also apply INT8 quantization, which may slightly change the timbre.
+
 ## Why cached HuBERT outputs go stale
 
 Bidirectional attention changes past features when new speech enters the window. With three seconds of history, we aligned adjacent windows in time and compared the center of the overlap. The median relative L2 difference rose from 8.16% at layer 1 to 20.19% at layer 12. This measures feature drift, not perceived quality loss.

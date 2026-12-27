@@ -148,7 +148,8 @@ inline Text taskStage(const Popup& p,const Text& key) {
     if (key==L"index") return p.local(L"查询软件源",L"配布元を確認中",L"Looking up packages");
     if (key==L"retry") return p.local(L"重试下载",L"再試行中",L"Retrying");
     if (key==L"download") return p.local(L"正在下载",L"ダウンロード中",L"Downloading");
-    if (key==L"verified") return p.local(L"依赖校验通过",L"検証済み",L"Package verified");
+    if (key==L"generate") return p.local(L"正在本机生成",L"この PC で作成中",L"Generating locally");
+    if (key==L"verified") return p.local(L"校验通过",L"検証済み",L"Verified");
     if (key==L"assemble") return p.local(L"组装离线包",L"ZIP を作成中",L"Building offline ZIP");
     if (key==L"uv") return p.local(L"安装依赖",L"依存関係を導入中",L"Installing dependencies");
     if (key==L"probe") return p.local(L"检查引擎",L"エンジンを確認中",L"Checking engine");
@@ -164,7 +165,9 @@ inline void showSnapshot(Popup& p,const Json& snap) {
     p.fraction=total>0?std::clamp(current/total,0.,1.):-1;
     auto age=(GetTickCount64()-p.started)/1000;
     wchar_t amount[96]{};
-    if (total>0)
+    if (total==100 && (get(snap,"stage")=="generate" || get(snap,"stage")=="verified"))
+        swprintf_s(amount,L"%d%%    ·    %02llu:%02llu",int(current),age/60,age%60);
+    else if (total>0)
         swprintf_s(amount,L"%.1f / %.1f MiB    %d%%    ·    %02llu:%02llu",
                    current/1048576.,total/1048576.,int(p.fraction*100),age/60,age%60);
     else swprintf_s(amount,L"%02llu:%02llu",age/60,age%60);
@@ -205,7 +208,7 @@ inline void App::trackTask(int actionId,const Text& titleText,bool continueNext)
         p.done=true;
         p.error=!failure.empty();
         if (!p.error && continueNext) return p.finish(1);
-        p.stage=p.error?(failure==L"CANCELLED"?tr(L"下载已取消",L"中止しました",L"Cancelled"):
+        p.stage=p.error?(failure==L"CANCELLED"?tr(L"操作已取消",L"中止しました",L"Cancelled"):
             tr(L"操作失败",L"処理に失敗しました",L"Failed")):tr(L"已完成",L"完了",L"Completed");
         if (!p.error) p.fraction=1;
         p.summaryLine=p.error?failure.substr(0,failure.find_first_of(L"\r\n")):titleText;

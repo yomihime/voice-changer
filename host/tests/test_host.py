@@ -46,11 +46,60 @@ class WorkerShutdown(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(reading, 1)
         self.assertIsNone(worker.preparation)
 
+    async def test_live_slot_readback_cannot_use_a_sample_already_in_flight(self):
+        worker = Supervisor.__new__(Supervisor)
+        worker.endpoint = object()
+        worker.refresh_status = asyncio.Event()
+        worker._next_refresh = None
+        worker.telemetry = {"model": {"slot": 1}}
+        first, resume, second, finish = (asyncio.Event() for _ in range(4))
+
+        async def sample(probe, endpoint):
+            if not first.is_set():
+                first.set()
+                await resume.wait()
+            else:
+                second.set()
+                await finish.wait()
+                worker.telemetry = {"model": {"slot": 10}}
+
+        worker._sample = sample
+        worker.refresh_status.set()
+        poll = asyncio.create_task(worker._poll(worker.endpoint))
+        try:
+            await asyncio.wait_for(first.wait(), 2)
+            seen = asyncio.create_task(worker.refresh_after_commit(10))
+            await asyncio.wait_for(worker.refresh_status.wait(), 1)
+            resume.set()
+            await asyncio.wait_for(second.wait(), 1)
+            self.assertFalse(seen.done())
+            finish.set()
+            await seen
+            self.assertEqual(worker.telemetry["model"]["slot"], 10)
+        finally:
+            worker.endpoint = None
+            finish.set()
+            resume.set()
+            worker.refresh_status.set()
+            await asyncio.wait_for(poll, 1)
+
+    async def test_slow_status_refresh_keeps_original_telemetry_and_does_not_hang(self):
+        worker = Supervisor.__new__(Supervisor)
+        worker.refresh_status = asyncio.Event()
+        worker._next_refresh = None
+        worker.telemetry = {"model": {"slot": 1}}
+        await asyncio.wait_for(worker.refresh_after_commit(10), timeout=1)
+        self.assertTrue(worker.refresh_status.is_set())
+        self.assertEqual(worker.telemetry["model"]["slot"], 1)
+
     async def test_sample_finishes_during_shutdown(self):
         endpoint = object()
         worker = Supervisor.__new__(Supervisor)
         worker.endpoint = endpoint
         worker.error = "stopping"
+        worker.refresh_status = asyncio.Event()
+        worker.refresh_status.set()
+        worker._next_refresh = None
         started = asyncio.Event()
 
         async def sample(probe, active):
@@ -134,6 +183,84 @@ class SessionWriteTest(unittest.IsolatedAsyncioTestCase):
                 finally:
                     finish.set()
                 self.assertEqual((await pending).status_code, 409)
+
+    async def test_live_profile_is_leased_and_does_not_invalidate_pcm(self):
+        worker = SimpleNamespace(endpoint=SimpleNamespace(port=18900, headers=dict), config=SimpleNamespace(port=18888),
+                                 manifest={"engine_id": "rvc-hybrid"})
+        async with httpx.AsyncClient() as upstream:
+            gateway = Gateway(worker, upstream)
+            session = gateway.session
+            session.acquire()
+            session.transport = "pcm-v1"
+            binding = session.binding
+
+            async def forward(request, send, endpoint, url, headers, owner):
+                self.assertIs(owner, session)
+                self.assertEqual(url.path, "/_vcc/live_profile")
+                self.assertEqual(Headers(raw=headers).getlist("x-vcc-control"), ["live-profile"])
+                self.assertFalse(session.changing)
+                return await JSONResponse({})(request.scope, request.receive, send)
+
+            gateway.forward_request = forward
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway),
+                                         base_url="http://127.0.0.1:18888") as client:
+                route = "/api/v1/session/live_profile"
+                self.assertEqual((await client.post(route)).status_code, 409)
+                client.headers.update({"x-vcc-session": session.token, "x-vcc-control": "ignored"})
+                with session.transfer(audio=True, frame=True):
+                    self.assertEqual((await client.post(route)).status_code, 200)
+                    self.assertIs(session.binding, binding)
+                    self.assertTrue(session.frame_active)
+                worker.manifest["engine_id"] = "rvc-official"
+                self.assertEqual((await client.post(route)).status_code, 403)
+
+    async def test_confirmed_live_voice_refreshes_exclusive_model_before_reply(self):
+        from host.supervisor import Endpoint
+        worker = Supervisor.__new__(Supervisor)
+        worker.endpoint = Endpoint(50002, "private")
+        worker.manifest = {"engine_id": "rvc-hybrid"}
+        worker.config = SimpleNamespace(port=18888)
+        worker.telemetry = {"model": {"slot": 1}}
+        worker.refresh_status = asyncio.Event()
+        worker._next_refresh = None
+        samples = []
+
+        async def sample(probe, endpoint):
+            self.assertIs(endpoint, worker.endpoint)
+            samples.append(True)
+            worker.telemetry = {"model": {"slot": 10}}
+
+        async def responder(request):
+            return httpx.Response(200, stream=httpx.ByteStream(await request.aread()))
+
+        worker._sample = sample
+        async with httpx.AsyncClient(transport=httpx.MockTransport(responder)) as upstream:
+            gateway = Gateway(worker, upstream)
+            gateway.session.acquire()
+            binding = gateway.session.binding
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=gateway), base_url="http://127.0.0.1:18888/api/v1/session/",
+                headers={"x-vcc-session": gateway.session.token},
+            ) as client:
+                for state in ("preparing", "ready", "failed"):
+                    reply = await client.post("live_profile", json=dict(slot=10, state=state))
+                    self.assertEqual(reply.json()["state"], state)
+                    self.assertFalse(worker.refresh_status.is_set())
+                poll = asyncio.create_task(worker._poll(worker.endpoint))
+                try:
+                    await asyncio.sleep(0)
+                    payload = dict(slot=10, state="ok", activeProfile="cuda-all-g")
+                    reply = await client.post("live_profile", json=payload)
+                    self.assertEqual(reply.json(), payload)
+                    self.assertEqual(worker.telemetry["model"]["slot"], 10)
+                    self.assertEqual(len(samples), 1)
+                    self.assertIs(gateway.session.binding, binding)
+                    for body in (b'{"state":"ok"', b' ' * 4097, b'[]'):
+                        self.assertEqual((await client.post("live_profile", content=body)).status_code, 502)
+                finally:
+                    worker.endpoint = None
+                    worker.refresh_status.set()
+                    await asyncio.wait_for(poll, 1)
 
     async def test_changes_serialize_and_only_reset_or_settings_can_interrupt_audio(self):
         worker = SimpleNamespace(endpoint=object(), config=SimpleNamespace(port=18888))
