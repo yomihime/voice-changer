@@ -61,6 +61,14 @@ class SharedGatewayTest(unittest.IsolatedAsyncioTestCase):
             hint = headers["x-vcc-preset"].replace("cuda-all", profile)
             reply = await self.local.post(route, headers={**headers, "x-vcc-preset": hint})
             self.assertTrue(reply.json()["accepted"])
+        for tail in ("@v384.core32", "@full.full"):
+            hint = headers["x-vcc-preset"] + tail
+            reply = await self.local.post(route, headers={**headers, "x-vcc-preset": hint})
+            self.assertTrue(reply.json()["accepted"])
+            self.assertEqual(self.requests[-1].headers["x-vcc-preset"], hint)
+        for tail in ("@v384.bad", "@full.w256@full.full", "@.pt"):
+            hint = headers["x-vcc-preset"] + tail
+            self.assertEqual((await self.local.post(route, headers={**headers, "x-vcc-preset": hint})).status_code, 400)
         for profile in ("cuda-all-x", "mix-g1e-g2g-g1d", "mix-g16e-g16g-g16d"):
             hint = headers["x-vcc-preset"].replace("cuda-all", profile)
             reply = await self.local.post(route, headers={**headers, "x-vcc-preset": hint})
@@ -68,7 +76,7 @@ class SharedGatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.gateway.session.busy)
         self.gateway.session.acquire()
         self.assertEqual((await self.local.post(route, headers=headers)).status_code, 409)
-        self.assertEqual(len(self.requests), len(allowed))
+        self.assertEqual(len(self.requests), len(allowed) + 2)
 
     async def reply(self, request):
         self.requests.append(request)
@@ -162,6 +170,42 @@ class SharedGatewayTest(unittest.IsolatedAsyncioTestCase):
             self.worker.telemetry["server_device"]["requested"] = True
             self.assertNotIn("shared_capacity", (await self.local.get(STATUS)).json()["audio_session"])
             self.worker.telemetry["server_device"]["requested"] = False
+
+    async def test_weight_pair_is_scoped_and_requires_exact_worker_acknowledgement(self):
+        await self.config(5, 1)
+        path = SESSION + "acquire"
+        desired = {**SHARE, "x-vcc-slot": "10", "x-vcc-weights": "v384.core32"}
+        for client in (self.remote, self.local):
+            for pair in ("", "a.b", "full../file", "V384.full", "v384.core32,full.w256"):
+                reply = await client.post(path, json={}, headers={**desired, "x-vcc-weights": pair})
+                self.assertEqual(reply.status_code, 409)
+            duplicate = [*desired.items(), ("x-vcc-weights", "full.full")]
+            self.assertEqual((await client.post(path, json={}, headers=duplicate)).status_code, 409)
+        self.assertFalse(self.requests)
+        for ack in (None, "full.full"):
+            self.profile_reply = {"profile": "cpu", "inference": {"weights": ack}}
+            reply = await self.remote.post(path, json={}, headers=desired)
+            self.assertEqual(reply.json()["error"]["code"], "shared_profile")
+            self.assertTrue(self.requests[-1].url.path.endswith("/close"))
+            self.assertFalse(self.gateway.shared.lanes)
+        self.profile_reply = {"profile": "cpu", "inference": {"weights": "v384.core32"}}
+        reply = await self.remote.post(path, json={}, headers=desired)
+        owner = {"x-vcc-session": reply.raise_for_status().json()["token"]}
+        self.assertEqual(self.requests[-1].headers["x-vcc-weights"], "v384.core32")
+        self.assertEqual(self.requests[-1].extensions["timeout"]["read"], 300)
+        (await self.remote.post(SESSION + "release", json={}, headers=owner)).raise_for_status()
+        self.assertNotIn("x-vcc-weights", self.requests[-1].headers)
+
+    async def test_missing_pipeline_acknowledgement_retires_a_shared_lane(self):
+        await self.config(5, 1)
+        for name, value in (("x-vcc-weights", "v384.w256"), ("x-vcc-runtime", "torch")):
+            for pipeline in (None, ["old"], {"inference": None}):
+                self.profile_reply = pipeline
+                reply = await self.local.post(SESSION + "acquire", json={}, headers={**SHARE, name: value})
+                self.assertEqual(reply.status_code, 409)
+                self.assertEqual(reply.json()["error"]["code"], "shared_profile")
+                self.assertTrue(self.requests[-1].url.path.endswith("/close"))
+                self.assertFalse(self.gateway.shared.lanes)
 
     async def test_explicit_profile_never_downgrades_or_leaks(self):
         await self.config(5, 1)

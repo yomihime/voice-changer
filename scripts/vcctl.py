@@ -19,9 +19,13 @@ import time
 from uuid import UUID, uuid4
 
 if __package__:
-    from . import offline, engines, hybrid_profiles, lan_control
+    from . import offline, engines, hybrid_profiles, hybrid_weights, lan_control
 else:
-    import offline, engines, hybrid_profiles, lan_control
+    import offline
+    import engines
+    import hybrid_profiles
+    import hybrid_weights
+    import lan_control
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -62,13 +66,29 @@ def _resource_options(data, names):
     return {"missing_resources": [n for n in missing if n not in optional], "optional_resources": optional}
 
 
+def _installed_resources(data, state):
+    result = _resource_options(data, state["resources"])
+    if state["engine_id"] == "rvc-hybrid":
+        choices = hybrid_weights.inventory(data)
+        if choices:
+            result["weight_choices"] = choices
+            # Compact, self-contained files can satisfy a clean install.
+            # The 32-frame core alone cannot cover long pitch windows.
+            for item in choices:
+                base = item["base"]
+                if item["installed"] and not item.get("requires_base") and base in result["missing_resources"]:
+                    result["missing_resources"].remove(base)
+                    result["optional_resources"].append(base)
+    return result
+
+
 def components(root: Path, package=None) -> dict:
     data = data_root(root)
     state = offline.status(data)
     packages = offline.scan(root, data, package)
     return dict(state, packages=engines.ordered_packages(packages, state["engine_id"]), data_dir=str(data),
                 engines=engines.list_engines(data),
-                **_resource_options(data, state["resources"]))
+                **_installed_resources(data, state))
 
 
 def _write(path, obj, *, replace=True):
@@ -211,6 +231,10 @@ def _env(data, plugin=None, *, checking=False):
                     value = os.environ.get(key, saved[flag])
                     if value in choices:
                         env[key] = value
+                fast = os.environ.get("VC_HYBRID_RTX_FAST", "1" if native.get("cacheFast") is True else "0")
+                if (variant == "rtx-only" and fast == "1" and env.get("VC_HYBRID_RTX_DISK") != "0"
+                        and hybrid_profiles.supports_rtx_fast(plugin)):
+                    env["VC_HYBRID_RTX_FAST"] = "1"
                 for flag, pref, low, high in (("RAM_MIB", "cacheRamMiB", 256, 65536),
                                                ("VRAM_SECONDS", "cacheVramSeconds", 5, 3600)):
                     key = "VC_HYBRID_RTX_" + flag
@@ -593,7 +617,7 @@ def _start(data, port, *, local_only=False):
     env = _env(data)
     for name in ("POLICY", "RUNTIMES", "OV_GPU", "NPU", "ROCM", "HIP_GRAPH", "ACCEL", "PARALLEL",
                  "PITCH_BATCH", "PARALLEL_FRONT", "WARM_PROFILES", "WARM_SLOTS", "METRICS",
-                 "RTX_DISK", "RTX_RAM", "RTX_VRAM", "RTX_RAM_MIB", "RTX_VRAM_SECONDS", "PREDICT"):
+                 "RTX_DISK", "RTX_FAST", "RTX_RAM", "RTX_VRAM", "RTX_RAM_MIB", "RTX_VRAM_SECONDS", "PREDICT"):
         key = "VC_HYBRID_" + name
         if key in os.environ:
             env[key] = os.environ[key]
@@ -711,6 +735,7 @@ def _parser():
     resource_source = resource_install.add_mutually_exclusive_group()
     resource_source.add_argument("--online", action="store_true")
     resource_source.add_argument("--archive", type=Path)
+    resource_source.add_argument("--generate", action="store_true", help="Prepare one Hybrid weight from its installed original")
     wheel, = command("packages", "fetch")
     wheel.add_argument("--lock", type=Path, required=True)
     wheel.add_argument("--filename", required=True)
@@ -944,6 +969,11 @@ def _execute(args):
         else:
             import downloads
             import download_sources
+        if args.group == "resources" and args.name.endswith(".pth"):
+            if args.also:
+                raise ValueError("Prepare one optional weight at a time")
+            if args.action == "plan":
+                return _result(True, "OK", plan=hybrid_weights.plan(data, args.name))
         if args.group == "resources" and args.action == "plan":
             if args.also:
                 plans = downloads.resource_plans(data, [args.name, *args.also])
@@ -991,6 +1021,12 @@ def _execute(args):
                 result = recipes.fetch(data, package, plan=saved["plan"], output=args.out, **options)
                 return _result(True, "OK", recipe=result, package=str(result["output"]))
             if args.group == "resources":
+                if args.name.endswith(".pth"):
+                    item = hybrid_weights.install(data, args.name, generate=args.generate,
+                                                  online=args.online, network=network, archive=args.archive, **extra)
+                    return _result(True, "OK", resource=item)
+                if args.generate:
+                    raise ValueError("Only optional Hybrid weights can be generated")
                 if args.also:
                     items = downloads.install_resources(data, [args.name, *args.also], online=args.online,
                                                        network=network, archive=args.archive, **extra)
@@ -1036,7 +1072,7 @@ def _execute(args):
         return _result(True, "OK", verified=bool(component["version"] and not args.quick), data_dir=str(data), component=component,
                        uv_ready=uv_ready, pth_export=(component.get("hybrid_variant") in (*offline.HYBRID_TORCH_VARIANTS, "rtx-only")
                                                       or bool(_hybrid_exporter(data))),
-                       runtime=sys.executable, **_resource_options(data, component["resources"]),
+                       runtime=sys.executable, **_installed_resources(data, component),
                        free_bytes=shutil.disk_usage(next(p for p in (data, *data.parents) if p.exists())).free)
     if args.group == "operations":
         return _wait_operation(data, args.id, args.timeout)

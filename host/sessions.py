@@ -12,6 +12,7 @@ from starlette.responses import JSONResponse
 
 
 RESOURCE_ERRORS = ("shared_overload", "shared_memory", "shared_vram")
+WEIGHT_PAIR = re.compile(r"(?:full|v384)\.(?:full|w256|core32)")
 PROFILE = re.compile(r"(?=.{1,40}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 MODEL_TIMEOUT = httpx.Timeout(300, connect=3)
 
@@ -241,7 +242,7 @@ class SharedSessions:
     def owner(self, headers):
         return next((s for s in self.lanes.values() if s.owns(headers)), None)
 
-    async def control(self, session, action, slot=None, profile=None, runtime=None):
+    async def control(self, session, action, slot=None, profile=None, runtime=None, weights=None):
         endpoint = session.endpoint
         headers = {**endpoint.headers(), **session.ipc_headers(), "x-vcc-control": "sessions"}
         if slot is not None:
@@ -250,14 +251,20 @@ class SharedSessions:
         timeout = httpx.Timeout(60, connect=3) if action == "open" else 3
         if action == "open" and runtime is not None:
             headers["x-vcc-runtime"] = runtime
+        if action == "open" and weights is not None:
+            headers["x-vcc-weights"] = weights
+            timeout = MODEL_TIMEOUT
         if action == "open" and profile is not None:
             headers["x-vcc-profile"] = profile
             timeout = MODEL_TIMEOUT
         return await self.client.post(f"http://127.0.0.1:{endpoint.port}/_vcc/session/{action}",
                                       headers=headers, timeout=timeout)
 
-    async def acquire(self, slot=None, *, remote=False, profile=None, runtime=None):
+    async def acquire(self, slot=None, *, remote=False, profile=None, runtime=None, weights=None):
         snapshot = self.worker.snapshot()
+        if weights is not None and (snapshot["engines"][0]["engine_id"] != "rvc-hybrid"
+                                    or not WEIGHT_PAIR.fullmatch(weights)):
+            return error("shared_profile", 409)
         if runtime is not None and (snapshot["engines"][0]["engine_id"] != "rvc-hybrid"
                                     or runtime not in ("auto", "rtx", "torch", "ort", "ov")):
             return error("shared_profile", 409)
@@ -293,7 +300,7 @@ class SharedSessions:
         opened = False
         try:
             with session.transfer(audio=True):
-                reply = await self.control(session, "open", slot, profile, runtime)
+                reply = await self.control(session, "open", slot, profile, runtime, weights)
                 if self.worker.endpoint is not session.endpoint:
                     return error("worker_changed", 409)
                 if session.closing:
@@ -309,19 +316,22 @@ class SharedSessions:
                     return error("shared_unavailable", 409)
                 reply.raise_for_status()
                 data = reply.json()
-                if profile is not None:
-                    # Older Workers can ignore an unknown header and return a
-                    # perfectly usable lane on the wrong profile. Retire it.
+                if profile is not None or runtime is not None or weights is not None:
+                    # Older Workers can silently ignore a selection. Retire the
+                    # lane unless the reply confirms every requested setting.
                     try:
                         pipeline = data["info"]["pipelineInfo"]
-                        if pipeline["profile"] != profile or pipeline["inference"]["version"] != 1:
-                            return error("shared_profile", 409)
+                        inference = pipeline["inference"]
                     except (KeyError, TypeError):
                         return error("shared_profile", 409)
-                if runtime is not None:
-                    inference = data.get("info", {}).get("pipelineInfo", {}).get("inference") or {}
-                    if (inference.get("runtimePreference") != runtime or
-                            (runtime != "auto" and inference.get("runtime") != runtime)):
+                    if not isinstance(inference, dict):
+                        return error("shared_profile", 409)
+                    if profile is not None and (pipeline.get("profile") != profile or inference.get("version") != 1):
+                        return error("shared_profile", 409)
+                    if weights is not None and inference.get("weights") != weights:
+                        return error("shared_profile", 409)
+                    if runtime is not None and (inference.get("runtimePreference") != runtime or
+                                                (runtime != "auto" and inference.get("runtime") != runtime)):
                         return error("shared_profile", 409)
                 model = data["status"]["model"]
                 if model["ready"] is not True:

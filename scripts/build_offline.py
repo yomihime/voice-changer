@@ -226,7 +226,15 @@ def hybrid_files(wheel_dir=None, *, cuda=False, source=HYBRID_ROOT):
     elif cuda:
         raise ValueError("The Hybrid CUDA variant requires the complete offline wheel set")
     variants = offline.hybrid_variants(hybrid_version(source))
+    worker = json.loads((source / "worker.json").read_text("utf-8"))
+    live = "rtx-only" in variants and worker.get("rtx_fast")
     for name in (*LICENSES, *offline.HYBRID_FILES):
+        if name in offline.HYBRID_BANK_FILES and not worker.get("front_bank"):
+            continue
+        if name == offline.HYBRID_LIVE_GRAPH and not worker.get("live_graph"):
+            continue
+        if name in offline.HYBRID_LIVE_FILES and not live:
+            continue
         if name in offline.HYBRID_NATIVE_FILES and "rtx-only" not in variants:
             continue
         if name.startswith("hybrid/"):
@@ -272,7 +280,7 @@ def launcher_files(*, native=False):
     yield "scripts/windows-hybrid-torch.lock", ROOT / offline.HYBRID_TORCH_LOCK, None
     for name in (*LICENSES, "third_party/rvc/LICENSE", "scripts/offline.py", "scripts/offline_tools.py", "scripts/vcctl.py",
                  LOCK, offline.HYBRID_LOCK,
-                 "scripts/hybrid_profiles.py", "scripts/windows-hybrid-wheels.json",
+                 "scripts/hybrid_profiles.py", "scripts/hybrid_weights.py", "scripts/windows-hybrid-wheels.json",
                  "scripts/converter_env.py", "scripts/windows-converter-wheels.json",
                  "scripts/engines.py", "scripts/storage.py", "scripts/recipes.py", "scripts/windows-cuda-wheels.json", "scripts/bundle.py",
                  "scripts/downloads.py", "scripts/download_sources.py", "scripts/runtime-versions.json", "scripts/lan_control.py",

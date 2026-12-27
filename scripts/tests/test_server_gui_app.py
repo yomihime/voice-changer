@@ -149,6 +149,34 @@ class ServerUiTests(unittest.TestCase):
             self.assertEqual(install.call_args.args, (window.data_root, "rmvpe.pt"))
             self.assertTrue(install.call_args.kwargs["online"])
 
+    def test_optional_weights_are_explicit_and_source_aware(self):
+        window, _ = self.launcher_window(version="1.20.0")
+        item = dict(name="rmvpe_256.pth", installed=False, invalid=False, needs_base=False,
+                    can_generate=True, downloadable=False)
+        state = dict(weight_choices=[item])
+        with patch.object(gui.launcher_module("hybrid_weights"), "install", return_value={}) as install:
+            window._show_banks(state)
+            combo = window.bank_combo
+            self.assertEqual(combo.count(), 2)
+            self.assertEqual(combo.currentData(), ("rmvpe_256.pth", "generate"))
+            self.assertEqual(combo.itemData(1), ("rmvpe_256.pth", "import"))
+            install.assert_not_called()
+            with patch.object(window, "_confirm", return_value=False):
+                window.bank_apply.click()
+            install.assert_not_called()
+            with patch.object(window, "_confirm", return_value=True):
+                window.bank_apply.click()
+            self.wait_for(lambda: not window._workers)
+            install.assert_called_once()
+            self.assertTrue(install.call_args.kwargs["generate"])
+            self.assertFalse(install.call_args.kwargs["online"])
+            item.update(downloadable=True, can_generate=False)
+            window._show_banks(state)
+            self.assertEqual(combo.itemData(1), ("rmvpe_256.pth", "download"))
+            item.update(installed=True)
+            window._show_banks(state)
+            self.assertTrue(window.bank_row.isHidden())
+
     def test_official_resources_and_installed_engine_selection(self):
         from scripts import downloads, engines
         window, service = self.launcher_window("1")

@@ -15,9 +15,12 @@ from scripts.tests.test_official_engines import official
 
 
 def hybrid(version="1.0.0", *, profile="cpu", wheels=True, worker="hybrid_worker.py", omit=None,
-           with_openvino=False):
+           with_openvino=False, live_graph=False):
     files = {name: b"# fixture" for name in offline.HYBRID_FILES}
-    files["hybrid/worker.json"] = json.dumps(dict(engine_id="rvc-hybrid", entry=worker)).encode()
+    descriptor = dict(engine_id="rvc-hybrid", entry=worker)
+    if live_graph:
+        descriptor["live_graph"] = True
+    files["hybrid/worker.json"] = json.dumps(descriptor).encode()
     files[offline.HYBRID_LOCK] = profile.encode()
     if wheels:
         variant = "_gpu" if profile == "cuda" else ""
@@ -35,10 +38,21 @@ def hybrid(version="1.0.0", *, profile="cpu", wheels=True, worker="hybrid_worker
 
 
 class HybridLifecycle(unittest.TestCase):
+    def test_live_helper_is_required_only_when_advertised(self):
+        for current in (False, True):
+            content = hybrid("1.20.0-rc.1", wheels=False, omit=offline.HYBRID_LIVE_GRAPH, live_graph=current)
+            path = archive(self.root / f"graph-{current}.zip", content)
+            with offline._source(path) as source:
+                if current:
+                    with self.assertRaisesRegex(ValueError, "missing live switching module"):
+                        source.inspect()
+                else:
+                    source.inspect()
+
     def test_pt_fronts_and_rollback_manifest(self):
         self.assertEqual(offline.hybrid_resources("1.19.0"), ("content_vec_500.onnx", "rmvpe.onnx"))
         self.assertEqual(offline.hybrid_resources("1.20.0-alpha.1"), ("hubert_base.pt", "rmvpe.pt"))
-        for member in offline.HYBRID_FRONT_FILES:
+        for member in (*offline.HYBRID_FRONT_FILES, *offline.HYBRID_BANK_FILES):
             package = archive(self.root / "missing.zip", hybrid("1.20.0", wheels=False, omit=member))
             with self.assertRaises(ValueError), offline._source(package) as source:
                 source.inspect()
@@ -210,7 +224,10 @@ class HybridLifecycle(unittest.TestCase):
         current = self.install(hybrid("1.1.0"))
         self.assertEqual(current["runtime_id"], first["runtime_id"])
         (offline.active(self.data) / "hybrid/engine.py").unlink()
-        repaired = self.install(hybrid("1.1.0"))
+        # Repacks may differ only in ZIP ordering or time. Make that
+        # deterministic regardless of the filesystem timer resolution.
+        repaired = self.install(dict(reversed(list(hybrid("1.1.0").items()))))
+        self.assertNotEqual(repaired["sha256"], current["sha256"])
         self.assertTrue(repaired["can_rollback"])
         self.assertEqual(offline.rollback(self.data, Mock())["version"], first["version"])
 
@@ -392,6 +409,7 @@ class HybridLifecycle(unittest.TestCase):
                 self.assertEqual(engine["hybrid_torch"], "torch" in names)
                 if variant == "rtx-only":
                     self.assertTrue(engine["hybrid_rtx_only"] and engine["hybrid_preset_cache"])
+                self.assertEqual(engine.get("hybrid_rtx_fast", False), variant == "rtx-only")
                 self.assertEqual(engine["hybrid_pitch_batch"], "torch" in names)
                 self.assertEqual(engine["hybrid_beatrice"], base not in ("torch-cuda", "rtx-only"))
                 self.assertEqual(engine["hybrid_beatrice_ov"], "openvino" in names)

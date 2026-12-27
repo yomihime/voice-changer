@@ -75,13 +75,18 @@ BEATRICE_FILES = (
     "server/model_converter/beatrice/portable.py", "server/model_converter/beatrice/filters.npz",
     *(f"server/model_converter/beatrice/rc0-{ms}.z" for ms in (80, 160, 200)),
 )
+HYBRID_BANK_FILES = ("hybrid/front_selection.py", "hybrid/front_bank.py", "hybrid/front_convert.py")
+HYBRID_LIVE_FILES = ("hybrid/seamless.py", "hybrid/rtx_compile.py")
+HYBRID_LIVE_GRAPH = "hybrid/live_graph.py"
 HYBRID_NATIVE_FILES = (
+    *HYBRID_LIVE_FILES, HYBRID_LIVE_GRAPH,
     "hybrid/rtx_native.py", "hybrid/rtx_graph.py", "hybrid/rtx_store.py",
     "hybrid/rtx_pitch.py", "hybrid/rtx_bridge.ptx",
     "server/model_converter/rvc/portable.py", "server/model_converter/rvc/rvc48.z",
     "server/model_converter/rvc/rvc32.z", "server/model_converter/rvc/rvc40.z",
 )
 HYBRID_FILES = (
+    *HYBRID_BANK_FILES,
     *HYBRID_NATIVE_FILES,
     *HYBRID_FRONT_FILES,
     "hybrid/beatrice_ov.py",
@@ -239,6 +244,13 @@ def _index(raw, manifest):
         required = (REQUIRED - {"runtime/python.exe"}) | {LOCK_FILE}
         if hybrid:
             required = {*HYBRID_FILES, lock}
+            # Earlier standalone RTX archives predate live switching.
+            if not set(HYBRID_BANK_FILES).intersection(files):
+                required.difference_update(HYBRID_BANK_FILES)
+            if HYBRID_LIVE_GRAPH not in files:  # Earlier RTX-only handovers.
+                required.discard(HYBRID_LIVE_GRAPH)
+            if not set(HYBRID_LIVE_FILES).intersection(files):
+                required.difference_update(HYBRID_LIVE_FILES)
             if "rtx-only" not in hybrid_variants(manifest["version"]):
                 required.difference_update(HYBRID_NATIVE_FILES)
             if hybrid_resources(manifest["version"]) == HYBRID_LEGACY_RESOURCES:
@@ -397,6 +409,16 @@ class _Package:
             unmatched.remove(name)
         if unmatched:
             raise ValueError(f"missing file: {min(unmatched)}")
+        # The same release candidate exists with and without live CPU graphs.
+        # A new worker must carry its helper even when the ZIP index itself
+        # was generated from an incomplete tree. Old workers remain usable.
+        if self.manifest.get("engine") == "rvc-hybrid":
+            missing = {*HYBRID_LIVE_FILES, HYBRID_LIVE_GRAPH} - self.files.keys()
+            if missing:
+                folder = "payload" if self.archive else self.payload.name
+                worker = _json(self.metadata(folder + "/hybrid/worker.json", 64 * 1024))
+                if worker.get("live_graph"):
+                    raise ValueError(f"missing live switching module: {min(missing)}")
         digest = sha256(self.header).hexdigest()
         if self.archive:
             self.archive.fp.seek(0)
@@ -1178,7 +1200,11 @@ def apply(data: Path, plan_dict: dict, probe, *, python=None, uv=None, report=No
                 # Reusing a verified environment says nothing about the worker
                 # payload. Check its full inventory before rejecting a reinstall.
                 # _prepare_environment verifies the shared runtime before use.
-                reinstall = same and checked.get("runtime_state") == "reused"
+                # A repack of the same manifest can have a different ZIP digest
+                # (for example, its timestamps differ). A damaged worker must
+                # not displace the last working rollback in that case either.
+                reinstall = (checked.get("runtime_state") == "reused"
+                             and (same or current["manifest"] == sha256(source.header).hexdigest()))
                 try:
                     if reinstall:
                         _verified(data, current, verify_runtime=False)

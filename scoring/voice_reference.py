@@ -1,4 +1,4 @@
-"""Render a fixed 30 s FP32 reference from a 48 kHz F0 RVC v2 checkpoint."""
+"""Render a fixed 30 s FP32 reference from a 40 or 48 kHz F0 RVC v2 checkpoint."""
 import argparse
 import hashlib
 import pickle
@@ -29,6 +29,21 @@ def render(source, model, pretrain, device="auto"):
         return _render(source, model, pretrain, torch.device(selected))
 
 
+def _reference_pcm(decoded, model_rate):
+    """Remove both one-second context pads on the native clock, then align to 48 kHz."""
+    import numpy as np
+    from scipy.signal import resample_poly
+
+    if model_rate not in (40000, 48000) or len(decoded) != 32 * model_rate:
+        raise ValueError("Unexpected reference sample rate or length")
+    wave = decoded[model_rate:-model_rate]
+    if model_rate == 40000:
+        wave = resample_poly(wave, 6, 5)
+    if len(wave) != 30 * 48000 or not np.isfinite(wave).all() or np.max(abs(wave)) < 1e-5:
+        raise ValueError("Invalid reference output")
+    return wave
+
+
 def _render(source, model, pretrain, device):
     import numpy as np
     import soundfile as sf
@@ -56,8 +71,10 @@ def _render(source, model, pretrain, device):
     if not isinstance(ck, dict) or "config" not in ck or "weight" not in ck:
         raise ValueError("Expected an exported RVC inference .pth, not a training checkpoint")
     config = list(ck["config"])
-    if len(config) != 18 or int(config[-1]) != rate or int(ck.get("f0", 1)) != 1 or ck.get("version") != "v2":
-        raise ValueError("Expected a 48 kHz F0 RVC v2 checkpoint")
+    if (len(config) != 18 or int(config[-1]) not in (40000, 48000)
+            or int(ck.get("f0", 1)) != 1 or ck.get("version") != "v2"):
+        raise ValueError("Expected a 40 or 48 kHz F0 RVC v2 checkpoint")
+    model_rate = int(config[-1])
     config[-3] = ck["weight"]["emb_g.weight"].shape[0]
     audio = resample_poly(x[:30 * rate], 1, 3)
     padded = torch.from_numpy(np.pad(audio, 16000)).to(device)
@@ -90,16 +107,13 @@ def _render(source, model, pretrain, device):
     torch.manual_seed(42)
     y = net(units, torch.tensor([frames], device=device), torch.from_numpy(pitch[None]).to(device),
             torch.from_numpy(f0[None]).to(device), torch.zeros(1, dtype=torch.long, device=device))
-    wave = y.cpu().numpy().reshape(-1)[rate:-rate]
-    if len(wave) != 30 * rate or not np.isfinite(wave).all() or np.max(abs(wave)) < 1e-5:
-        raise ValueError("Invalid reference output")
-    return wave
+    return _reference_pcm(y.cpu().numpy().reshape(-1), model_rate)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Dry mono 48 kHz WAV, at least 30 seconds")
-    parser.add_argument("model", type=Path, help="Trusted 48 kHz RVC v2 F0 inference .pth")
+    parser.add_argument("model", type=Path, help="Trusted 40 or 48 kHz RVC v2 F0 inference .pth")
     parser.add_argument("pretrain", type=Path, help="Folder with hubert_base.pt and rmvpe.pt")
     parser.add_argument("output", type=Path, help="New target.wav")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
@@ -107,7 +121,7 @@ def main(argv=None):
     if args.output.suffix.lower() != ".wav" or args.output.exists():
         parser.error("Choose a new .wav output path")
     if args.model.suffix.lower() != ".pth":
-        parser.error("Expected a 48 kHz RVC v2 F0 .pth model")
+        parser.error("Expected a 40 or 48 kHz RVC v2 F0 .pth model")
     for path in (args.source, args.model, *(args.pretrain / k for k in WEIGHTS)):
         if not path.is_file():
             parser.error(f"Missing file: {path}")

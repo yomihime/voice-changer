@@ -18,7 +18,7 @@ from starlette.requests import ClientDisconnect, Request
 import uvicorn
 
 from .gateway import COVER_ROUTE
-from .sessions import PROFILE, error
+from .sessions import PROFILE, WEIGHT_PAIR, error
 
 
 NETWORKS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
@@ -80,6 +80,12 @@ def listener_address(value, wan_host, https, pairing, device):
 def allowed_setting(body, device, *, hybrid=False):
     # The native client emits exactly two ASCII fields. Reject duplicate
     # keys, escaping and alternate encodings before the Worker's form parser.
+    if b"@" in body:
+        if not hybrid or not body.startswith((b"key=hybridProfile&", b"key=hybridRuntime&")):
+            return False
+        body, _, weights = body.partition(b"@")
+        if not weights.isascii() or not WEIGHT_PAIR.fullmatch(weights.decode("ascii")):
+            return False
     match = re.fullmatch(rb"key=([a-zA-Z0-9]+)&val=([a-zA-Z0-9_.:-]{1,40})", body)
     if not match:
         return False
@@ -242,7 +248,7 @@ class LanGateway:
         # Preserve explicit mode negotiation so Gateway rejects unsupported
         # remote modes instead of granting an exclusive session by accident.
         allowed = {b"x-vcc-instance", b"x-vcc-generation", b"x-vcc-session", b"x-vcc-mode",
-                   b"x-vcc-slot", b"x-vcc-profile", b"x-vcc-runtime", b"content-type", b"content-length"}
+                   b"x-vcc-slot", b"x-vcc-profile", b"x-vcc-runtime", b"x-vcc-weights", b"content-type", b"content-length"}
         local = [(k, v) for k, v in scope["headers"] if k in allowed]
         local.append((b"host", f"127.0.0.1:{self.gateway.worker.config.port}".encode()))
         await self.gateway({**scope, "headers": local, "lan": {"server_device_control": device},

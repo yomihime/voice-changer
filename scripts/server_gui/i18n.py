@@ -125,6 +125,17 @@ MESSAGES = {
     "请填写 HTTP 或 HTTPS 代理地址和端口，不含账号密码。": ("HTTP または HTTPS プロキシのアドレスとポートを入力してください。認証情報は含めません。", "Enter an HTTP or HTTPS proxy and port without credentials."),
     "无法保存下载设置，请检查目录权限。": ("保存先のアクセス権を確認してください。", "Cannot save download settings. Check folder permissions."),
     "仅影响组件下载。CUDA 依赖使用 PyTorch 专用源。": ("コンポーネントの取得にのみ適用します。CUDA には PyTorch 専用の配布元を使います。", "Applies only to component downloads. CUDA packages use the PyTorch index."),
+    "准备权重": ("重みを用意", "Prepare weights"),
+    "从完整版生成 {0}": ("通常版から {0} を作成", "Generate {0} from original"),
+    "导入 {0}": ("{0} を読み込む", "Import {0}"),
+    "下载精简版 {0}": ("軽量版 {0} を取得", "Download compact {0}"),
+    "正在准备精简权重 · {0}%": ("軽量版を準備中 · {0}%", "Preparing compact weights · {0}%"),
+    "在本机使用 CPU 生成，可能需要几分钟。保留完整版，在 Client 的推理设置中选择。": (
+        "この PC の CPU で作成します。数分かかることがあります。通常版は残ります。Client の推論設定で選べます。",
+        "Generates locally on the CPU. This can take a few minutes. Keeps the original. Select in Client inference settings."),
+    "请仅使用可信的 Hybrid 精简权重。安装后在 Client 的推理设置中选择。": (
+        "信頼できる Hybrid 軽量版をお使いください。導入後に Client の推論設定で選べます。",
+        "Only use trusted Hybrid compact weights. Select in Client inference settings after installation."),
     "可选 · 下载 {0}（最多 {1} MB）": ("任意 · {0} を取得（最大 {1} MB）", "Optional · Download {0} (up to {1} MB)"),
     "下载 {0}（最多 {1} MB）": ("{0} を取得（最大 {1} MB）", "Download {0} (up to {1} MB)"),
     "正在校验或下载 {0}…": ("{0} を確認・取得しています…", "Checking or downloading {0}…"),

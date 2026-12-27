@@ -6,14 +6,32 @@ import unittest
 import numpy as np
 
 if __package__:
-    from . import score_kit, score_voice
+    from . import score_kit, score_voice, voice_reference
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import score_kit
     import score_voice
+    import voice_reference
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_reference_uses_native_context_before_resampling(self):
+        for rate in (40000, 48000):
+            data = np.zeros(rate * 32, dtype=np.float32)
+            data[rate - 1] = data[-rate] = 1
+            data[rate * 3] = .5
+            result = voice_reference._reference_pcm(data, rate)
+            self.assertEqual(result.shape, (30 * 48000,))
+            self.assertEqual(np.argmax(abs(result)), 2 * 48000)
+            self.assertEqual(np.count_nonzero(result[:48000]), 0)
+            self.assertEqual(np.count_nonzero(result[-48000:]), 0)
+            if rate == 48000:
+                np.testing.assert_array_equal(result, data[rate:-rate])
+            with self.assertRaises(ValueError):
+                voice_reference._reference_pcm(data[1:], rate)
+        with self.assertRaises(ValueError):
+            voice_reference._reference_pcm(np.ones(32 * 32000, np.float32), 32000)
+
     def test_synthetic_reference(self):
         report = score_kit.evaluate(*score_kit.demo())
         self.assertEqual(report["protocol"], 2)

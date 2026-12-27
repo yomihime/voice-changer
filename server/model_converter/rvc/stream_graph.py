@@ -5,9 +5,18 @@ from pathlib import Path
 
 def prepare_stream_graph(source, destination):
     import onnx
+    graph_model = onnx.load(source, load_external_data=False)
+    prepare_stream_model(graph_model)
+    payload = graph_model.SerializeToString()
+    with Path(destination).open("xb") as out:
+        out.write(payload)
+
+
+def prepare_stream_model(graph_model):
+    """Add explicit sources in place. A failed conversion must discard the model."""
+    import onnx
     from onnx import TensorProto, helper
 
-    graph_model = onnx.load(source, load_external_data=False)
     graph = graph_model.graph
     meta = {p.key: p.value for p in graph_model.metadata_props}
     info = json.loads(meta.get("metadata", "{}"))
@@ -31,7 +40,13 @@ def prepare_stream_graph(source, destination):
             or sine not in nodes or nodes[sine].op_type != "Sin"
             or sum(n.op_type.startswith("Random") for n in graph.node) != 3):
         raise ValueError("Unsupported oscillator export")
-    for name, shape in (("noise", [1, 192, "frames"]), ("excitation", [1, "samples", 1]),
+    # A previously imported decoder may already have a fixed input length.
+    dims = next(p for p in graph.input if p.name == "feats").type.tensor_type.shape.dim
+    if len(dims) != 3:
+        raise ValueError("Expected a rank-three RVC feature input")
+    frames = dims[1].dim_value
+    for name, shape in (("noise", [1, 192, frames or "frames"]),
+                        ("excitation", [1, frames * 480 if frames else "samples", 1]),
                         ("phase", [1, 1, 1])):
         graph.input.append(helper.make_tensor_value_info(name, TensorProto.FLOAT, shape))
     # Preserve the existing source scales and pitch interpolator. The rolling
@@ -74,6 +89,3 @@ def prepare_stream_graph(source, destination):
             needed.update(node.input)
     graph.node.extend(reversed(kept))
     onnx.checker.check_model(graph_model)
-    payload = graph_model.SerializeToString()
-    with Path(destination).open("xb") as out:
-        out.write(payload)

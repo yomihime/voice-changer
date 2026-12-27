@@ -143,6 +143,8 @@ class Supervisor:
         self.preparation = None
         self.updated = None
         self.lock = asyncio.Lock()
+        self.refresh_status = asyncio.Event()
+        self._next_refresh = None
 
     @property
     def capabilities(self):
@@ -311,13 +313,35 @@ class Supervisor:
                     self.exit_code = await process.wait()
                 self.pid = self.updated = None
 
+    async def refresh_after_commit(self, slot):
+        """Wake the existing poller. Only a voice change needs a fresh slot for /status."""
+        self.refresh_status.set()
+        if slot is None or slot == self.telemetry.get("model", {}).get("slot"):
+            return
+        # A read already in flight may predate the first converted block.
+        # Join only a sample that starts *after* this acknowledgement.
+        if self._next_refresh is None:
+            self._next_refresh = asyncio.Event()
+        try:
+            await asyncio.wait_for(self._next_refresh.wait(), timeout=.04)
+        except asyncio.TimeoutError:
+            # Preserve Client's independent, fail-closed readback on slow/failed probes.
+            pass
+
     async def _poll(self, endpoint):
         async with httpx.AsyncClient(trust_env=False, timeout=2) as probe:
             # Shutdown revokes the endpoint before cancel(). A transport
             # completing concurrently can consume cancellation, so never
             # schedule another poll on a revoked worker.
             while self.endpoint is endpoint:
-                await asyncio.sleep(1)
+                # Profile/weight changes can enable or disable sharing. Wake the single
+                # poller without adding an IPC round trip to the client's setting request.
+                try:
+                    await asyncio.wait_for(self.refresh_status.wait(), timeout=1)
+                except asyncio.TimeoutError:
+                    pass
+                self.refresh_status.clear()
+                notice, self._next_refresh = self._next_refresh, None
                 if self.endpoint is not endpoint:
                     return
                 try:
@@ -329,6 +353,9 @@ class Supervisor:
                     # never replay a failed frame or restart the worker implicitly.
                     if self.endpoint is endpoint:
                         self.error = "telemetry_unavailable"
+                finally:
+                    if notice is not None:
+                        notice.set()
 
     async def _sample(self, probe, endpoint):
         response = await probe.get(

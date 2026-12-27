@@ -141,7 +141,7 @@ struct HybridLaunch {
     bool npu=false,rocm=false;
     Text policy=L"333", slots, ovGpu; // Empty on pre-1.6 settings. Independent OpenVINO GPU permissions.
     bool metrics=false, warmCpu=false, warmCuda=false, warmAll=false, graph=false, pitchBatch=false;
-    bool cacheDisk=true, cacheRam=false, predict=true;
+    bool cacheDisk=true, cacheFast=false, cacheRam=false, predict=true;
     Text cacheVram=L"auto";
     int cacheRamMiB=2048, cacheVramSeconds=30;
     int cpuThreads=0;
@@ -196,6 +196,7 @@ struct HybridLaunch {
                 {"warmCuda",warmCuda},{"warmAll",warmAll},{"graph",graph},{"warmSlots",utf8(slots)}};
         if (pitchBatch) result["pitchBatch"]=true;
         if (!cacheDisk) result["cacheDisk"]=false;
+        if (cacheFast) result["cacheFast"]=true;
         if (cacheRam) result["cacheRam"]=true;
         if (cpuThreads) result["cpuThreads"]=cpuThreads;
         if (cpuCores!=L"auto") result["cpuCores"]=utf8(cpuCores);
@@ -238,7 +239,7 @@ struct HybridLaunch {
             for (auto key:{L"VC_HYBRID_PROFILE=",L"VC_HYBRID_PARALLEL=",L"VC_HYBRID_WARM_SLOTS=",
                            L"VC_HYBRID_WARM_PROFILES=",L"VC_HYBRID_METRICS=",L"VC_HYBRID_POLICY=",L"VC_HYBRID_OV_GPU=",L"VC_HYBRID_NPU=",L"VC_HYBRID_ROCM=",
                            L"VC_HYBRID_CPU_THREADS=",L"VC_HYBRID_CPU_CORES=",L"VC_HYBRID_CPU_MASK=",L"VC_HYBRID_OV_HISTORY=",
-                           L"VC_HYBRID_RTX_RAM_MIB=",L"VC_HYBRID_RTX_VRAM_SECONDS=",
+                           L"VC_HYBRID_RTX_RAM_MIB=",L"VC_HYBRID_RTX_VRAM_SECONDS=",L"VC_HYBRID_RTX_FAST=",
                            L"VC_HYBRID_RTX_DISK=",L"VC_HYBRID_RTX_RAM=",L"VC_HYBRID_RTX_VRAM=",L"VC_HYBRID_PREDICT=",
                            L"VC_HYBRID_ACCEL=",L"VC_HYBRID_RUNTIMES=",L"VC_HYBRID_PITCH_BATCH="})
                 if (!_wcsnicmp(v.c_str(),key,wcslen(key))) return true;
@@ -260,6 +261,7 @@ struct HybridLaunch {
         if (cpuCores!=L"auto") vars.push_back(L"VC_HYBRID_CPU_CORES="+cpuCores);
         if (cpuHistory && permits(Ov)) vars.push_back(L"VC_HYBRID_OV_HISTORY=1");
         if (!cacheDisk) vars.push_back(L"VC_HYBRID_RTX_DISK=0");
+        else if (standaloneRtx && cacheFast) vars.push_back(L"VC_HYBRID_RTX_FAST=1");
         if (cacheRam) {
             vars.push_back(L"VC_HYBRID_RTX_RAM=1");
             vars.push_back(L"VC_HYBRID_RTX_RAM_MIB="+std::to_wstring(cacheRamMiB));

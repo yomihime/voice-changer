@@ -27,8 +27,8 @@ def convert(source: Path, destination: Path, *, standard=False, portable=False):
             slot = inspect_onnx(graph)
         if not standard and not portable:
             from .rvc.stream_graph import prepare_stream_graph as prepare
-            if not (slot["f0"] and slot["embChannels"] == 768 and slot["samplingRate"] == 48000):
-                raise ValueError("Hybrid needs RVC v2, F0, 48 kHz. Use --standard for a regular RVC export.")
+            if not (slot["f0"] and slot["embChannels"] == 768 and slot["samplingRate"] in (40000, 48000)):
+                raise ValueError("Hybrid needs RVC v2, F0, 40 or 48 kHz. Use --standard for a regular RVC export.")
             print("2/3  Hybrid streaming inputs", flush=True)
             prepared = Path(tmp) / "hybrid.onnx"
             prepare(graph, prepared)

@@ -70,6 +70,7 @@ def list_engines(data):
             row["hybrid_rtx_only"] = row["hybrid_variant"] == "rtx-only"
             if row["hybrid_rtx_only"]:
                 row["hybrid_preset_cache"] = True
+                row["hybrid_rtx_fast"] = hybrid_profiles.supports_rtx_fast(plugin)
             elif row["hybrid_variant"] in offline.HYBRID_RTX_VARIANTS:
                 worker = plugin / "hybrid/hybrid_worker.py"
                 row["hybrid_preset_cache"] = worker.is_file() and b"hybridPredict" in worker.read_bytes()

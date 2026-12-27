@@ -198,6 +198,7 @@ inline void App::policyAction(int id) {
     else if (id==PitchBatch && hasPitchBatch() && available.canBatch()) inference.pitchBatch=!inference.pitchBatch;
     else if (id==ShareLoad) inference.metrics=!inference.metrics;
     else if (cachePage && hasCache() && id==CacheDisk) inference.cacheDisk=!inference.cacheDisk;
+    else if (cachePage && hasFastCache() && id==CacheFast && available.cacheDisk) inference.cacheFast=!inference.cacheFast;
     else if (cachePage && hasCache() && id==CacheRam) inference.cacheRam=!inference.cacheRam;
     else if (cachePage && hasCache() && id==CachePredict && inference.cacheVram!=L"off") inference.predict=!inference.predict;
     else if (cachePage && hasCache() && id>=CacheOff && id<=CacheKeep)
@@ -292,26 +293,37 @@ inline void App::drawPolicy(Surface s,int x,int w) {
                    tr(L"保留上一档",L"前回を保持",L"Keep previous"),38);
         }
         button(CacheTime,x+w-168,194,142,Selector,edit && available.cacheVram==L"auto",cacheDuration(available.cacheVramSeconds),35);
-        s.label(x+22,191,w-203,40,tr(L"只保留一套备用计算图。显存紧张时自动释放。",
-            L"待機中のグラフは 1 件だけです。空き容量が減ると自動で解放します。",
-            L"One spare graph. Released when VRAM runs low."),p.muted,14,400,DT_WORDBREAK);
+        buttons.at(CacheTime).accessiblePrefix=tr(L"显存释放倒计时 ",L"自動解放までの時間 ",L"VRAM release delay ");
+        s.label(x+22,191,w-203,40,available.cacheVram==L"auto"?
+            tr(L"备用计算图到期释放，显存紧张时提前释放。",L"待機中のグラフは指定時間後、または空き容量が減ると解放します。",
+               L"Release the spare graph after this delay or sooner if VRAM runs low."):
+            retain?tr(L"显存紧张时仍会释放备用计算图。",L"空き容量が減ると待機中のグラフを解放します。",
+                      L"Release the spare graph only when VRAM runs low."):
+                   tr(L"不保留备用计算图。",L"待機用のグラフは保持しません。",L"No spare graph is kept."),p.muted,14,400,DT_WORDBREAK);
+        const bool fast=hasFastCache();
+        const int step=fast?60:72;
         auto row=[&](int id,int top,bool on,bool enabled,const Text& caption,const Text& hint) {
             s.box(x+22,top,w-44,1,p.line);
-            toggle(id,x+22,top+17,207,on,enabled,caption);
-            s.label(x+248,top+9,w-(id==CacheRam?428:270),54,hint,p.muted,14,400,DT_WORDBREAK);
+            toggle(id,x+22,top+(step-38)/2,207,on,enabled,caption);
+            s.label(x+248,top+(step-54)/2,w-(id==CacheRam?428:270),54,hint,p.muted,14,400,DT_WORDBREAK);
         };
         row(CachePredict,235,available.predict && retain,retain,tr(L"预测预热",L"先読み",L"Prewarm"),
             retain?tr(L"本机客户端连接或选档时，空闲引擎提前准备。",L"接続時や設定の選択時に、空いているエンジンで準備します。",
                        L"Prepare on local connect or preset selection while idle."):
                    tr(L"请先开启显存缓存。",L"ビデオメモリの保持が必要です。",L"Enable VRAM caching first."));
-        row(CacheRam,307,available.cacheRam,true,tr(L"系统内存",L"メインメモリ",L"System RAM"),
+        row(CacheRam,235+step,available.cacheRam,true,tr(L"系统内存",L"メインメモリ",L"System RAM"),
             tr(L"缓存上限，服务停止时释放。",L"上限です。停止時に解放します。",L"Limit. Freed on stop."));
-        button(CacheSize,x+w-168,324,142,Selector,edit && available.cacheRam,cacheLimit(available.cacheRamMiB),38);
-        row(CacheDisk,379,available.cacheDisk,true,tr(L"磁盘",L"ディスク",L"Disk"),
+        button(CacheSize,x+w-168,235+step+(step-38)/2,142,Selector,edit && available.cacheRam,cacheLimit(available.cacheRamMiB),38);
+        row(CacheDisk,235+step*2,available.cacheDisk,true,tr(L"磁盘",L"ディスク",L"Disk"),
             tr(L"重启后复用编译结果。关闭不会删除已有文件。",L"再起動後も再利用します。オフにしてもファイルは残ります。",
                L"Reuse builds after restart. Turning off keeps existing files."));
+        if (fast) row(CacheFast,235+step*3,available.cacheDisk && available.cacheFast,available.cacheDisk,
+            tr(L"快速磁盘缓存",L"高速キャッシュ",L"Fast disk cache"),
+            available.cacheDisk?tr(L"加快读取，每个档位占用更多磁盘空间。",L"読み込みを速めます。設定ごとに使うディスク容量が増えます。",
+                                   L"Faster loading uses more disk space per preset."):
+                                tr(L"请先开启磁盘缓存。",L"ディスクキャッシュをオンにしてください。",L"Enable disk caching first."));
         const bool warning=!available.cacheDisk && !available.cacheRam;
-        s.label(x+22,458,w-44,60,warning?tr(L"磁盘和内存均已关闭，切换档位可能重新编译。",L"切り替え時に再コンパイルが発生することがあります。",
+        s.label(x+22,fast?475:458,w-44,fast?48:60,warning?tr(L"磁盘和内存均已关闭，切换档位可能重新编译。",L"切り替え時に再コンパイルが発生することがあります。",
             L"Without disk or RAM caching, switching may require recompilation."):
             !available.standaloneRtx && (!available.permits(HybridLaunch::Torch) || available.pitchBatch)?
             tr(L"使用兼容的 RTX 路线时生效。请允许 PyTorch 并关闭音高微批处理。",

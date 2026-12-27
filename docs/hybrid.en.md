@@ -20,7 +20,7 @@ With Hybrid 1.20, a supported RTX card and a standard 32/40/48 kHz RVC v2 PTH vo
 The first run compiles graphs. Follow the stages in Server or Client and keep the disk cache for later starts. On a local connection, Prewarm prepares the selected preset while the engine is idle. It keeps at most one spare set of graphs and releases it when VRAM runs low.
 
 1. Select **TensorRT-RTX** in Server. Standalone is preselected on compatible RTX GPUs (Ampere or newer, Windows WDDM, CUDA 13 capable driver). For a custom embedder or a general ONNX voice, check ONNX Runtime or OpenVINO.
-2. With both installed, Auto prefers TensorRT-RTX for standard 48 kHz RVC v2 PTH voices with F0, the default embedder, CUDA Graph on and pitch batching off.The first run keeps your PTH and caches a converted copy. Auto can fall back to PyTorch CUDA if installed.
+2. With both installed, Auto prefers TensorRT-RTX for standard 40 or 48 kHz RVC v2 PTH voices with F0. Keep the default embedder, enable CUDA Graph and turn off pitch batching. The first run keeps your PTH and caches a converted copy. Auto falls back to PyTorch CUDA if preparation fails.
 3. **Curious how they sound?** Pick a runtime and confirm. It applies to your next live session or file conversion. If your choice is unavailable, Client asks you to pick again. Try Auto or [check the available options](faq.en.md#runtime).
 
 Auto selects the runtime. You choose the quality preset, and it stays put even when a game gets busy.
@@ -43,6 +43,21 @@ Examples use Hybrid 1.19.0 with resident ContentVec on TensorRT-RTX, 200 ms bloc
 
 [Compute and voice quality](development/hybrid-optimizations.en.md) · [RVC Sound Lab](https://yomihime.github.io/rvc-sound-lab/en.html#presets)
 
+## Trying other weights
+
+Start with both original files. For an easy listening comparison, change just one at a time.
+
+1. Stop the service. In Server → Components → Manage weights, select a file and choose **Generate from original**. This can take a few minutes on the CPU. Both originals stay in place. You can also import an existing Hybrid compact file.
+2. Start the service. In Client → Models → Compute, choose ContentVec and RMVPE separately. If your setup supports live switching, you can change the pair while speaking. Your choice applies only to your session and stays selected when you change presets.
+
+| Option | File | What to listen for |
+| --- | --- | --- |
+| ContentVec Compact 384 | `contentvec_384.pth` | Consonants and articulation |
+| RMVPE Compact 256 | `rmvpe_256.pth` | High notes and inflection |
+| RMVPE 32-frame core | `rmvpe_core32.pth` | Only used for an internal pitch window of 32 frames. All other windows require the original `rmvpe.pt`. |
+
+A slot's embedder override takes precedence. Direct downloads of the compact files are currently unavailable. If a shared session needs a cold build, try again once other sessions have stopped.
+
 ## Leaving some CPU time for other apps
 
 In Server, open **Inference → CPU settings** to limit Hybrid’s inference threads or choose a core type. Start with Auto for both. The list depends on which core types Windows can distinguish. The next time you start the service manually, it saves and applies the settings, including to CPU work on GPU routes.
@@ -57,7 +72,7 @@ RVC starts at G on CPU to leave more room for other apps. Your saved preset take
 
 For RVC, try **G, 200 ms blocks and 3 seconds of history** first. Allow OpenVINO GPU for all three stages in Server, then choose the same integrated GPU for each stage in Client. If you have headroom, try F and then D.
 
-- The first compilation may take a few minutes. After changing models or indexes, wait for preparation to finish before speaking.
+- The first compilation may take a few minutes. When you start a session, wait for setup to finish before speaking.
 - The GPU shares memory with the CPU. Watch the buffer while gaming, sharing your screen or running on battery, too. If RTF stays near 1 or the buffer keeps growing, go back to G or try 400 ms blocks. Longer blocks add delay.
 - The [integrated GPU optimizations](https://github.com/yomihime/voice-changer-hybrid/blob/main/BUILD.md) are off by default. Support varies by device and driver. If the start of a word or a high note sounds different, turn the optimizations off and compare the same phrase.
 
@@ -65,9 +80,18 @@ For RVC, try **G, 200 ms blocks and 3 seconds of history** first. Allow OpenVINO
 
 Filter the Client model list by the original **PTH** or **ONNX** file. Automatically converted copies share the original slot, number and cover.
 
-For TensorRT-RTX, stop the service and open **Inference → Preset cache** in Server. Your choices are saved and applied on the next start.
+While using Hybrid locally, open **Compute** to change the preset, block size, extra history, crossfade and installed ContentVec and RMVPE weights together. TensorRT-RTX, PyTorch CUDA, OpenVINO and ONNX Runtime show the options available on your current devices and runtime.
 
-- **VRAM** keeps one spare graph for 30 seconds by default. Even “Keep previous” releases it when VRAM runs low.
+To change voices, choose a compatible RVC model and press **F6**. Keep talking in your current voice while the new one loads. It takes over after the first successful audio block. If preparation fails, your current voice stays active. Changing models resets the speaker to 0 and the index mix to 0%. On a shared server, only your session changes.
+
+First-time compilation can take a while. If the audio skips, try a longer block. This adds some delay.
+
+### TensorRT-RTX cache
+
+For TensorRT-RTX, stop the service and open **Inference → Preset cache** in Server. Your choices are saved and applied on the next start. Enable disk caching to compile new configurations during a stream.
+
+- **VRAM** In Auto, each stream keeps one previous preset for 30 seconds by default. After that, it frees resources no longer in use by other streams or the server. Even “Keep previous” releases it when VRAM runs low.
+- **Fast disk cache** is available for standalone RTX. New entries load faster and use more space, so fewer presets fit within the same budget. Existing entries still work.
 - **Prewarm** lets an idle engine prepare a preset when a local, exclusive client connects or confirms a selection. This works with Auto and presets A, E, D, F and G. Starting immediately or compiling for the first time can still take a while.
 - **Disk and system RAM** store compiled data. Disk is on by default and survives restarts. RAM caching is off by default. Its limit is adjustable from 256 MiB to 64 GiB and defaults to 2 GiB. Stopping the service frees this memory. Running a graph still requires VRAM.
 
