@@ -134,42 +134,54 @@ index 6700cd5..33e2f9f 100644
 -            from configs.config import get_device_dtype_sm
 +            from ..configs.config import get_device_dtype_sm
 diff --git a/infer/rtrvc.py b/infer/rtrvc.py
-index ecd6b31..c4aa66a 100644
+index ecd6b31..bb36083 100644
 --- a/infer/rtrvc.py
 +++ b/infer/rtrvc.py
-@@ -11,3 +11,3 @@ from torchaudio.transforms import Resample
+@@ -3 +2,0 @@ from time import time as ttime
+-import faiss
+@@ -11,3 +10,3 @@ from torchaudio.transforms import Resample
 -from infer.hubert import extract_hubert_features, load_hubert_model
 -from i18n.i18n import I18nAuto
 -from tools.cuda_graph import run_cuda_graph
 +from .hubert import extract_hubert_features, load_hubert_model
 +from ..i18n.i18n import I18nAuto
 +from ..tools.cuda_graph import run_cuda_graph
-@@ -27 +27 @@ def get_synthesizer(pth_path, device=torch.device("cpu")):
+@@ -27 +26 @@ def get_synthesizer(pth_path, device=torch.device("cpu")):
 -    from infer.module.models import (
 +    from .module.models import (
-@@ -67,0 +68,3 @@ class RVC:
+@@ -67,0 +67,3 @@ class RVC:
 +        hubert_path=None,
 +        rmvpe_path=None,
 +        speaker_id=0,
-@@ -90,0 +94,3 @@ class RVC:
+@@ -85,2 +87 @@ class RVC:
+-                self.index = faiss.read_index(index_path)
+-                self.big_npy = self.index.reconstruct_n(0, self.index.ntotal)
++                self.index = config.load_index(index_path)
+@@ -90,0 +92,3 @@ class RVC:
 +            self.hubert_path = hubert_path
 +            self.rmvpe_path = rmvpe_path
 +            self.speaker_id = int(speaker_id)
-@@ -102 +108,3 @@ class RVC:
+@@ -102 +106,3 @@ class RVC:
 -                self.model = load_hubert_model(self.device, self.is_half)
 +                self.model = load_hubert_model(
 +                    self.device, self.is_half, self.hubert_path
 +                )
-@@ -111,0 +120 @@ class RVC:
+@@ -111,0 +118 @@ class RVC:
 +                self.n_spk = cpt["config"][-3]
-@@ -124,0 +134 @@ class RVC:
+@@ -124,0 +132 @@ class RVC:
 +                self.n_spk = last_rvc.n_spk
-@@ -132 +142 @@ class RVC:
+@@ -132 +140 @@ class RVC:
 -        except:
 +        except Exception:
-@@ -133,0 +144 @@ class RVC:
+@@ -133,0 +142 @@ class RVC:
 +            raise
-@@ -147,0 +159,8 @@ class RVC:
+@@ -142,3 +151,2 @@ class RVC:
+-        if new_index_rate != 0 and self.index_rate == 0:
+-            self.index = faiss.read_index(self.index_path)
+-            self.big_npy = self.index.reconstruct_n(0, self.index.ntotal)
++        if new_index_rate != 0 and getattr(self, "index", None) is None:
++            self.index = self.config.load_index(self.index_path)
+@@ -147,0 +156,8 @@ class RVC:
 +    def change_speaker_id(self, new_speaker_id):
 +        speaker_id = int(new_speaker_id)
 +        if speaker_id < 0 or speaker_id >= self.n_spk:
@@ -178,16 +190,26 @@ index ecd6b31..c4aa66a 100644
 +            )
 +        self.speaker_id = speaker_id
 +
-@@ -192 +211 @@ class RVC:
+@@ -192 +208 @@ class RVC:
 -            from infer.rmvpe import RMVPE
 +            from .rmvpe import RMVPE
-@@ -196 +215 @@ class RVC:
+@@ -196 +212 @@ class RVC:
 -                "assets/rmvpe/rmvpe.pt",
 +                self.rmvpe_path or "assets/rmvpe/rmvpe.pt",
-@@ -209 +228 @@ class RVC:
+@@ -209 +225 @@ class RVC:
 -            from infer.fcpe import FCPEInfer
 +            from .fcpe import FCPEInfer
-@@ -301 +320 @@ class RVC:
+@@ -253,7 +269,2 @@ class RVC:
+-                score, ix = self.index.search(npy, k=8)
+-                if (ix >= 0).all():
+-                    weight = np.square(1 / score)
+-                    weight /= weight.sum(axis=1, keepdims=True)
+-                    npy = np.sum(
+-                        self.big_npy[ix] * np.expand_dims(weight, axis=2), axis=1
+-                    )
++                npy = self.index.retrieve(npy)
++                if npy is not None:
+@@ -301 +312 @@ class RVC:
 -        sid = torch.LongTensor([0]).to(self.device)
 +        sid = torch.LongTensor([self.speaker_id]).to(self.device)
 diff --git a/tools/__init__.py b/tools/__init__.py

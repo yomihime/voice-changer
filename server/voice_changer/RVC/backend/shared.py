@@ -105,10 +105,8 @@ class OfficialStream(UpstreamRvcBackend):
     def update_settings(self, key, value):
         if key != "indexRatio":
             return super().update_settings(key, value)
-        # Upstream change_index_rate reads the index file again on every
-        # zero-to-positive transition. Shared lanes use the loaded pair only.
-        if value and (getattr(self.engine, "index", None) is None
-                      or getattr(self.engine, "big_npy", None) is None):
+        # A lane may only use the index prepared by the parent.
+        if value and getattr(self.engine, "index", None) is None:
             raise RvcIndexLoadError("Official shared index is not loaded")
         self.engine.index_rate = float(value)
 

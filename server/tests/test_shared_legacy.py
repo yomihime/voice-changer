@@ -187,7 +187,7 @@ class SharedLegacyTest(unittest.TestCase):
         parent.device, parent._ready = torch.device("cuda:0"), True
         parent.engine = SimpleNamespace(
             device="cuda:0", if_f0=False, cache_pitch=torch.zeros(1), cache_pitchf=torch.zeros(1),
-            index=Mock(), big_npy=object(), index_rate=.5, change_index_rate=Mock())
+            index=Mock(), index_rate=.5, change_index_rate=Mock())
         self.addCleanup(setattr, parent, "engine", None)
         a, b = self.open_pair()
         for lane, ratio in ((a, .3), (b, .4)):
@@ -197,7 +197,7 @@ class SharedLegacyTest(unittest.TestCase):
             lane.update(request(lane.key), f"key=indexRatio&val={ratio}".encode())
             self.assertEqual(engine.index_rate, ratio)
             self.assertIs(engine.index, parent.engine.index)
-            self.assertIs(engine.big_npy, parent.engine.big_npy)
+            self.assertFalse(hasattr(engine, "big_npy"))
         parent.engine.change_index_rate.assert_not_called()
         parent.engine.index.reconstruct_n.assert_not_called()
         self.assertEqual(parent.engine.index_rate, .5)

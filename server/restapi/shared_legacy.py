@@ -29,8 +29,11 @@ def ready_resource(backend, device, index_ratio):
     loaded = resource(backend)
     if not backend._ready or loaded is None or str(loaded.device) != device:
         return False
-    if index_ratio and (getattr(loaded, "index", None) is None or getattr(loaded, "big_npy", None) is None):
-        return False
+    if index_ratio:
+        if getattr(loaded, "index", None) is None:
+            return False
+        if backend.name == "legacy" and getattr(loaded, "big_npy", None) is None:
+            return False
     # A live change from a different pitch detector can leave RMVPE unloaded.
     # Never let each Official lane lazily load a separate model during inference.
     return (backend.name == "legacy" or not loaded.if_f0

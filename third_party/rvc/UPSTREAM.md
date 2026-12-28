@@ -31,8 +31,12 @@ retained difference exists:
   backend errors instead of leaving a partially initialized object.
 
 Per-device CUDA Graph ownership remains a host-lifecycle patch and must be
-verified on every upstream refresh. The vendored
-search and feature path follows the pinned upstream algorithm. Host chunk
+verified on every upstream refresh. The fork supplies the retrieval adapter in
+`server/voice_changer/RVC/backend/official_index.py`. It retains the eight-neighbor
+weighting for complete, nonzero matches, reads only the selected vectors from
+standard L2 IVF-Flat indexes, and retries incomplete rows with a bounded
+per-query search. Exact matches and missing neighbors have explicit handling.
+Host chunk
 framing and PCM unit conversion remain outside this vendor directory and are
 documented in `docs/rvc-upstream-integration.md`.
 

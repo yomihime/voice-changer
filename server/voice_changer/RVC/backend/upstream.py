@@ -12,6 +12,7 @@ from mods.log_control import VoiceChangaerLogger
 from downloader.WeightDownloader import rvcUpstreamAssetsPresent
 from voice_changer.RVC.backend.base import RvcBackendConfig, RvcInferenceRequest
 from voice_changer.RVC.backend.device import resolve_torch_device
+from voice_changer.RVC.backend.official_index import OfficialIndex
 from voice_changer.RVC.backend.config_mapping import (
     apply_upstream_runtime_setting,
     validate_upstream_f0,
@@ -147,6 +148,7 @@ class UpstreamRvcBackend:
                 device=self.device,
                 is_half=is_half,
                 cuda_graph=cuda_graph_enabled,
+                load_index=OfficialIndex,
             )
             logger.info("[Voice Changer][RVC Backend] Loading Official backend")
             kwargs = {}
