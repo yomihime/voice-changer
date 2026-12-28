@@ -2,6 +2,18 @@
 #include <windows.h>
 #include <dxgi.h>
 #include <wrl/client.h>
+#include <cstddef>
+#include <rvcn/rvcn.h>
+
+// Keep these in sync with the Windows x64 ctypes binding. In particular,
+// get_info writes the whole structure without accepting a caller buffer size.
+static_assert(RVCN_ABI_VERSION == 7);
+static_assert(sizeof(rvcn_stream_config) == 160);
+static_assert(offsetof(rvcn_stream_config, lite_mode) == 144);
+static_assert(offsetof(rvcn_stream_config, causal_hubert_path) == 152);
+static_assert(sizeof(rvcn_stream_info) == 360);
+static_assert(offsetof(rvcn_stream_info, join_crossfade_sec) == 344);
+static_assert(offsetof(rvcn_stream_info, causal_hubert) == 352);
 
 extern "C" __declspec(dllexport) int rvcn_dxgi_index(int ordinal) {
     using Microsoft::WRL::ComPtr;

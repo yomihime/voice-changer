@@ -6,7 +6,7 @@ import torch
 from mods.log_control import VoiceChangaerLogger
 
 from .legacy import LegacyRvcBackend
-from .rvcn import Stream
+from .rvcn import ENGINE_VERSION, Stream
 
 log = VoiceChangaerLogger.get_instance().getLogger()
 
@@ -134,8 +134,8 @@ class NativeRvcBackend(LegacyRvcBackend):
         # IPC v1 verifies the selected hardware using the CUDA ordinal. The
         # execution API is separate and the adapter is matched by LUID.
         accelerated = gpu >= 0 and torch.cuda.is_available()
-        return dict(info, nativeEngine="rvcn-3.0.0",
+        return dict(info, nativeEngine=f"rvcn-{ENGINE_VERSION}",
                     device=f"cuda:{gpu}" if accelerated else "cpu",
                     executionProvider="DirectML" if accelerated else "CPU",
                     nativeStream=self.stream.description if self.stream else None,
-                    effectiveOverlapMs=self.stream_key[4] * 10 if self.stream_key else None)
+                    effectiveOverlapMs=round(self.stream.info.join_crossfade_sec * 1000) if self.stream else None)

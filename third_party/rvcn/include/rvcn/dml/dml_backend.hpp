@@ -122,7 +122,16 @@ struct Device {
     slot_list_[0] = list;
     chk(d3d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "CreateFence");
     event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-    chk(create1(d3d, DML_CREATE_DEVICE_FLAG_NONE, DML_FEATURE_LEVEL_2_1, IID_PPV_ARGS(&dml)), "DMLCreateDevice1");
+    {
+      const HRESULT hr_dml = create1(d3d, DML_CREATE_DEVICE_FLAG_NONE, DML_FEATURE_LEVEL_2_1, IID_PPV_ARGS(&dml));
+      // DXGI_ERROR_UNSUPPORTED: the loaded DirectML.dll is older than the feature level asked for (the one in Windows 10 is)
+      if (hr_dml == DXGI_ERROR_UNSUPPORTED)
+        throw std::runtime_error(
+            "DMLCreateDevice1 failed (HRESULT 0x887a0004): the DirectML.dll of this Windows is too old (" + dll_path +
+            "). On Windows 10, put a newer DirectML.dll next to vcclient-server.exe (see \"Using a GPU\" in the README), "
+            "or choose the CPU backend.");
+      chk(hr_dml, "DMLCreateDevice1");
+    }
     chk(dml->CreateCommandRecorder(IID_PPV_ARGS(&recorder)), "CreateCommandRecorder");
     DML_FEATURE_LEVEL req[] = {DML_FEATURE_LEVEL_2_1, DML_FEATURE_LEVEL_3_0, DML_FEATURE_LEVEL_3_1, DML_FEATURE_LEVEL_4_0,
                                DML_FEATURE_LEVEL_4_1, DML_FEATURE_LEVEL_5_0, DML_FEATURE_LEVEL_5_1, DML_FEATURE_LEVEL_5_2,
@@ -132,6 +141,15 @@ struct Device {
     DML_FEATURE_DATA_FEATURE_LEVELS fl{};
     if (SUCCEEDED(dml->CheckFeatureSupport(DML_FEATURE_FEATURE_LEVELS, sizeof(q), &q, sizeof(fl), &fl)))
       max_feature_level = unsigned(fl.MaxSupportedFeatureLevel);
+    // The graphs use operators of feature level 5.1 (GELU).  With an older DirectML.dll (the one in older versions of
+    // Windows 11) the device is created, and building the graph then fails in CreateOperator with E_INVALIDARG: say why here
+    if (max_feature_level != 0 && max_feature_level < unsigned(DML_FEATURE_LEVEL_5_1)) {
+      char b[32];
+      std::snprintf(b, sizeof b, "%u.%u", max_feature_level >> 12, (max_feature_level >> 8) & 15u);
+      throw std::runtime_error("the DirectML.dll of this Windows is too old (" + dll_path + "): it supports DirectML feature level " + b +
+                               ", and 5.1 or later is needed. Put a newer DirectML.dll next to vcclient-server.exe (see \"Using a GPU\" in "
+                               "the README), or choose the CPU backend.");
+    }
   }
   Device(const Device&) = delete;
   Device& operator=(const Device&) = delete;
@@ -311,7 +329,7 @@ struct Emitted {
         } else {
           bl.resize(size_t(in.offset + in.bytes), 0);
           uint16_t* h = reinterpret_cast<uint16_t*>(bl.data() + in.offset);
-          for (UINT i = 0; i < in.elems; ++i) h[i] = uint16_t(_cvtss_sh(data[i], _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
+          for (UINT i = 0; i < in.elems; ++i) h[i] = uint16_t(_cvtss_sh(data[i], _MM_FROUND_TO_NEAREST_INT));
         }
       } else {
         in.offset = align(in_bytes, 256);
@@ -809,8 +827,8 @@ class Runner {
       uint16_t* h = reinterpret_cast<uint16_t*>(dst);
       size_t k = 0;
       for (; k + 8 <= n; k += 8)
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(h + k), _mm256_cvtps_ph(_mm256_loadu_ps(src + k), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
-      for (; k < n; ++k) h[k] = uint16_t(_cvtss_sh(src[k], _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(h + k), _mm256_cvtps_ph(_mm256_loadu_ps(src + k), _MM_FROUND_TO_NEAREST_INT));
+      for (; k < n; ++k) h[k] = uint16_t(_cvtss_sh(src[k], _MM_FROUND_TO_NEAREST_INT));
     }
   }
   float* input_map_f32(size_t i) { return elem_ == 4 ? reinterpret_cast<float*>(up_map_ + rin_[i].offset) : nullptr; }
