@@ -36,6 +36,10 @@ With standard resident ContentVec on TensorRT-RTX, a 200 ms block and 3 s of his
 
 **With 10 s of history, E** starts with 515 positions and keeps 320, 240 and 159 at layers 10, 11 and 12. The decoder still receives 316 frames. Total work falls from 101.68 to 95.46 GMAC, the voice score changes from 88.83 to 88.67 and median processing time drops from 9.15 to 8.93 ms. Unmatched shapes keep full content encoding.
 
+**Revise the end of the history at speech onset.** With G on OpenVINO CPU, a 400 ms packet adds 20 feature frames. When the encoder also revisits the preceding 32 frames, the ring buffer writes 52 frames together and advances the clock by 20. This converts each value to FP16 once and leaves the older history in place.
+
+We replayed the same input in both execution orders on four P-cores of a Core i7-12700K, with 3 seconds of history and an 85 ms crossfade. Output samples and SOLA offsets matched exactly. The median time saved per packet was **3.28 ms** across all 312 pairs and **9.78 ms** for the 122 pairs with an extended refresh.
+
 ## Optimize arithmetic and call count separately
 
 **Shorter pitch windows.** At 200 ms with 3 s of history, TensorRT-RTX E joins D, F and G in reducing the RMVPE window from 630 to 310 ms. E uses this shortcut only at that setting. The 32 frames including both endpoints reduce work from 2.30 to 1.15 GMAC. E’s voice score went from 89.33 to 89.17 and its median time from 7.63 to 7.32 ms in alternating runs. E and D keep the previous estimate for the first 30 ms. F and G blend old and new estimates 60∶40 only where both are voiced and differ by less than 8% in the overlap. New input remains unsmoothed.This comparison isolates the shorter window. The standalone runtime also skips convolution work outside the receptive field, bringing short-window pitch estimation to 0.95 GMAC in the table below.
@@ -57,6 +61,14 @@ At original pitch, A's contour score rose from 82.30 to 84.36, rhythm rose from 
 A 40 ms packet has 1,920 samples, while an 85 ms crossfade spans 4,080. SOLA compares normalized correlations and penalizes candidates that drift far from the previous offset. Mix the full overlap, commit just 1,920 samples and carry the unplayed tail into the next mix. The clock still advances by 40 ms.
 
 For stable vowels A also tries a fade spanning a whole number of periods. It retains the regular fade if the candidate increases either the PCM peak or the largest adjacent sample step. Quiet attacks, abrupt level changes and regions already repaired by local WSOLA skip this step. With simulated device callbacks and an 85 ms crossfade, reducing the block from 200 to 40 ms cut estimated main output latency from **353 to 182 ms**. Calls per second rose from 5 to 25.
+
+### Why a whisper can dip at a join
+
+Mix two equally loud breaths at half amplitude each. If their waveforms are uncorrelated, power at the centre falls by half, about 3 dB. After SOLA alignment, we apply gain only to sustained, level-matched signals with low correlation. For fade coefficient `f` and correlation `ρ`, the gain is `1 / √(1 − 2(1 − ρ) f (1 − f))`. Both endpoints stay at unity. Detected attacks, quiet backgrounds and peaks with little headroom keep the original fade.
+
+Across five presets at 48 kHz, with 3 s of history, 120–200 ms blocks and an 85 ms fade, 391 of 54,600 joins qualified. For those joins, the mean absolute deviation from the interpolated input power in the centre 10 ms fell from **2.20 to 0.31 dB**. In the region 5–20 ms from the centre, two joins had an increase greater than 0.1 dB. This metric describes only the join.
+
+[TPU Voice Quality v1](https://isd.pu-toyama.ac.jp/~parham/sp_TPUVQ_v1.html) · Parham Mokhtari & Daisuke Morikawa (2022), “Introducing a Japanese multi-talker database of laryngeal voice qualities,” *Proceedings of the Spring Meeting of the Acoustical Society of Japan*, 2-3Q-10, pp. 1165–1166. [ESC-50](https://github.com/karolpiczak/ESC-50) · Karol J. Piczak (2015).
 
 ## Share GPU resources without sharing speech state
 
