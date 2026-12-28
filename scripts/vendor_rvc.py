@@ -140,16 +140,21 @@ def extract_source(upstream: Path, destination: Path, manifest: dict) -> None:
 
 
 def apply_patch(destination: Path) -> None:
+    # Some pinned blobs have mixed endings. Match hunks as LF after verifying
+    # the original bytes, even if the checkout converted the patch to CRLF.
     subprocess.run(
         [
             "git",
+            "-c",
+            "core.autocrlf=input",
             "apply",
             "--unsafe-paths",
             "--unidiff-zero",
             "--whitespace=nowarn",
             f"--directory={destination.resolve().as_posix()}",
-            str(PATCH),
+            "-",
         ],
+        input=PATCH.read_bytes().replace(b"\r\n", b"\n"),
         cwd=ROOT,
         check=True,
     )
@@ -199,6 +204,8 @@ def refresh_patch(upstream: Path, manifest: dict) -> None:
         process = subprocess.run(
             [
                 "git",
+                "-c",
+                "core.autocrlf=input",
                 "diff",
                 "--no-index",
                 "--binary",
