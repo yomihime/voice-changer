@@ -100,10 +100,10 @@ class StableRelease(unittest.TestCase):
 
     def test_engine_attribution(self):
         for key, label, member in [
-            ("vcc", "3.0.1", "third_party/rvcn/third_party/DirectX-Headers/LICENSE"),
-            ("vcc", "3.0.1", "third_party/rvcn/UPSTREAM.md"),
-            ("vcc", "3.0.1", "third_party/rvc/vendor-manifest.json"),
-            ("rvc-official", "1.2.1", "third_party/rvc/LICENSE"),
+            ("vcc", packages.VERSION, "third_party/rvcn/third_party/DirectX-Headers/LICENSE"),
+            ("vcc", packages.VERSION, "third_party/rvcn/UPSTREAM.md"),
+            ("vcc", packages.VERSION, "third_party/rvc/vendor-manifest.json"),
+            ("rvc-official", packages.OFFICIAL_VERSION, "third_party/rvc/LICENSE"),
             ("rvc-hybrid", "1.19.0", "LICENSE-NOTICE"),
         ]:
             with self.subTest(key=key, member=member):
@@ -173,9 +173,9 @@ class StableRelease(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "min_client_version"):
                 stable.assemble(self.inputs, self.root / "understated", plan, self.key, "Hybrid")
 
-    def test_rebuilt_engines_have_distinct_installer_versions(self):
-        self.assertEqual((packages.VERSION, packages.OFFICIAL_VERSION), ("3.0.0", "1.2.0"))
-        for name, label in (("vcc", "3.0.1"), ("rvc-official", "1.2.1")):
+    def test_stable_and_standalone_recipes_use_current_engine_versions(self):
+        self.assertEqual((packages.VERSION, packages.OFFICIAL_VERSION), ("3.0.3", "1.2.2"))
+        for name, label in (("vcc", packages.VERSION), ("rvc-official", packages.OFFICIAL_VERSION)):
             path = self.inputs / stable.filename(name, label)
             installation = packages.offline.plan(self.root / "empty", path, root=self.inputs, detect="recipe")
             self.assertEqual(installation["version"], label)
@@ -186,7 +186,7 @@ class StableRelease(unittest.TestCase):
     def test_engine_revision_install_upgrade_and_rollback_with_inert_runtime(self):
         offline = packages.offline
         runtime = archive(self.root / "environment.zip", split("runtime", lock=packages.manage.LOCK.read_bytes()))
-        for engine, previous in (("vcc", packages.VERSION), ("rvc-official", packages.OFFICIAL_VERSION)):
+        for engine, previous in (("vcc", "3.0.1"), ("rvc-official", "1.2.1")):
             label = self.first.versions[engine]
             new = self.inputs / stable.filename(engine, label)
             # Synthesize a predecessor without consulting any published archive.

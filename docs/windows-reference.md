@@ -206,7 +206,7 @@ Windows x64 では、次のどちらか一方を短い書き込み可能なパ�
 
 新規セットアップでは Hybrid を優先して案内します。既存の選択やモデルは引き継ぎます。Hybrid 1.19 で標準の RVC v2 PTH を直接使う場合は [PyTorch CUDA](hybrid.md#runtime) を選びます。対応する ONNX を NVIDIA GPU で使う場合は [Hybrid の品質と速度](hybrid.md#全段-cuda-の品質と速度) を参照してください。
 
-VCC 3.0.0 は従来の `vcc` と同じ枠に入ります。標準の RVC v2 PTH と RMVPE なら、まずは 200 ms で試してみてください。GPU では DirectML、CPU では CPU 版の処理を使います。ZIP 名の `cuda` は従来の処理と共有する実行環境を指します。更新前のバージョンが残っていれば、サービス停止後にコンポーネント画面で VCC だけを戻せます。
+VCC 3.0.3 は従来の `vcc` と同じ枠に入ります。標準の RVC v2 PTH と RMVPE なら、まずは 200 ms で試してみてください。GPU では DirectML、CPU では CPU 版の処理を使います。ZIP 名の `cuda` は従来の処理と共有する実行環境を指します。更新前のバージョンが残っていれば、サービス停止後にコンポーネント画面で VCC だけを戻せます。
 
 1. 信頼できる `vcc-engine-…zip`、`rvc-official-engine-…zip`、`rvc-hybrid-engine-…zip` のいずれかを用意します。実行コードを含むため、配布元の `SHA256SUMS` と照合してください。
 2. 対応する実行環境 ZIP がある場合は、エンジン ZIP と一緒に `packages\` に置いてエンジンをインストールします。既に一致する環境があればそれを再利用します。
@@ -237,7 +237,7 @@ LAN を管理する場合は、サービスを停止してからアドレスを�
 ```powershell
 .\vcctl.bat doctor --offline --no-input --json
 .\vcctl.bat components scan --offline --json
-.\vcctl.bat install plan --package packages\vcc-engine-3.0.0-windows-x64-cuda.zip --out offline-plan.json --offline --no-input --json
+.\vcctl.bat install plan --package packages\vcc-engine-3.0.3-windows-x64-cuda.zip --out offline-plan.json --offline --no-input --json
 $job = .\vcctl.bat install apply --plan offline-plan.json --offline --no-input --json --background | ConvertFrom-Json
 .\vcctl.bat operations wait --id $job.operation_id --timeout 600 --no-input --json
 ```
@@ -255,7 +255,7 @@ $job = .\vcctl.bat install apply --plan offline-plan.json --offline --no-input -
 `recipes plan` はローカルで計画を作成します。内容を確認し、取得を開始する場合だけ `recipes fetch` を実行します。出力先には未使用のファイル名を指定します。
 
 ```powershell
-$engine = "packages\vcc-engine-3.0.0-windows-x64-cuda.zip"
+$engine = "packages\vcc-engine-3.0.3-windows-x64-cuda.zip"
 .\vcctl.bat recipes plan --package $engine --out dependencies.json --json
 .\vcctl.bat recipes fetch --package $engine --plan dependencies.json --out engine-with-wheels.zip --online
 ```

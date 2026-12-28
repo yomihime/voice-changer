@@ -23,7 +23,7 @@ BUNDLE = "voice-changer-desktop-windows-x64.zip"
 APP = {"client": "voice-changer-native-windows-x64.zip",
        "server": "voice-changer-server-native-windows-x64.zip"}
 ENGINE_PROFILES = {"vcc": "cuda", "rvc-official": "cuda", "rvc-hybrid": "cpu"}
-VCC_V3 = "3.0.0"
+VCC_V3 = "3.0.3"
 INDEX = "desktop.json"
 SOURCE = ROOT / "desktop-center"
 
@@ -396,7 +396,7 @@ def assemble(output, *, combined=False, offline=False, config=None, local_center
             if (not (catalog_only or combined) or not previous or
                     not components["vcc"]["version"].startswith("1.") or
                     not (output / f"vcc-engine-{VCC_V3}-windows-x64-cuda.zip").is_file()):
-                raise ValueError("VCC v3 requires a Legacy catalog and a separate 3.0.0 engine package")
+                raise ValueError(f"VCC v3 requires a Legacy catalog and a separate {VCC_V3} engine package")
         elif legacy and legacy != "first":
             original = frozen_vcc(legacy, key)
             if components.setdefault("vcc", original) != original or original["sequence"] >= sequence:

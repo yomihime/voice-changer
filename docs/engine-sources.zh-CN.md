@@ -4,7 +4,7 @@
 
 同一个音色可以交给不同引擎处理。引入的代码仍由原作者和相应权利人享有版权，沿用各自的许可证。安装包版本号由本分支管理。
 
-## VCC · [VCClient v.3.0.0 / src/engines/rvc](https://github.com/w-okada/voice-changer/tree/ed1be2409e24347e5aa2a73d48a14d807c99c306/src/engines/rvc)
+## VCC · [VCClient v.3.0.3 / src/engines/rvc](https://github.com/w-okada/voice-changer/tree/d9bcc8b3fdf9ecd5f836078e65c642a804a066f7/src/engines/rvc)
 
 Copyright (c) 2026 w-okada · [MIT](../third_party/rvcn/LICENSE)
 
@@ -16,7 +16,7 @@ Windows 版提取 RVC 的 CPU 和 DirectML 推理路径，将下列 C++ 文件�
 - `src/rvcn_internal.hpp` · `include/rvcn/` · `include/rvcn/dml/`
 - [MSVC](../scripts/rvcn/build.cmd) → `server/voice_changer/RVC/backend/rvcn.dll` → [Python](../server/voice_changer/RVC/backend/native.py)
 
-本分支扩展了音高历史，调整了 DirectML 加载和重置处理。原生路径面向使用标准 HuBERT Base 的兼容 RVC v2 PTH，不匹配的模型沿用旧路径。 [rvcn · UPSTREAM](../third_party/rvcn/UPSTREAM.md)
+本分支扩展了音高历史，调整了 DirectML 加载和重置处理。原生路径面向使用标准 HuBERT Base 的兼容 RVC v2 PTH，不匹配的模型沿用旧路径。沿用标准权重，包内不含因果模型。 [rvcn · UPSTREAM](../third_party/rvcn/UPSTREAM.md)
 
 ## RVC Official · [RVC-Project / Retrieval-based-Voice-Conversion-WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/tree/81eed5e8f68b6bed1789f682fe78cdd324495afc)
 
@@ -24,7 +24,7 @@ Copyright (c) 2023 liujing04, 源文雨, Ftps · [MIT](../third_party/rvc/LICENS
 
 实时推理从 `infer/rtrvc.py` 进入。保留 `infer/`、`infer/module/` 下的内容、音高与合成模块，以及 `tools/cuda_graph.py`、`tools/file_io.py` 和所需配置、语言文件。不包含训练、WebUI 和 VST。
 
-这份运行时代码同时收录于 RVC Official 和 VCC 包。本分支负责模块路径、权重位置、说话人选择、异常处理和 Worker 接入。独立的 Official 包不包含 rvcn.dll。
+这份运行时代码同时收录于 RVC Official 和 VCC 包。本分支负责模块路径、权重位置、说话人选择、异常处理和 Worker 接入。[索引检索](../server/voice_changer/RVC/backend/official_index.py) 按需读取标准 IVF-Flat 中命中的向量，只对候选不足的帧扩大搜索范围。独立的 Official 包不包含 rvcn.dll。
 
 [UPSTREAM](../third_party/rvc/UPSTREAM.md) · [File map / SHA-256](../third_party/rvc/vendor-manifest.json) · [Patch](../third_party/rvc/patches/0001-vcclient-runtime-adapter.patch) · [Adapter](../server/voice_changer/RVC/backend/upstream.py)
 

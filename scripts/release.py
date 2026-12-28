@@ -212,7 +212,7 @@ def main():
     mode.add_argument("--verify", type=Path, metavar="DIR")
     mode.add_argument("--build", action="store_true")
     parser.add_argument("--notes", default="")
-    parser.add_argument("--vcc-v3", action="store_true", help="Upgrade VCC 1.x to 3.0.0 with the desktop release")
+    parser.add_argument("--vcc-v3", action="store_true", help=f"Upgrade VCC 1.x to {desktop.VCC_V3} with the desktop release")
     parser.add_argument("--sequence", type=int, help="Override the next catalog number when maintaining multiple channels")
     parser.add_argument("--stage", type=Path, help="Group verified assets by GitHub repository in a new folder")
     args = parser.parse_args()

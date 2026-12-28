@@ -44,8 +44,8 @@ Voice Changer · ライセンスと配布物 / Distribution notices
 
    VCC package, native rvcn (MIT)
    Copyright (c) 2026 w-okada
-   VCClient v.3.0.0, src/engines/rvc (CPU and DirectML subset).
-   https://github.com/w-okada/voice-changer/tree/ed1be2409e24347e5aa2a73d48a14d807c99c306/src/engines/rvc
+   VCClient v.3.0.3, src/engines/rvc (CPU and DirectML subset).
+   https://github.com/w-okada/voice-changer/tree/d9bcc8b3fdf9ecd5f836078e65c642a804a066f7/src/engines/rvc
    The C API, stream and DirectML sources build server/voice_changer/RVC/backend/rvcn.dll.
    See third_party/rvcn/UPSTREAM.md and third_party/rvcn/LICENSE.
    DirectX-Headers (MIT), Copyright (c) Microsoft Corporation.
@@ -59,6 +59,7 @@ Voice Changer · ライセンスと配布物 / Distribution notices
    Selected infer/, tools/, configs/ and i18n/ files are under third_party/rvc/.
    See its LICENSE, UPSTREAM.md and vendor-manifest.json for the exact revision,
    source paths, checksums and local adapter patch. No upstream WebUI is bundled.
+   The fork supplies the Official worker's bounded, per-frame IVF lookup adapter.
 
    Hybrid is maintained separately: https://github.com/yomihime/voice-changer-hybrid
    The VCC and RVC Official payloads above are separate downloads.

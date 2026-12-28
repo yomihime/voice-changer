@@ -24,16 +24,16 @@ else:
 
 
 ROOT = manage.ROOT
-VERSION = "3.0.0"
+VERSION = "3.0.3"
 RUNTIME_VERSION = "1.0.0"
 RUNTIME_REVISION = "1"
 LOCK = offline.LOCK_FILE
 PLUGIN = f"vcc-engine-{VERSION}-windows-x64-cuda.zip"
-OFFICIAL_VERSION = "1.2.0"
+OFFICIAL_VERSION = "1.2.2"
 OFFICIAL = f"rvc-official-engine-{OFFICIAL_VERSION}-windows-x64-cuda.zip"
-# Stable rebuilds have different payloads from the legacy downloads. Keep the
-# revision in both the ZIP name and the embedded installer manifest.
-STABLE_ENGINES = {"vcc": "3.0.1", "rvc-official": "1.2.1"}
+# The standalone and stable builders use the same sources and recipe.
+# Never reuse an already published revision for a changed payload.
+STABLE_ENGINES = {"vcc": VERSION, "rvc-official": OFFICIAL_VERSION}
 
 
 def hybrid_version(source):
