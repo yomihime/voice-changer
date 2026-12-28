@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define RVCN_BACKEND_IFACE_VERSION 2
+#define RVCN_BACKEND_IFACE_VERSION 5
 
 typedef struct rvcn_backend_params {
   uint32_t struct_size;
@@ -35,11 +35,17 @@ typedef struct rvcn_backend_params {
   const char* index_path; /* NULL or "": no index */
   float index_ratio;      /* 0..1 */
   float protect;          /* 0..0.5 (0.5: off) */
+  /* The last skip_tail_frames (10 ms) frames of the tail are right context only: the caller does not read them.
+   * A backend may leave them out (out_samples shorter by that many frames) or ignore this and return the whole tail. */
+  int32_t skip_tail_frames;
+  /* CPU backend: not NULL = this causal HuBERT file replaces hubert_path, and the windows given to process_window
+   * follow each other, each block_samples further (reset starts over).  Other backends do not read it. */
+  const char* causal_hubert_path;
 } rvcn_backend_params;
 
 typedef struct rvcn_backend_instance {
   void* self;
-  int32_t sample_rate, out_samples, frames, has_f0, n_speakers, samples_per_frame;
+  int32_t sample_rate, out_samples, frames, has_f0, n_speakers, samples_per_frame; /* out_samples: written per call */
   int32_t speaker_needs_rebuild; /* 1: the speaker is baked into the compiled graph (set_speaker fails) */
   double build_ms;
   char description[192]; /* resolved configuration, for logs */
@@ -53,6 +59,13 @@ typedef struct rvcn_backend_instance {
   /* times: hubert_ms, f0_ms, synth_ms (0 when the backend cannot separate the stages), index_ms */
   int (*process_window)(void* self, const float* window, float* out, double* times, char* err, size_t errn);
   int (*reset)(void* self, char* err, size_t errn);
+  /* The noise gate.  While it is closed the stream calls skip_window instead of process_window (same window, no
+   * output; times as in process_window), and resume before the first process_window afterwards.  Both run on the audio
+   * thread and must be quick: skip_window does only what the backend needs to follow the input, resume drops the
+   * history that depends on the windows that were not converted.
+   * NULL: skip_window does nothing, resume calls reset. */
+  int (*skip_window)(void* self, const float* window, double* times, char* err, size_t errn);
+  int (*resume)(void* self, char* err, size_t errn);
   int (*set_pitch)(void* self, float semitones);
   int (*set_speaker)(void* self, int32_t speaker, char* err, size_t errn);
   void (*destroy)(void* self);

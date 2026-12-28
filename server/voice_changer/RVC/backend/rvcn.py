@@ -1,8 +1,12 @@
-"""Minimal binding for w-okada rvcn stream ABI 5 (Windows x64)."""
+"""Minimal binding for w-okada rvcn stream ABI 7 (Windows x64)."""
 import ctypes as c
 from pathlib import Path
 
 import numpy as np
+
+
+ABI_VERSION = 7
+ENGINE_VERSION = "3.0.3"
 
 
 class _Config(c.Structure):
@@ -15,21 +19,30 @@ class _Config(c.Structure):
         ("ratio", c.c_float), ("protect", c.c_float),
         *((key, c.c_int) for key in ("f0", "precision", "device", "threads")),
         ("cpus", c.c_void_p), ("count", c.c_int), ("spin", c.c_int), ("seed", c.c_uint64),
+        ("lite_mode", c.c_int), ("causal_hubert_path", c.c_char_p),
     ]
 
 
 class _Info(c.Structure):
     _fields_ = [
-        ("config", c.c_int * 10), ("times", c.c_double * 8),
-        ("description", c.c_char * 192), ("index", c.c_int * 2),
-        ("sizes", c.c_int64 * 3), ("index_ms", c.c_double),
+        *((key, c.c_int) for key in ("backend", "model_sample_rate", "in_sample_rate",
+          "out_sample_rate", "has_f0", "n_speakers", "speaker_needs_rebuild",
+          "window_samples", "chunk_in_samples", "chunk_out_samples")),
+        *((key, c.c_double) for key in ("chunk_sec", "context_sec", "crossfade_sec", "sola_sec",
+          "latency_sec", "resample_delay_in_sec", "resample_delay_out_sec", "build_ms")),
+        ("description", c.c_char * 192),
+        ("index_loaded", c.c_int), ("index_queries", c.c_int),
+        ("index_vectors", c.c_int64), ("index_lists", c.c_int64), ("index_bytes", c.c_int64),
+        ("index_load_ms", c.c_double), ("lite_mode", c.c_int),
+        ("join_crossfade_sec", c.c_double), ("causal_hubert", c.c_int),
     ]
 
 
 def _library():
     lib = c.CDLL(str(Path(__file__).with_name("rvcn.dll")))
-    if lib.rvcn_abi_version() != 5:
-        raise RuntimeError("Unsupported rvcn ABI")
+    abi = lib.rvcn_abi_version()
+    if abi != ABI_VERSION:
+        raise RuntimeError(f"rvcn ABI {abi} does not match the expected ABI {ABI_VERSION}")
     ptr, integer = c.c_void_p, c.c_int
     lib.rvcn_dxgi_index.argtypes = [integer]
     lib.rvcn_last_error.argtypes = [ptr]
@@ -66,9 +79,15 @@ class Stream:
             setattr(config, key, value)
         self.check(self.lib.rvcn_stream_create(c.byref(config), c.byref(self.handle)))
         info = _Info()
-        self.check(self.lib.rvcn_stream_get_info(self.handle, c.byref(info)))
+        try:
+            self.check(self.lib.rvcn_stream_get_info(self.handle, c.byref(info)))
+        except Exception:
+            self.close()
+            raise
+        self.info = info
         self.description = info.description.decode(errors="replace")
-        self.chunk = info.config[8]
+        self.chunk = info.chunk_in_samples
+        self.causal_hubert = bool(info.causal_hubert)
 
     def check(self, code):
         if code:
@@ -86,7 +105,7 @@ class Stream:
 
     def update(self, pitch, ratio, protect):
         self.check(self.lib.rvcn_stream_set_pitch_shift(self.handle, pitch))
-        if ratio:
+        if self.info.index_loaded or ratio:
             self.check(self.lib.rvcn_stream_set_index(self.handle, ratio, protect))
 
     def reset(self):

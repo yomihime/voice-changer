@@ -625,12 +625,12 @@ class Stub {
         after = json.loads(index.read_bytes())
         vcc = self.root / "vcc3"
         vcc.mkdir()
-        engine(vcc, "vcc", "3.0.0")
+        engine(vcc, "vcc", desktop.VCC_V3)
         with patch.dict(os.environ, VC_DESKTOP_NOTES="VCC", VC_DESKTOP_PREVIOUS=str(index),
                         VC_VCC_RELEASE="v3"):
             desktop.assemble(vcc, catalog_only=True, config=(None, feed, assets+"v3/", version, 4))
         upgraded = json.loads((vcc / desktop.INDEX).read_bytes())["components"]
-        self.assertEqual(upgraded["vcc"]["version"], "3.0.0")
+        self.assertEqual(upgraded["vcc"]["version"], desktop.VCC_V3)
         for app in ("client", "server", "rvc-hybrid", "rvc-official"):
             self.assertEqual(upgraded[app], after["components"][app])
         for key in ("client", "server", "rvc-official", "vcc"):

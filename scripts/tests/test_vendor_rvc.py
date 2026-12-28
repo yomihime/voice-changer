@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -46,6 +47,23 @@ class VendorManifestTest(unittest.TestCase):
             (rebuilt / "infer/example.py").write_bytes(b"one\ntwo\n")
             with patch.object(vendor_rvc, "VENDOR", actual):
                 vendor_rvc.compare_runtime(rebuilt, manifest)
+
+    @unittest.skipUnless(shutil.which("git"), "Vendor replay requires Git")
+    def test_replay_accepts_a_crlf_patch_against_mixed_upstream_endings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "runtime"
+            source.mkdir()
+            module = source / "example.py"
+            module.write_bytes(b"import tools\r\nimport config\n")
+            adapter = root / "adapter.patch"
+            adapter.write_bytes(
+                b"--- a/example.py\r\n+++ b/example.py\r\n"
+                b"@@ -1,2 +1,2 @@\r\n-import tools\r\n+from . import tools\r\n import config\r\n"
+            )
+            with patch.object(vendor_rvc, "PATCH", adapter):
+                vendor_rvc.apply_patch(source)
+            self.assertEqual(module.read_bytes(), b"from . import tools\nimport config\n")
 
 
 if __name__ == "__main__":

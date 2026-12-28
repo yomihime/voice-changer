@@ -35,6 +35,14 @@
 #pragma once
 #include "core.hpp"
 
+// Keep the upstream unroll hints on compilers that understand them.
+#if defined(__GNUC__) || defined(__clang__)
+#define RVCN_DETAIL_PRAGMA(x) _Pragma(#x)
+#define RVCN_UNROLL(n) RVCN_DETAIL_PRAGMA(GCC unroll n)
+#else
+#define RVCN_UNROLL(n)
+#endif
+
 namespace rvcn {
 
 enum class Post : uint8_t { None, Relu, LRelu };
@@ -121,7 +129,7 @@ struct Lane : W {
 // acc[j] += w * x[j][U] for one input channel (U = element of the 4 loaded inputs).
 template <int NT, int U>
 RVCN_INLINE void lane_step(__m256* a, __m256 w0, __m256 w1, const float32x4_t* xv) {
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
   for (int j = 0; j < NT; ++j) {
     a[2 * j].lo = vfmaq_laneq_f32(a[2 * j].lo, w0.lo, xv[j], U);
     a[2 * j].hi = vfmaq_laneq_f32(a[2 * j].hi, w0.hi, xv[j], U);
@@ -136,7 +144,7 @@ RVCN_INLINE int accum_lane(__m256* a, const typename W::T* w, const float* x, pt
   int c = 0;
   for (; c + 4 <= ic; c += 4) {
     float32x4_t xv[NT];
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
     for (int j = 0; j < NT; ++j) xv[j] = vld1q_f32(x + j * xs + c);
     lane_step<NT, 0>(a, W::ld(w), W::ld(w + 8), xv);
     lane_step<NT, 1>(a, W::ld(w + 16), W::ld(w + 24), xv);
@@ -159,7 +167,7 @@ struct Half : W {
 inline int half_flush = 32;
 template <int NT, int U>
 RVCN_INLINE void half_step(float16x8_t* h, float16x8_t w0, float16x8_t w1, const float16x4_t* xv) {
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
   for (int j = 0; j < NT; ++j) {
     h[2 * j] = vfmaq_lane_f16(h[2 * j], w0, xv[j], U);
     h[2 * j + 1] = vfmaq_lane_f16(h[2 * j + 1], w1, xv[j], U);
@@ -170,7 +178,7 @@ RVCN_INLINE float16x8_t ld_h(const uint16_t* p) { return vreinterpretq_f16_u16(v
 template <int NT>
 RVCN_INLINE void half_group(float16x8_t* h, const uint16_t* w, const float* x, ptrdiff_t xs) {
   float16x4_t xv[NT];
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
   for (int j = 0; j < NT; ++j) xv[j] = vcvt_f16_f32(vld1q_f32(x + j * xs));
   half_step<NT, 0>(h, ld_h(w), ld_h(w + 8), xv);
   half_step<NT, 1>(h, ld_h(w + 16), ld_h(w + 24), xv);
@@ -186,7 +194,7 @@ RVCN_INLINE int accum_half(__m256* a, const uint16_t* w, const float* x, ptrdiff
   int c = 0;
   while (c < n4) {
     float16x8_t h[4 * NT];
-#pragma GCC unroll 32
+RVCN_UNROLL(32)
     for (int i = 0; i < 4 * NT; ++i) h[i] = vdupq_n_f16(0);
     const int stop = c + half_flush < n4 ? c + half_flush : n4;
     for (; c + 8 <= stop; c += 8) {
@@ -199,7 +207,7 @@ RVCN_INLINE int accum_half(__m256* a, const uint16_t* w, const float* x, ptrdiff
       w += 64;
       c += 4;
     }
-#pragma GCC unroll 16
+RVCN_UNROLL(16)
     for (int i = 0; i < 2 * NT; ++i) {
       const float16x8_t v = vaddq_f16(h[i], h[2 * NT + i]);
       a[i].lo = vaddq_f32(a[i].lo, vcvt_f32_f16(vget_low_f16(v)));
@@ -231,14 +239,14 @@ RVCN_INLINE void accum(__m256* a, const typename W::T* w, const float* x, ptrdif
 #endif
   if (CH > 1 && ic >= CH) {
     __m256 e[CH - 1 > 0 ? (CH - 1) * 2 * NT : 1];
-#pragma GCC unroll 16
+RVCN_UNROLL(16)
     for (int i = 0; i < (CH - 1) * 2 * NT; ++i) e[i] = _mm256_setzero_ps();
     for (; c + CH <= ic; c += CH) {
-#pragma GCC unroll 4
+RVCN_UNROLL(4)
       for (int u = 0; u < CH; ++u) {
         __m256* acc = u == 0 ? a : e + (u - 1) * 2 * NT;
         const __m256 w0 = W::ld(w + 16 * u), w1 = W::ld(w + 16 * u + 8);
-#pragma GCC unroll 4
+RVCN_UNROLL(4)
         for (int j = 0; j < NT; ++j) {
           const __m256 b = _mm256_broadcast_ss(x + j * xs + c + u);
           acc[2 * j] = _mm256_fmadd_ps(b, w0, acc[2 * j]);
@@ -247,15 +255,15 @@ RVCN_INLINE void accum(__m256* a, const typename W::T* w, const float* x, ptrdif
       }
       w += 16 * CH;
     }
-#pragma GCC unroll 4
+RVCN_UNROLL(4)
     for (int u = 1; u < CH; ++u)
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
       for (int i = 0; i < 2 * NT; ++i) a[i] = _mm256_add_ps(a[i], e[(u - 1) * 2 * NT + i]);
   }
   for (; c < ic; ++c) {
     const __m256 w0 = W::ld(w), w1 = W::ld(w + 8);
     w += 16;
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
     for (int j = 0; j < NT; ++j) {
       const __m256 b = _mm256_broadcast_ss(x + j * xs + c);
       a[2 * j] = _mm256_fmadd_ps(b, w0, a[2 * j]);
@@ -283,10 +291,10 @@ RVCN_INLINE void tile(const Job& j, const PackedConv::Sub& s, int ob, int t, int
   const ConvIO& io = j.io;
   __m256 a[2 * NT];
   if (init) {
-#pragma GCC unroll 16
+RVCN_UNROLL(16)
     for (int i = 0; i < 2 * NT; ++i) a[i] = _mm256_setzero_ps();
   } else {
-#pragma GCC unroll 16
+RVCN_UNROLL(16)
     for (int i = 0; i < 2 * NT; ++i) a[i] = _mm256_load_ps(tmp + 8 * i);
   }
   const int ic = pc.ic;
@@ -300,7 +308,7 @@ RVCN_INLINE void tile(const Job& j, const PackedConv::Sub& s, int ob, int t, int
     w += size_t(ic) * 16;
   }
   if (!fin) {
-#pragma GCC unroll 16
+RVCN_UNROLL(16)
     for (int i = 0; i < 2 * NT; ++i) _mm256_store_ps(tmp + 8 * i, a[i]);
     return;
   }
@@ -308,13 +316,13 @@ RVCN_INLINE void tile(const Job& j, const PackedConv::Sub& s, int ob, int t, int
   const __m256 b0 = _mm256_load_ps(pc.bias + ob * 16), b1 = _mm256_load_ps(pc.bias + ob * 16 + 8);
   if (pc.scale) {
     const __m256 s0 = _mm256_load_ps(pc.scale + ob * 16), s1 = _mm256_load_ps(pc.scale + ob * 16 + 8);
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
     for (int i = 0; i < NT; ++i) {
       a[2 * i] = _mm256_fmadd_ps(a[2 * i], s0, b0);
       a[2 * i + 1] = _mm256_fmadd_ps(a[2 * i + 1], s1, b1);
     }
   } else {
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
     for (int i = 0; i < NT; ++i) {
       a[2 * i] = _mm256_add_ps(a[2 * i], b0);
       a[2 * i + 1] = _mm256_add_ps(a[2 * i + 1], b1);
@@ -324,7 +332,7 @@ RVCN_INLINE void tile(const Job& j, const PackedConv::Sub& s, int ob, int t, int
   const ptrdiff_t d0 = ptrdiff_t(s.d_0 + t * s.d_t) * io.dst_C + ob * 16;
   if (io.add && !io.post_first) {
     const float* r = io.add + d0;
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
     for (int i = 0; i < NT; ++i) {
       a[2 * i] = _mm256_add_ps(a[2 * i], _mm256_load_ps(r + i * ds));
       a[2 * i + 1] = _mm256_add_ps(a[2 * i + 1], _mm256_load_ps(r + i * ds + 8));
@@ -332,28 +340,31 @@ RVCN_INLINE void tile(const Job& j, const PackedConv::Sub& s, int ob, int t, int
   }
   if (io.post == Post::LRelu) {
     const __m256 sl = _mm256_set1_ps(io.slope);
-#pragma GCC unroll 16
+RVCN_UNROLL(16)
     for (int i = 0; i < 2 * NT; ++i) a[i] = simd::lrelu(a[i], sl);
   } else if (io.post == Post::Relu) {
     const __m256 z = _mm256_setzero_ps();
-#pragma GCC unroll 16
+RVCN_UNROLL(16)
     for (int i = 0; i < 2 * NT; ++i) a[i] = _mm256_max_ps(a[i], z);
   }
   if (io.add && io.post_first) {
     const float* r = io.add + d0;
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
     for (int i = 0; i < NT; ++i) {
       a[2 * i] = _mm256_add_ps(a[2 * i], _mm256_load_ps(r + i * ds));
       a[2 * i + 1] = _mm256_add_ps(a[2 * i + 1], _mm256_load_ps(r + i * ds + 8));
     }
   }
   float* d = io.dst + d0;
-#pragma GCC unroll 8
+RVCN_UNROLL(8)
   for (int i = 0; i < NT; ++i) {
     _mm256_store_ps(d + i * ds, a[2 * i]);
     _mm256_store_ps(d + i * ds + 8, a[2 * i + 1]);
   }
 }
+
+#undef RVCN_UNROLL
+#undef RVCN_DETAIL_PRAGMA
 
 // Prefetch plan: `bytes` of weights starting at `p` are requested while a range of tiles is
 // computed (spread evenly over the tiles), so that the DRAM stream of the *next* weight

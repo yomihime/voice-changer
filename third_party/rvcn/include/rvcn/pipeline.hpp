@@ -10,15 +10,22 @@
 //                 frames interpolated, pitch shift, coarse quantisation, rolling caches shifted
 //                 by block/160 and overwritten with frames [3, n-1) of the new estimate.
 //       Full    = RMVPE on the whole window, same post-processing, first p_len frames (no cache).
-//   synth(phone, pitch, pitchf, sid, skip_head, return_length = T - skip_head) -> audio tail.
+//   synth(phone, pitch, pitchf, sid, skip_head, return_length = T - skip_head) -> audio tail (without its last
+//   skip_tail frames when that option is set).
 //
 // Models without F0 (checkpoint "f0": 0, SynthesizerTrnMs768NSFsid_nono): RMVPE is neither loaded nor run and the
 // synthesizer gets no pitch.  The output rate (32 / 40 / 48 kHz) comes from the model; every window / block /
 // skip_head quantity of this class is in 16 kHz samples or 10 ms frames, and one frame yields sr / 100 samples.
 //
+// Causal HuBERT (PipelineOptions::causal_hubert, causal_hubert.hpp): the features are computed incrementally, so the
+// windows given to process_window() must follow each other, each `block_samples` further than the one before (the
+// streaming use; reset() starts over).  A HuBERT frame then belongs to a fixed 20 ms slot of the stream:
+//   phone[t] = frame of the slot that holds t; the newest slots, whose frame is not complete yet, take the last one.
+//
 // Everything is allocated at construction; process_*() performs no dynamic allocation.
 #pragma once
 #include <memory>
+#include "causal_hubert.hpp"
 #include "hubert.hpp"
 #include "index.hpp"
 #include "model.hpp"
@@ -32,10 +39,12 @@ struct PipelineOptions {
   int window_samples = 8640;  // 16 kHz samples per inference window
   int block_samples = 1280;   // new samples per call (cache shift of the rolling F0, streaming feed)
   int skip_head = 40;         // frames (10 ms) dropped at the head of the synthesizer output
+  int skip_tail = 0;          // frames at the end that are right context only (SynthOptions::skip_tail)
   F0Mode f0_mode = F0Mode::Rolling;
   int speaker = 0;
   double pitch = 0.0;         // semitones
   bool half_hubert = true, half_rmvpe = true, half_synth = false;  // fp16 weight storage per stage
+  bool causal_hubert = false;  // hubert_path is a causal HuBERT file (see the head of this file)
   uint64_t seed = 0x243F6A8885A308D3ull;
 };
 
@@ -102,18 +111,28 @@ class Pipeline {
     pth::Limits opaque;
     opaque.allow_opaque = true;  // fairseq checkpoint only (inert placeholders; see pth::Limits)
     double t0 = now_ms();
-    {
+    if (o.causal_hubert) {
+      pth::Checkpoint ck(hubert_path, opaque);  // so that a regular HuBERT file is reported as what it is
+      CausalHubertOptions ho;
+      ho.block_samples = o.block_samples;
+      ho.keep_frames = o.window_samples / 320 + 3;
+      ho.zero_prefix_samples = o.window_samples - o.block_samples;
+      ho.half = o.half_hubert;
+      causal_ = std::make_unique<CausalHubert>(ck, ho, pool);
+      hubert_frames = (o.window_samples - 400) / 320 + 1;
+    } else {
       pth::Checkpoint ck(hubert_path, opaque);
       HubertOptions ho;
       ho.samples = o.window_samples;
       ho.half = o.half_hubert;
       hubert_ = std::make_unique<Hubert>(ck, ho, pool);
+      hubert_frames = hubert_->T;
     }
-    hubert_frames = hubert_->T;
     T = o.window_samples / 160;
     if (T > 2 * (hubert_frames + 1)) T = 2 * (hubert_frames + 1);
     if (T > kCache) throw std::runtime_error("pipeline: window too long");
     if (o.skip_head < 0 || o.skip_head >= T) throw std::runtime_error("pipeline: invalid skip_head");
+    if (o.skip_tail < 0 || o.skip_tail >= T - o.skip_head) throw std::runtime_error("pipeline: invalid skip_tail");
     double t1 = now_ms();
     load_ms[0] = t1 - t0;
     {
@@ -121,6 +140,7 @@ class Pipeline {
       SynthOptions so;
       so.frames = T;
       so.skip_head = o.skip_head;
+      so.skip_tail = o.skip_tail;
       so.speaker = o.speaker;
       so.half_enc = so.half_flow = so.half_dec = o.half_synth;
       synth_ = std::make_unique<Synth>(ck, so, pool);
@@ -162,7 +182,7 @@ class Pipeline {
     pitch_ = static_cast<int32_t*>(ar_.raw(sizeof(int32_t) * size_t(f0_frames + T)));
     pitchf_ = ar_.floats(size_t(f0_frames + T));
     rnd_ = ar_.floats(size_t(synth_->rnd_frames()) * size_t(synth_->inter) + 8);
-    noise_ = ar_.floats(size_t(synth_->noise_samples()) + 8);
+    noise_ = ar_.floats(synth_->self_noise() ? 8 : size_t(synth_->noise_samples()) + 8);
     std::memset(pitch_, 0, sizeof(int32_t) * size_t(f0_frames + T));
     std::memset(pitchf_, 0, sizeof(float) * size_t(f0_frames + T));
     last_pitch_ = pitch_;  // models without F0 keep these all-zero buffers (verification dumps)
@@ -175,14 +195,15 @@ class Pipeline {
   // Attaches (or with null: removes) a feature index.  Not to be called while process_*() runs.
   void set_index(std::shared_ptr<FeatureIndex> ix) {
     mixer.index = std::move(ix);
-    mixer.prepare(T, hubert_frames, opt.skip_head);
+    mixer.prepare(T, hubert_frames, opt.skip_head, causal_ ? 1 : 0);
   }
   const float* phone() const { return phone_; }  // [T][768] of the last call (after the index mix)
   Synth& synth() { return *synth_; }
-  Hubert& hubert() { return *hubert_; }
+  Hubert& hubert() { return *hubert_; }  // not with causal_hubert
   Rmvpe& rmvpe() { return *rmvpe_; }  // only when has_f0
   size_t arena_bytes() const {
-    return ar_.bytes() + hubert_->arena_bytes() + (rmvpe_ ? rmvpe_->arena_bytes() : 0) + synth_->arena_bytes();
+    return ar_.bytes() + (hubert_ ? hubert_->arena_bytes() : causal_->arena_bytes()) + (rmvpe_ ? rmvpe_->arena_bytes() : 0) +
+           synth_->arena_bytes();
   }
   size_t rnd_floats() const { return size_t(synth_->rnd_frames()) * size_t(synth_->inter); }
   size_t noise_floats() const { return size_t(synth_->noise_samples()); }
@@ -192,9 +213,25 @@ class Pipeline {
 
   void set_pitch(double semitones) { opt.pitch = semitones; }
   void set_speaker(int sid) { synth_->set_speaker(sid); opt.speaker = sid; }
-  // Clears the streaming window and the F0 caches.
+  // Clears the streaming window, the F0 caches and the history of the causal HuBERT.
   void reset() {
+    if (causal_) causal_->reset();
     std::memset(win_, 0, sizeof(float) * size_t(opt.window_samples));
+    std::memset(cache_pitch_, 0, sizeof(int32_t) * kCache);
+    std::memset(cache_pitchf_, 0, sizeof(float) * kCache);
+  }
+
+  // A window that is not converted (the noise gate is closed).  The causal HuBERT still takes its audio: its features
+  // depend on everything before them, and starting it afresh when the conversion comes back costs the first syllable.
+  // Nothing else runs.
+  void skip_window(const float* window) {
+    const double t0 = now_ms();
+    if (causal_) feed_causal(window);
+    ms_hubert = now_ms() - t0;
+    ms_f0 = ms_synth = ms_index = 0;
+  }
+  // Before the first window converted after skip_window(): the F0 caches hold the pitch of the audio before the pause.
+  void resume() {
     std::memset(cache_pitch_, 0, sizeof(int32_t) * kCache);
     std::memset(cache_pitchf_, 0, sizeof(float) * kCache);
   }
@@ -243,12 +280,27 @@ class Pipeline {
   // sizes rnd_floats() and noise_floats().
   void process_window(const float* window, float* out, const float* rnd = nullptr, const float* noise = nullptr) {
     double t0 = now_ms();
-    hubert_->infer(window);
-    const float* h = hubert_->output();
-    for (int t = 0; t < T; ++t) {
-      int s = t / 2;
-      if (s >= hubert_frames) s = hubert_frames - 1;
-      std::memcpy(phone_ + size_t(t) * 768, h + size_t(s) * 768, sizeof(float) * 768);
+    int shift = 0, frames = hubert_frames;  // phone[t] = frame min((t + shift) / 2, frames - 1) of the window
+    if (causal_) {
+      const int W = opt.window_samples;
+      feed_causal(window);
+      const int64_t slot = (causal_->samples() - W) / 160;  // 10 ms slot of the stream at which the window starts
+      const int64_t first = slot >> 1;
+      shift = int(slot & 1);
+      frames = int(causal_->frames() - first);
+      for (int t = 0; t < T; ++t) {
+        int s = (t + shift) / 2;
+        if (s >= frames) s = frames - 1;
+        std::memcpy(phone_ + size_t(t) * 768, causal_->frame(first + s), sizeof(float) * 768);
+      }
+    } else {
+      hubert_->infer(window);
+      const float* h = hubert_->output();
+      for (int t = 0; t < T; ++t) {
+        int s = t / 2;
+        if (s >= hubert_frames) s = hubert_frames - 1;
+        std::memcpy(phone_ + size_t(t) * 768, h + size_t(s) * 768, sizeof(float) * 768);
+      }
     }
     double t1 = now_ms();
     ms_hubert = t1 - t0;
@@ -273,7 +325,7 @@ class Pipeline {
     ms_f0 = t2 - t1;
     ms_index = 0;
     if (mixer.active()) {
-      mixer.apply(phone_, false, has_f0 ? last_pitchf_ : nullptr, *pool_);
+      mixer.apply(phone_, false, has_f0 ? last_pitchf_ : nullptr, *pool_, shift, frames);
       t2 = now_ms();
       ms_index = t2 - (t1 + ms_f0);
     }
@@ -281,7 +333,7 @@ class Pipeline {
       fill_normal(rnd_, rnd_floats());
       rnd = rnd_;
     }
-    if (!noise && has_f0) {
+    if (!noise && has_f0 && !synth_->self_noise()) {
       fill_normal(noise_, noise_floats());
       noise = noise_;
     }
@@ -290,6 +342,12 @@ class Pipeline {
   }
 
  private:
+  // the first window in full (the zeros before the stream included), then only what is new
+  void feed_causal(const float* window) {
+    const int W = opt.window_samples, B = opt.block_samples;
+    if (causal_->samples() == 0) causal_->feed(window, W);
+    else causal_->feed(window + (W - B), B);
+  }
   void post_f0() { post_f0(f0_, f0_frames, opt.pitch, pitch_, pitchf_); }
   NormalRng rng_;
   void rng_seed(uint64_t seed) { rng_.seed(seed); }
@@ -298,6 +356,7 @@ class Pipeline {
   ThreadPool* pool_ = nullptr;
   Arena ar_{size_t(64) << 20, false};
   std::unique_ptr<Hubert> hubert_;
+  std::unique_ptr<CausalHubert> causal_;  // instead of hubert_
   std::unique_ptr<Rmvpe> rmvpe_;
   std::unique_ptr<Synth> synth_;
   float *win_ = nullptr, *phone_ = nullptr, *cache_pitchf_ = nullptr, *pitchf_ = nullptr, *rnd_ = nullptr,

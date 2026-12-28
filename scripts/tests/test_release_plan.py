@@ -131,7 +131,8 @@ class PlanTests(unittest.TestCase):
         signed = release.read_signed(dest / "updates/preview/windows-x64/desktop.json")
         self.assertEqual(signed["sequence"], 8)
         items = signed["components"]
-        self.assertEqual(items["vcc"]["version"], "3.0.0")
+        self.assertEqual(items["vcc"]["version"], build_offline.VERSION)
+        self.assertEqual(desktop.VCC_V3, build_offline.VERSION)
         self.assertEqual(items["vcc"]["url"], p.assets + build_offline.PLUGIN)
         self.assertEqual(items["rvc-official"], p.inherited["rvc-official"])
         self.assertEqual(items["rvc-hybrid"]["url"], desktop.hybrid_assets(p.hybrid) + build_offline.HYBRID)

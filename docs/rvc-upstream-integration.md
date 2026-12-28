@@ -119,8 +119,15 @@ Official の音声時刻は、入力の累積サンプル数 `N` と、出力の
 10 ms の先読みを使って 16 kHz にリサンプルし、完全な 160 サンプル単位で
 上流へ渡します。`block_frame_16k` は今回進める入力と pitch cache の量です。
 `skip_head` は extra context、`return_length` は今回の出力と本物の重複区間を
-含むモデル窓の長さで、どちらも 10 ms フレーム単位です。モデル・特徴抽出・
-検索アルゴリズムは固定上流のままです。
+含むモデル窓の長さで、どちらも 10 ms フレーム単位です。モデルと特徴抽出は固定上流に準拠します。
+
+[Official の検索処理](../server/voice_changer/RVC/backend/official_index.py) は
+L2 の IVF-Flat で全ベクトルの複製を省き、選ばれた行だけ復元します。
+たとえば 768 次元の float32 を 1 万件収めた場合、約 29.3 MiB の配列が不要になります。
+インデックス本体と ID を引くためのマップ、検索中の作業領域は別に必要です。
+8 件そろった通常のフレームでは上流と同じ順序で重みを計算します。
+不足したフレームだけ探索リスト数を最大 8 まで段階的に増やし、共有インデックスの設定は変えません。
+距離ゼロなら完全一致した候補だけを均等に使い、一件も見つからなければ元の特徴を残します。
 
 入力単位の設定 overlap/search は、それぞれ `floor(samples * outputSR / inputSR)`
 で出力単位に変換します。出力 overlap を `C`、search を `S` とすると、固定遅延は
@@ -208,11 +215,11 @@ part of the inference adapter.
 | --- | --- | --- |
 | Package-relative imports and package `__init__.py` files | Keep as required embedding adaptation | Vendor boundary; avoids `sys.path`, `os.chdir`, and generic `infer`/`tools` collisions. |
 | Explicit HuBERT and RMVPE resource paths | Keep as required embedding adaptation | Adapter supplies host-owned paths; no process working-directory dependency. |
-| Constructor failures re-raised | Keep as required error adaptation | Adapter translates initialization failures into typed backend errors. Retrieval behavior remains identical to upstream. |
+| Constructor failures re-raised | Keep as required error adaptation | Adapter translates initialization failures into typed backend errors. |
 | Realtime speaker id instead of upstream's fixed speaker zero | Keep as required model-slot adaptation | VCClient already exposes `dstId`; validate the checkpoint range before inference. |
 | Per-device CUDA Graph enablement, teardown, and replay fallback | Keep provisionally as host lifecycle adaptation | Verify device switching, resource release, and graph replay when updating the runtime. |
 | Realtime `protect` feature blending added to `infer/rtrvc.py` | Removed | Official rejects the setting and the UI hides the Legacy-only control. |
-| Forced FAISS IVF `nprobe` and retrieval-error policy changes | Removed | The vendored search block now matches the pinned upstream behavior. |
+| FAISS retrieval | Host adapter | Read matched IVF-Flat rows on demand. Retry incomplete rows locally without changing the shared index. |
 | Adapter silence short-circuit and `sqrt(volume)` output shaping | Removed | Official always advances upstream inference and keeps only PCM unit conversion. |
 | Adapter-owned window and resampling geometry | Adapter boundary | A frame accumulator and output queue bridge arbitrary host chunks to upstream's fixed 10 ms contract. |
 

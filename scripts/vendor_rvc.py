@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -73,10 +74,15 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _git(args: list[str], **options) -> subprocess.CompletedProcess:
+    # Windows can drop empty variables when a caller restores its environment.
+    # Pass the Python mapping so Git still sees every GIT_CONFIG_VALUE_n.
+    return subprocess.run(["git", *args], env=os.environ.copy(), **options)
+
+
 def git_bytes(upstream: Path, commit: str, source: str) -> bytes:
-    process = subprocess.run(
+    process = _git(
         [
-            "git",
             "-c",
             f"safe.directory={upstream.resolve().as_posix()}",
             "-C",
@@ -140,16 +146,20 @@ def extract_source(upstream: Path, destination: Path, manifest: dict) -> None:
 
 
 def apply_patch(destination: Path) -> None:
-    subprocess.run(
+    # Some pinned blobs have mixed endings. Match hunks as LF after verifying
+    # the original bytes, even if the checkout converted the patch to CRLF.
+    _git(
         [
-            "git",
+            "-c",
+            "core.autocrlf=input",
             "apply",
             "--unsafe-paths",
             "--unidiff-zero",
             "--whitespace=nowarn",
             f"--directory={destination.resolve().as_posix()}",
-            str(PATCH),
+            "-",
         ],
+        input=PATCH.read_bytes().replace(b"\r\n", b"\n"),
         cwd=ROOT,
         check=True,
     )
@@ -196,9 +206,10 @@ def refresh_patch(upstream: Path, manifest: dict) -> None:
             target = patched / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-        process = subprocess.run(
+        process = _git(
             [
-                "git",
+                "-c",
+                "core.autocrlf=input",
                 "diff",
                 "--no-index",
                 "--binary",

@@ -1,6 +1,5 @@
 import traceback
 from time import time as ttime
-import faiss
 import numpy as np
 import parselmouth
 import torch
@@ -85,8 +84,7 @@ class RVC:
             self.f0_mel_max = 1127 * np.log(1 + self.f0_max / 700)
             self.is_half = config.is_half
             if index_rate != 0:
-                self.index = faiss.read_index(index_path)
-                self.big_npy = self.index.reconstruct_n(0, self.index.ntotal)
+                self.index = config.load_index(index_path)
                 printt(i18n("已启用索引检索"))
             self.pth_path = pth_path
             self.index_path = index_path
@@ -150,9 +148,8 @@ class RVC:
         self.formant_shift = new_formant
 
     def change_index_rate(self, new_index_rate):
-        if new_index_rate != 0 and self.index_rate == 0:
-            self.index = faiss.read_index(self.index_path)
-            self.big_npy = self.index.reconstruct_n(0, self.index.ntotal)
+        if new_index_rate != 0 and getattr(self, "index", None) is None:
+            self.index = self.config.load_index(self.index_path)
             printt(i18n("已启用索引检索"))
         self.index_rate = new_index_rate
 
@@ -269,13 +266,8 @@ class RVC:
         try:
             if hasattr(self, "index") and self.index_rate != 0:
                 npy = feats[0][skip_head // 2 :].cpu().numpy().astype("float32")
-                score, ix = self.index.search(npy, k=8)
-                if (ix >= 0).all():
-                    weight = np.square(1 / score)
-                    weight /= weight.sum(axis=1, keepdims=True)
-                    npy = np.sum(
-                        self.big_npy[ix] * np.expand_dims(weight, axis=2), axis=1
-                    )
+                npy = self.index.retrieve(npy)
+                if npy is not None:
                     if self.config.is_half:
                         npy = npy.astype("float16")
                     feats[0][skip_head // 2 :] = (

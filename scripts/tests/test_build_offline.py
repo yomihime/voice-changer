@@ -75,6 +75,8 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(engine["resources"], ["hubert_base.pt", "rmvpe.onnx", "rmvpe.pt"])
             index = json.loads(package.read("files.json"))
             self.assertIn("server/worker.json", index)
+            self.assertIn("server/voice_changer/RVC/backend/official_index.py", index)
+            self.assertIn("server/voice_changer/RVC/backend/rvcn.dll", index)
             self.assertIn("third_party/rvc/LICENSE", index)
             for name, entry in index.items():
                 self.assertFalse(name.startswith(("host/", "scripts/", "runtime/", "server/model_dir/", "server/pretrain/")))
@@ -95,6 +97,8 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(worker["engine_id"], official["engine_id"])
             self.assertEqual(worker["entry"], "official_worker.py")
             self.assertIn("server/official_worker.py", index)
+            self.assertIn("server/voice_changer/RVC/backend/official_index.py", index)
+            self.assertNotIn("server/voice_changer/RVC/backend/rvcn.dll", index)
             self.assertNotIn("server/voice_changer/RVC/backend/legacy.py", index)
             self.assertEqual(vendor["upstreamCommit"], "81eed5e8f68b6bed1789f682fe78cdd324495afc")
             self.assertIn("third_party/rvc/LICENSE", index)
