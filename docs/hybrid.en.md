@@ -2,7 +2,7 @@
 
 [Home](../README.en.md) · [日本語](hybrid.md) · [简体中文](hybrid.zh-CN.md) · English
 
-Using Desktop 1.0.0? Follow the [Hybrid 1.19 setup](windows-setup.en.md#pth). Features marked 1.20 require both Client and Server 1.1.0-rc.1 or later.
+**Hybrid 1.20** requires **Client and Server 1.1.0 or later**. For Desktop 1.0.0, follow the [Hybrid 1.19 setup](windows-setup.en.md#pth).
 
 Gaming or streaming with RVC? Start with **200 ms** blocks. Keep your usual apps running while you listen and watch the buffer graph. If the sound stays smooth and the buffer doesn't keep growing, try 160 ms and then 120 ms. Go back up one step if you hear even occasional gaps.
 

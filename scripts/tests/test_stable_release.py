@@ -173,6 +173,46 @@ class StableRelease(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "min_client_version"):
                 stable.assemble(self.inputs, self.root / "understated", plan, self.key, "Hybrid")
 
+    @patch.object(packages, "HYBRID_VERSION", "1.20.0")
+    def test_paired_release_can_upgrade_either_app_before_hybrid(self):
+        plan = stable.plan("all", "1.1.0", self.baseline,
+                           engine_floors=[("rvc-hybrid", "1.1.0", "1.1.0")])
+        out = self.root / "paired"
+        published = 1798729200
+        stable.assemble(self.inputs, out, plan, self.key, "Paired release", self.refs, published_at=published)
+        catalogs = stable.verify(out, plan, self.public)
+        for repo, index in catalogs.items():
+            self.assertEqual(index["publishedAt"], published)
+            for name, current in index["components"].items():
+                history = index["releases"][name]
+                self.assertEqual(history[0], plan.history(repo, name)[0])
+                if current["sequence"] == 2:
+                    self.assertEqual(current["publishedAt"], published)
+                    expected = "1.1.0" if name == "rvc-hybrid" else "1.0.0"
+                    self.assertEqual((current["minClient"], current["minServer"]), (expected, expected))
+        other = stable.plan("all", "1.1.0", self.baseline)
+        with self.assertRaisesRegex(ValueError, "Wrong stable asset: rvc-hybrid"):
+            stable.verify(out, other, self.public)
+
+    @patch.object(packages, "HYBRID_VERSION", "1.20.0")
+    def test_reject_unreachable_peer_upgrades_and_invalid_overrides(self):
+        with self.assertRaisesRegex(ValueError, "Neither installed app"):
+            stable.plan("all", "1.1.0", self.baseline, min_client="1.1.0", min_server="1.1.0")
+        # A one-way dependency can still be fulfilled by installing Server first.
+        stable.plan("all", "1.1.0", self.baseline, min_server="1.1.0")
+        floor = ("rvc-hybrid", "1.1.0", "1.1.0")
+        for overrides in [[floor, floor], [("server", "1.0.0", "1.0.0")],
+                          [("vcc", "1.0.0", "1.0.0")], [("rvc-hybrid", "1.0.0", "1.1.1")],
+                          [("rvc-hybrid", "1.1.0-rc.1", "1.0.0")]]:
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                stable.plan("all", "1.1.0", self.baseline, engine_floors=overrides)
+        with self.assertRaisesRegex(ValueError, "lower the global"):
+            stable.plan("all", "1.1.0", self.baseline, min_server="1.1.0",
+                        engine_floors=[("rvc-hybrid", "1.1.0", "1.0.0")])
+        for when in (0, -1, 1798729200000, True, 32535216000):
+            with self.subTest(when=when), self.assertRaisesRegex(ValueError, "Unix publication time"):
+                stable.assemble(self.inputs, self.root / "bad-time", self.first, self.key, "Test", published_at=when)
+
     def test_stable_and_standalone_recipes_use_current_engine_versions(self):
         self.assertEqual((packages.VERSION, packages.OFFICIAL_VERSION), ("3.0.3", "1.2.2"))
         for name, label in (("vcc", packages.VERSION), ("rvc-official", packages.OFFICIAL_VERSION)):

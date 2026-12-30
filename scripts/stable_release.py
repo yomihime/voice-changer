@@ -1,7 +1,7 @@
 """Build and stage independent signed Windows releases. No publishing or git writes."""
 import argparse
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -30,6 +30,7 @@ FEED_PATH = "releases/windows-x64/stable.json"
 FEED = f"https://raw.githubusercontent.com/yomihime/{MAIN}/master/{FEED_PATH}"
 INDEX = "manifest.json"
 RECEIPT = "source-manifest.json"
+MAX_PUBLISHED_AT = 32535215999
 MANIFEST_FIELDS = {"schema", "publisher", "channel", "platform", "sequence", "publishedAt",
                    "notes", "components", "releases"}
 ITEM_FIELDS = {"name", "url", "sha256", "size", "sequence", "publishedAt", "version", "minClient",
@@ -77,7 +78,7 @@ def read_signed(path, publisher, public_key):
     sequence = data["sequence"]
     histories = data["releases"]
     require(data["platform"] == "windows-x64" and positive(sequence, 2**53 - 1)
-            and positive(data["publishedAt"], 32535215999) and valid_notes(data["notes"])
+            and positive(data["publishedAt"], MAX_PUBLISHED_AT) and valid_notes(data["notes"])
             and isinstance(histories, dict) and isinstance(data["components"], dict)
             and histories.keys() == data["components"].keys() == set(ids), "Unexpected stable manifest")
     tags = {}
@@ -101,7 +102,7 @@ def read_signed(path, publisher, public_key):
             require(number in tags and item["name"] == name and item["url"] == url(publisher, tags[number], name)
                     and positive(item["size"], 268435456) and isinstance(item["sha256"], str)
                     and re.fullmatch("[a-f0-9]{64}", item["sha256"])
-                    and positive(item["publishedAt"], 32535215999)
+                    and positive(item["publishedAt"], MAX_PUBLISHED_AT)
                     and (number != sequence or item["publishedAt"] == data["publishedAt"])
                     and all(type(item[k]) is int and item[k] == v
                             for k, v in (("protocol", 1), ("workerABI", 1), ("runtimeFormat", 2)))
@@ -117,6 +118,10 @@ class Plan:
     versions: dict
     prior: dict
     minimums: dict
+    engine_floors: dict = field(default_factory=dict)
+
+    def requirements(self, component):
+        return self.engine_floors.get(component, self.minimums)
 
     @property
     def bundle(self):
@@ -140,7 +145,7 @@ class Plan:
 
 
 def plan(target, version_label=None, baseline=None, *, client_version=None, min_client="1.0.0",
-         min_server="1.0.0", public_key=None):
+         min_server="1.0.0", public_key=None, engine_floors=()):
     require((target == "hybrid") == (version_label is None), "Supply --version except for Hybrid (hybrid/VERSION)")
     require(not client_version or target == "all", "--client-version requires all")
     require(target == "all" or baseline is not None, "Independent releases need a signed stable --baseline")
@@ -163,14 +168,33 @@ def plan(target, version_label=None, baseline=None, *, client_version=None, min_
     for app in desktop.APP:
         floor = version(floors["min" + app.title()])
         require(app not in versions or version(versions[app]) >= floor, f"{app} below minimum version")
-    return Plan(publishers, versions, prior, floors)
+    release = Plan(publishers, versions, prior, floors)
+    # update.exe replaces one application at a time. Never issue a paired update
+    # which requires both older peers to have already installed the other one.
+    if prior and release.bundle:
+        previous_client = prior[CLIENT]["components"]["client"]["version"]
+        previous_server = prior[MAIN]["components"]["server"]["version"]
+        require(version(min_client) <= version(previous_client) or version(min_server) <= version(previous_server),
+                "Neither installed app can update first. Set stricter engine requirements with --engine-floor.")
+    changed = {key for repo in publishers for key in release.changed(repo)}
+    for engine, client, server in engine_floors:
+        require(engine in desktop.ENGINE_PROFILES and engine in changed and engine not in release.engine_floors,
+                f"Expected a new engine exactly once: {engine}")
+        for app, label in (("client", client), ("server", server)):
+            require(version(label) >= version(floors["min" + app.title()]),
+                    f"{engine} cannot lower the global {app} minimum")
+            require(app not in versions or version(label) <= version(versions[app]),
+                    f"{engine} needs a newer {app} than the selected release")
+        release.engine_floors[engine] = dict(minClient=client, minServer=server)
+    return release
 
 
-def assemble(inputs, folder, release, key, notes, refs=None):
+def assemble(inputs, folder, release, key, notes, refs=None, *, published_at=None):
     """Use only explicitly named raw inputs. Never read or replace a local installation."""
     require(key is not None and valid_notes(notes), "Signing key and short notes required")
+    published = int(time.time()) if published_at is None else published_at
+    require(positive(published, MAX_PUBLISHED_AT), "Expected Unix publication time in seconds")
     folder.mkdir(parents=True, exist_ok=False)
-    published = int(time.time())
     catalogs, digests, apps = {}, {}, {}
     for publisher in release.publishers:
         out = folder / publisher
@@ -179,6 +203,7 @@ def assemble(inputs, folder, release, key, notes, refs=None):
         rows = {k: list(release.history(publisher, k)) for k in OWNERS[publisher]}
         for component in release.changed(publisher):
             label = release.versions[component]
+            minimums = release.requirements(component)
             path = out / filename(component, label)
             shutil.copyfile(inputs / desktop.APP.get(component, path.name), path)
             if component in desktop.ENGINE_PROFILES:
@@ -187,12 +212,12 @@ def assemble(inputs, folder, release, key, notes, refs=None):
                 verify_app_notices(path, component)
                 with tempfile.TemporaryDirectory() as temp:
                     center = desktop.compile_center(Path(temp), key, FEED, label).read_bytes()
-                desktop.wrap(path, component, center, label, sequence, key, published, minimums=release.minimums)
+                desktop.wrap(path, component, center, label, sequence, key, published, minimums=minimums)
                 apps[component] = path
             rows[component].append(dict(version=label, sequence=sequence, publishedAt=published, name=path.name,
                                         url=url(publisher, release.tag(publisher), path.name),
                                         size=path.stat().st_size, sha256=desktop.sha(path.read_bytes()),
-                                        protocol=1, workerABI=1, runtimeFormat=2, **release.minimums))
+                                        protocol=1, workerABI=1, runtimeFormat=2, **minimums))
         payload = dict(schema=3, publisher=publisher, channel="stable", platform="windows-x64", sequence=sequence,
                        notes=notes, publishedAt=published, components={k: v[-1] for k, v in rows.items()}, releases=rows)
         path = out / INDEX
@@ -286,7 +311,7 @@ def verify(folder, release, public_key, *, require_receipt=True):
                 if component in changed:
                     path = out / item["name"]
                     require(item["version"] == release.versions[component] and item["sequence"] == sequence
-                            and all(item[k] == v for k, v in release.minimums.items())
+                            and all(item[k] == v for k, v in release.requirements(component).items())
                             and item["size"] == path.stat().st_size and item["sha256"] == sums[path.name],
                             f"Wrong stable asset: {component}")
                     alpha.verify_package(path, component, item, FEED, public_key, bundle, members)
@@ -361,7 +386,7 @@ def freeze(release):
     return refs
 
 
-def build(folder, release, notes):
+def build(folder, release, notes, *, published_at=None):
     require(valid_notes(notes), "Supply --notes (1-1200 UTF-16 code units)")
     require(not folder.exists(), "Use a fresh build directory")
     refs = freeze(release)
@@ -372,7 +397,7 @@ def build(folder, release, notes):
         inputs = Path(temp)
         build_inputs(inputs, release)
         require(freeze(release) == refs, "Sources changed during build")
-        assemble(inputs, folder, release, key, notes, refs if release.bundle else None)
+        assemble(inputs, folder, release, key, notes, refs if release.bundle else None, published_at=published_at)
     require(freeze(release) == refs, "Sources changed during packaging")
     for repo in release.publishers:
         print(repo, "v" + release.tag(repo), refs[repo])
@@ -385,6 +410,10 @@ def main(argv=None):
     parser.add_argument("--client-version", help="Override Client version in an all build")
     parser.add_argument("--min-client", default="1.0.0")
     parser.add_argument("--min-server", default="1.0.0")
+    parser.add_argument("--engine-floor", action="append", nargs=3, default=[],
+                        metavar=("ENGINE", "MIN_CLIENT", "MIN_SERVER"),
+                        help="Stricter minimums for a new engine, without blocking app updates. Repeat per engine.")
+    parser.add_argument("--published-at", type=int, help="Publication time in Unix seconds (build only)")
     parser.add_argument("--baseline", type=Path, help="Prior staging root containing PUBLISHER/" + FEED_PATH)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--build", type=Path, metavar="DIR")
@@ -394,12 +423,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.stage and not args.verify:
         parser.error("--stage requires --verify DIR")
+    if args.published_at is not None and (not args.build or not positive(args.published_at, MAX_PUBLISHED_AT)):
+        parser.error("--published-at requires --build and Unix seconds")
     release = plan(args.target, args.version, args.baseline, client_version=args.client_version,
-                   min_client=args.min_client, min_server=args.min_server)
+                   min_client=args.min_client, min_server=args.min_server, engine_floors=args.engine_floor)
     for repo in release.publishers:
         print(f"{repo} v{release.tag(repo)} stable #{release.sequence(repo)}:", ", ".join(release.changed(repo)))
+    for component, floor in release.engine_floors.items():
+        print(f"{component} requires Client >= {floor['minClient']}, Server >= {floor['minServer']}")
     if args.build:
-        build(args.build.resolve(), release, args.notes)
+        build(args.build.resolve(), release, args.notes, published_at=args.published_at)
     elif args.stage:
         stage(args.verify.resolve(), release, args.stage.resolve())
     elif args.verify:

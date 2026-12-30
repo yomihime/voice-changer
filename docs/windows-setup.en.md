@@ -16,15 +16,17 @@ Extract the Windows x64 desktop ZIP to a writable folder and open `Start.bat`. C
 2. Choose **Get engine**, download **RVC Hybrid**, then use **Install ZIP**. To add packages later, open **Dependencies** and select the installed engine.
 3. For RVC, match the weights to your engine in the table below. Skip this step for Beatrice alone.
 
-When you add another engine, Server 1.1.0-rc.1 reuses matching packages already on your PC. The confirmation shows how much is left to download. On drives that support hard links, engines can also share identical large libraries. Use **Components** to update or remove engines so shared files stay intact.
+When you add another engine, Server 1.1.0 reuses matching packages already on your PC. The confirmation shows how much is left to download. On drives that support hard links, engines can also share identical large libraries. Use **Components** to update or remove engines so shared files stay intact.
 
 <a id="pth"></a>
 ### Match the components to your Hybrid version and voice model
 
 | Version | RVC weights | Standard PTH on a compatible RTX card |
 | --- | --- | --- |
+| Desktop 1.1.0 · Hybrid 1.20.0 | `hubert_base.pt` + `rmvpe.pt` | Standalone TensorRT-RTX for 32/40/48 kHz voices with F0 |
 | Desktop 1.0.0 · Hybrid 1.19 | `content_vec_500.onnx` + `rmvpe.onnx` | PyTorch CUDA with optional TensorRT-RTX |
-| Desktop 1.1.0-rc.1 · Hybrid 1.20.0-rc.1 | `hubert_base.pt` + `rmvpe.pt` | Standalone TensorRT-RTX for 32/40/48 kHz voices with F0 |
+
+Upgrading from 1.0.0? [Update both apps](desktop-updates.en.md) before replacing Hybrid. Keep the existing ONNX weights in case you want to switch back.
 
 | Model | What to prepare before starting the service |
 | --- | --- |

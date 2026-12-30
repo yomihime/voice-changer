@@ -30,10 +30,10 @@ Desktop includes both apps. Install engines and dependencies in Server under Com
 
 Stop conversion and recording, then [back up your settings, models and recordings](faq.en.md#backup).
 
-- **Beta or RC**　Update Client and Server separately. Stop the service before applying the Server update. Update your engine separately in Components.
+- **Stable 1.0.0**　Stop the service and update Client and Server to 1.1.0 in either order. Keep Hybrid 1.19.0 while either app is still on 1.0.0.
+- **Alpha, Beta or RC**　Extract the stable ZIP to a new folder and migrate settings and models before the first launch.
 
-For Hybrid 1.20.0-rc.1, update both Client and Server to 1.1.0-rc.1 first. Stay on Hybrid 1.19 with Desktop 1.0.0. The `cpu` suffix identifies the lightweight package. You can still choose a compatible GPU runtime during setup.
-- **Alpha**　Extract to a fresh folder and migrate settings and models before the first launch.
+Once both apps are up to date, select Hybrid 1.20.0 in Server → Components and prepare [both PT files](windows-setup.en.md#pth). Check the Client version on any remote PC too. The `cpu` suffix identifies the lightweight package. You can still select a compatible GPU runtime during setup.
 
 ## Update or roll back an engine
 
