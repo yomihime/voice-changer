@@ -16,15 +16,17 @@
 2. 点「在线获取引擎」，选择 **RVC Hybrid**，再用「安装引擎 ZIP」导入。需要补装时，点「安装依赖」选择已安装的引擎。
 3. 使用 RVC 时，按下表准备对应版本的权重。只用 Beatrice 可以跳过。
 
-使用Server 1.1.0-rc.1 添加第二个引擎时，会复用本地已有的相同依赖包。确认界面只计算还需下载的部分。在支持硬链接的磁盘上，相同的大型库文件也会共享。请通过「组件」更新或移除引擎，避免直接修改共享文件。
+使用 Server 1.1.0 添加第二个引擎时，会复用本地已有的相同依赖包。确认界面只计算还需下载的部分。在支持硬链接的磁盘上，相同的大型库文件也会共享。请通过「组件」更新或移除引擎，避免直接修改共享文件。
 
 <a id="pth"></a>
 ### 按 Hybrid 版本和音色格式选择组件
 
 | 使用的版本 | RVC 基础权重 | 兼容 RTX 上的标准 PTH |
 | --- | --- | --- |
+| Desktop 1.1.0 · Hybrid 1.20.0 | `hubert_base.pt` + `rmvpe.pt` | 32/40/48 kHz、带 F0 时可单装 TensorRT-RTX |
 | Desktop 1.0.0 · Hybrid 1.19 | `content_vec_500.onnx` + `rmvpe.onnx` | PyTorch CUDA，可加装 TensorRT-RTX |
-| Desktop 1.1.0-rc.1 · Hybrid 1.20.0-rc.1 | `hubert_base.pt` + `rmvpe.pt` | 32/40/48 kHz、带 F0 时可单装 TensorRT-RTX |
+
+从 1.0.0 升级时，请先[更新两端应用](desktop-updates.zh-CN.md)，然后再换 Hybrid。建议保留原来的 ONNX 权重，方便回退。
 
 | 手里的音色 | 启动服务前准备 |
 | --- | --- |

@@ -4,7 +4,7 @@
 
 **Try a new voice on your next call or stream.** Voice Changer is a real-time voice changer for Windows with RVC v2 and Beatrice V2 rc.0 support. Listen as you adjust your voice in the native C++ client, or run inference on another PC on your LAN to leave more room for a game.
 
-**[Download Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0/voice-changer-desktop-1.0.0-windows-x64.zip)**　Windows x64 · [v1.0.0](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0)
+**[Download for Windows x64](https://github.com/yomihime/voice-changer/releases/latest)**　Start with the Desktop ZIP.
 
 [First-time setup](docs/windows-setup.en.md) · [Downloads and updates](docs/desktop-updates.en.md) · [FAQ](docs/faq.en.md) · [Report an issue or suggest a feature](https://github.com/yomihime/voice-changer/issues/new/choose)
 
@@ -14,7 +14,7 @@
 2. In **Server → Components**, prepare Python and uv. Choose **Get engine**, select **RVC Hybrid**, then use **Install ZIP**. Pick a [runtime for your model](docs/windows-setup.en.md#pth). For RVC, add the two weights shown in Server. You start each download yourself.
 3. Start the service and wait for it to be ready. In **Client → Model Manager** on the same PC, import your voice. Choose a microphone and main output, then monitor through headphones. Turn the volume down a little, start conversion and say “Welcome home.”
 
-**Where to start?** Use Hybrid 1.19 with Desktop 1.0.0. Choose PyTorch CUDA for RVC v2 PTH and add TensorRT-RTX on a compatible RTX card. For ONNX or Beatrice, try OpenVINO CPU. [Check your version and components](docs/windows-setup.en.md#pth)
+**Where to start?** With Desktop 1.1 and Hybrid 1.20, a compatible RTX card can run standard RVC v2 PTH voices with TensorRT-RTX alone. Try PyTorch CUDA on older cards such as the RTX 20 series, or OpenVINO CPU for ONNX and Beatrice. [Choose components for your version](docs/windows-setup.en.md#pth)
 
 **Want your teammates to hear it too?** Choose the playback end of a virtual audio cable as the main output in Client. Select its recording end as the microphone in your call app. Monitoring lets you listen privately.
 

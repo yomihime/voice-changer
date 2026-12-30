@@ -30,10 +30,10 @@ Desktop 包含两端应用。引擎和依赖在 Server「组件」中按需安�
 
 先停止变声和录音，按[备份清单](faq.zh-CN.md#backup)保存设置、模型和录音。
 
-- **Beta 或 RC**　分别更新 Client 和 Server。应用 Server 更新前先停止服务，再到「组件」单独更新使用中的引擎。
+- **正式版 1.0.0**　先停止服务，将 Client 和 Server 都更新至 1.1.0，顺序不限。任一端仍为 1.0.0 时，请继续使用 Hybrid 1.19.0。
+- **Alpha、Beta 或 RC**　将正式版 ZIP 解压到新目录，在首次启动前迁移设置和模型。
 
-试用 Hybrid 1.20.0-rc.1 前，请先将 Client 和 Server 都更新至 1.1.0-rc.1。Desktop 1.0.0 请继续使用 Hybrid 1.19。轻量包文件名中的 `cpu` 表示分发形式，安装时仍可选择支持的 GPU 运行时。
-- **Alpha**　解压到新目录，在首次启动前迁移旧版设置和模型。
+两端更新后，在 Server「组件」中选择 Hybrid 1.20.0，并准备[两份 PT 权重](windows-setup.zh-CN.md#pth)。跨电脑连接时，请一并确认远端 Client 的版本。轻量包文件名中的 `cpu` 表示分发形式，安装时仍可选择支持的 GPU 运行时。
 
 ## 引擎更新和回滚
 

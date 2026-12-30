@@ -2,7 +2,7 @@
 
 [ホーム](../README.md) · [简体中文](hybrid.zh-CN.md) · [English](hybrid.en.md)
 
-Desktop 1.0.0 なら Hybrid 1.19 の[準備手順](windows-setup.md#pth)をどうぞ。以下の 1.20 向けの機能にはClient と Server の両方が 1.1.0-rc.1 以降であることをご確認ください。
+**Hybrid 1.20** は Client と Server がどちらも **1.1.0 以上** で使えます。Desktop 1.0.0 の方は [Hybrid 1.19 の準備手順](windows-setup.md#pth)をどうぞ。
 
 RVC でゲームや配信も楽しむなら、まずは **200 ms** のブロックで。いつものアプリを動かしたまま、音が途切れずバッファーも増え続けなければ、160 ms、120 ms と少しずつ短くしてみてね。音が途切れたら、ひとつ長い設定に戻しましょう。
 

@@ -2,7 +2,7 @@
 
 [主页](../README.zh-CN.md) · [日本語](hybrid.md) · 简体中文 · [English](hybrid.en.md)
 
-Desktop 1.0.0 请按 [Hybrid 1.19 的步骤](windows-setup.zh-CN.md#pth)安装。下文标明 1.20 的功能需要 Client 和 Server 均为 1.1.0-rc.1 或更高版本。
+**Hybrid 1.20** 需要 Client 和 Server 均为 **1.1.0 或更高版本**。使用 Desktop 1.0.0 时，请按 [Hybrid 1.19 的步骤](windows-setup.zh-CN.md#pth)安装。
 
 用 RVC 边玩游戏边变声，或是开直播时，建议先选 **200 ms** 分块。让平时用的程序一起运行，听听有没有断音，再看看缓冲曲线。如果声音连贯、缓冲没有持续增长，就可以依次试试 160 ms 和 120 ms。偶尔断音也建议退回长一档。
 

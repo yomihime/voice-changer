@@ -4,7 +4,7 @@
 
 **いつもの通話や配信に、好きな声で。** Voice Changer は、RVC v2 と Beatrice V2 rc.0 に対応した Windows 用リアルタイムボイスチェンジャーです。C++ 製のクライアントで声を聴きながら調整できます。ゲームに余裕を残したい日は、同じ LAN の別の PC に推論を任せることもできます。
 
-**[Desktop ZIP をダウンロード](https://github.com/yomihime/voice-changer/releases/download/v1.0.0/voice-changer-desktop-1.0.0-windows-x64.zip)**　Windows x64 · [v1.0.0](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0)
+**[Windows x64 版をダウンロード](https://github.com/yomihime/voice-changer/releases/latest)**　はじめてなら Desktop ZIP をどうぞ。
 
 [初回セットアップ](docs/windows-setup.md) · [ダウンロードと更新](docs/desktop-updates.md) · [よくある質問](docs/faq.md) · [不具合の報告・ご提案](https://github.com/yomihime/voice-changer/issues/new/choose)
 
@@ -14,7 +14,7 @@
 2. **Server → 構成** で Python と uv を準備し、「エンジンを取得」から **RVC Hybrid** を選んで「ZIP から導入」へ。[モデルに合う実行環境](docs/windows-setup.md#pth)を選び、RVC なら 画面に表示された重みも用意します。ダウンロードは手動です。
 3. サービスを開始したら、同じ PC の **Client → モデル管理** で声を追加します。マイクと主出力を選び、モニターをヘッドホンに。音量を少し下げて変声を始めたら、いつもの声で「おかえり」と言ってみてください。
 
-**まずはどれを選ぶ？**　Desktop 1.0.0 では Hybrid 1.19 を使います。RVC v2 PTH なら PyTorch CUDA、対応する RTX なら TensorRT-RTX も追加できます。ONNX や Beatrice なら OpenVINO CPU からどうぞ。[バージョン別の準備](docs/windows-setup.md#pth)
+**まずはどれを選ぶ？**　Desktop 1.1 と Hybrid 1.20 では、対応する RTX と標準の RVC v2 PTH なら TensorRT-RTX だけで始められます。RTX 20 シリーズなどでは PyTorch CUDA、ONNX や Beatrice なら OpenVINO CPU を試してみてください。[バージョン別の準備](docs/windows-setup.md#pth)
 
 **通話に届けるには**　仮想オーディオケーブルの再生側を Client の主出力に、録音側を通話アプリのマイクに指定します。モニターは自分で聴くための出力です。
 

@@ -4,7 +4,7 @@
 
 **让喜欢的音色陪你聊天、打游戏和直播。** Voice Changer 是一款支持 RVC v2 和 Beatrice V2 rc.0 的 Windows 实时变声器。在原生 C++ 客户端边听边调，想把算力留给游戏时，也能把推理交给局域网里的另一台电脑。
 
-**[下载 Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.0.0/voice-changer-desktop-1.0.0-windows-x64.zip)**　Windows x64 · [v1.0.0](https://github.com/yomihime/voice-changer/releases/tag/v1.0.0)
+**[下载 Windows x64 版](https://github.com/yomihime/voice-changer/releases/latest)**　第一次使用请选择 Desktop ZIP。
 
 [首次配置](docs/windows-setup.zh-CN.md) · [安装包与更新](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md) · [反馈与建议](https://github.com/yomihime/voice-changer/issues/new/choose)
 
@@ -14,7 +14,7 @@
 2. 在 **Server → 组件** 里准备 Python 和 uv。点击「在线获取引擎」，选择 **RVC Hybrid**，再用「安装引擎 ZIP」导入。选好[适合模型的运行环境](docs/windows-setup.zh-CN.md#pth)，使用 RVC 时再按界面提示准备两份权重。下载均由你手动开始。
 3. 启动服务，等到就绪后，在同一台电脑的 **Client → 模型管理** 里导入音色。选好麦克风和主输出，把监听设为耳机。调低一点音量，开始变声，说一句「欢迎回来」试试吧。
 
-**第一次怎么选？** Desktop 1.0.0 搭配 Hybrid 1.19。RVC v2 PTH 先选 PyTorch CUDA，兼容的 RTX 可以再加 TensorRT-RTX。ONNX 或 Beatrice 可以先试 OpenVINO CPU。[按版本选择组件](docs/windows-setup.zh-CN.md#pth)
+**第一次怎么选？** Desktop 1.1 搭配 Hybrid 1.20，兼容的 RTX 跑标准 RVC v2 PTH 可以只装 TensorRT-RTX。RTX 20 系等旧卡可选 PyTorch CUDA。ONNX 或 Beatrice 可以先试 OpenVINO CPU。[按版本选择组件](docs/windows-setup.zh-CN.md#pth)
 
 **想让队友也听见？** 把 Client 的主输出设为虚拟音频线的播放端，再把通话软件的麦克风设为这条线的录音端。耳机监听只负责让你自己听见。
 
