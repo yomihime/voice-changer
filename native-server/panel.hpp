@@ -58,13 +58,51 @@ inline Text rows(const Json& values) {
     }
     return result;
 }
-inline Text tail(const fs::path& path) {
+// The Windows ONNX Runtime can write UTF-16LE warnings into the UTF-8 host
+// stream. A single embedded NUL would hide every subsequent line in the edit.
+inline Text logText(const std::string& bytes) {
+    Text decoded;
+    size_t start = 0;
+    for (size_t i = 0; i + 5 < bytes.size();) {
+        if (!bytes[i] || bytes[i+1] || bytes[i+3] || bytes[i+5]) {
+            ++i;
+            continue;
+        }
+        decoded += wide(bytes.substr(start, i - start));
+        while (i + 1 < bytes.size()) {
+            auto c = wchar_t((unsigned char)bytes[i] | ((unsigned char)bytes[i+1] << 8));
+            i += 2;
+            decoded += c;
+            if (c == L'\n') break;
+        }
+        start = i;
+    }
+    decoded += wide(bytes.substr(start));
+    Text text;
+    text.reserve(decoded.size());
+    for (size_t i = 0; i < decoded.size(); ++i) {
+        auto c = decoded[i];
+        if (!c) continue;
+        if (c == L'\x1b' && decoded[i+1] == L'[') {
+            auto end = decoded.find_first_not_of(L"0123456789;", i + 2);
+            if (end != Text::npos && decoded[end] == L'm') {
+                i = end;
+                continue;
+            }
+        }
+        if (c == L'\n' && (text.empty() || text.back() != L'\r')) text += L'\r';
+        text += c;
+    }
+    return text;
+}
+inline Text tail(const fs::path& path, bool hostLog = false) {
     std::ifstream file(path, std::ios::binary);
     if (!file) return {};
     file.seekg(0, std::ios::end);
     if (file.tellg() > 128 * 1024) file.seekg(-128 * 1024, std::ios::end);
     else file.seekg(0);
     std::string bytes((std::istreambuf_iterator<char>(file)), {});
+    if (hostLog) return logText(bytes);
     Text text;
     for (auto c : wide(bytes)) {
         if (c == L'\n' && !text.empty() && text.back() != L'\r') text += L'\r';

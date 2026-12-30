@@ -733,6 +733,16 @@ Json dependencyFixture(const fs::path& root,bool hybrid) {
     return pins;
 }
 int exercise(App& app, const fs::path& output) {
+    {
+        std::string bytes = utf8(L"開始\n");
+        Text warning = L"\x1b[0;93mONNX 音声\x1b[m\n";
+        bytes.append(reinterpret_cast<const char*>(warning.data()), warning.size() * sizeof(wchar_t));
+        bytes += '\0';
+        bytes += "Hybrid ready | slot 10\r\n";
+        change(app.memo, logText(bytes));
+        if (content(app.memo) != L"開始\r\nONNX 音声\r\nHybrid ready | slot 10\r\n") return 210;
+        change(app.memo, {});
+    }
     const auto pins=dependencyFixture(app.cli.root,true);
     const auto fixedPins=dependencyFixture(app.cli.root,false);
     Json extended=pins;

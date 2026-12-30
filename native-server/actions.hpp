@@ -399,7 +399,7 @@ inline void App::tick() {
         if (page == Logs) {
             auto file = (cli.data.empty()?cli.root:cli.data) / ".runtime/launcher" /
                 (L"host-" + std::to_wstring(port) + L".log");
-            text = readHostLog ? tail(file) : log;
+            text = readHostLog ? tail(file, true) : log;
         } else if (aboutTab==ProjectLicense) {
             text = tail(cli.root / "LICENSE");
             auto extra = tail(cli.root / "LICENSE-NOTICE");
