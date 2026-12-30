@@ -59,13 +59,24 @@ Release.bat stable all --version 1.0.0 --verify dist\first --stage dist\stage
 
 追加された `v*.json` と `catalogs/` の対応するスナップショットを一緒に保存します。過去の Alpha 1 は既知の SHA-256、Beta 以降は署名を使って照合します。確認に旧配布用ブランチや以前の ZIP は不要です。
 
-### 単体で更新する
+### 複数のアプリを更新する
 
-前回の配布先から対象リポジトリの `releases/windows-x64/stable.json` を取り、`--baseline` の下にリポジトリ名から始まるパスで保存します。対象が Hybrid の場合は `hybrid/VERSION` を先に更新してください。例では Server 1.1.0 以上で使える版を追加します。
+前回の 3 つの署名済み一覧を `--baseline` の下にそれぞれ保存します。更新はアプリごとに行うため、旧 Client と旧 Server の少なくとも片方から更新を始められる組み合わせにします。Hybrid だけに新しい両アプリが必要なら、`--engine-floor` で対象のエンジン、最低 Client バージョン、最低 Server バージョンを指定します。ビルド時と検証時に同じ条件を渡してください。
 
 ```bat
-Release.bat stable hybrid --baseline dist\stage --min-server 1.1.0 --build dist\engine --notes "Hybrid 更新"
-Release.bat stable hybrid --baseline dist\stage --min-server 1.1.0 --verify dist\engine --stage dist\next
+Release.bat stable all --version 1.1.0 --baseline dist\stage --engine-floor rvc-hybrid 1.1.0 1.1.0 --build dist\next-build --notes "Desktop 1.1.0 / Hybrid 1.20.0"
+Release.bat stable all --version 1.1.0 --baseline dist\stage --engine-floor rvc-hybrid 1.1.0 1.1.0 --verify dist\next-build --stage dist\next-stage
+```
+
+`--build` では `--published-at` に公開予定日時を Unix 秒で指定できます。省略するとビルド時刻が入ります。この指定は「バージョン情報」と署名済み一覧の日時に使われ、公開操作は行いません。
+
+### 単体で更新する
+
+前回の配布先から対象リポジトリの `releases/windows-x64/stable.json` を取り、`--baseline` の下にリポジトリ名から始まるパスで保存します。対象が Hybrid の場合は `hybrid/VERSION` を先に更新してください。例では Client と Server がともに 1.1.0 以上で使える版を追加します。
+
+```bat
+Release.bat stable hybrid --baseline dist\stage --min-server 1.1.0 --min-client 1.1.0 --build dist\engine --notes "Hybrid 更新"
+Release.bat stable hybrid --baseline dist\stage --min-server 1.1.0 --min-client 1.1.0 --verify dist\engine --stage dist\next
 ```
 
 アプリ単体では `stable client --version X.Y.Z` または `stable server --version X.Y.Z` を指定します。表示されたコミットに配布タグを付け、対象の一覧だけを更新します。前回の正式版がある場合は、必ず最新の署名済み一覧を基準にしてください。単体更新で既存の Desktop のソース記録を書き換える必要はありません。
