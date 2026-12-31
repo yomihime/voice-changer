@@ -4,7 +4,7 @@
 
 **让喜欢的音色陪你聊天、打游戏和直播。** Voice Changer 是一款支持 RVC v2 和 Beatrice V2 rc.0 的 Windows 实时变声器。在原生 C++ 客户端边听边调，想把算力留给游戏时，也能把推理交给局域网里的另一台电脑。
 
-**[下载 Windows x64 版](https://github.com/yomihime/voice-changer/releases/latest)**　第一次使用请选择 Desktop ZIP。
+**[下载 Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.1.0/voice-changer-desktop-1.1.0-windows-x64.zip)**　Windows x64 · [v1.1.0](https://github.com/yomihime/voice-changer/releases/tag/v1.1.0)
 
 [首次配置](docs/windows-setup.zh-CN.md) · [安装包与更新](docs/desktop-updates.zh-CN.md) · [常见问题](docs/faq.zh-CN.md) · [反馈与建议](https://github.com/yomihime/voice-changer/issues/new/choose)
 

@@ -4,7 +4,7 @@
 
 **いつもの通話や配信に、好きな声で。** Voice Changer は、RVC v2 と Beatrice V2 rc.0 に対応した Windows 用リアルタイムボイスチェンジャーです。C++ 製のクライアントで声を聴きながら調整できます。ゲームに余裕を残したい日は、同じ LAN の別の PC に推論を任せることもできます。
 
-**[Windows x64 版をダウンロード](https://github.com/yomihime/voice-changer/releases/latest)**　はじめてなら Desktop ZIP をどうぞ。
+**[Desktop ZIP をダウンロード](https://github.com/yomihime/voice-changer/releases/download/v1.1.0/voice-changer-desktop-1.1.0-windows-x64.zip)**　Windows x64 · [v1.1.0](https://github.com/yomihime/voice-changer/releases/tag/v1.1.0)
 
 [初回セットアップ](docs/windows-setup.md) · [ダウンロードと更新](docs/desktop-updates.md) · [よくある質問](docs/faq.md) · [不具合の報告・ご提案](https://github.com/yomihime/voice-changer/issues/new/choose)
 

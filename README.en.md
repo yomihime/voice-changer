@@ -4,7 +4,7 @@
 
 **Try a new voice on your next call or stream.** Voice Changer is a real-time voice changer for Windows with RVC v2 and Beatrice V2 rc.0 support. Listen as you adjust your voice in the native C++ client, or run inference on another PC on your LAN to leave more room for a game.
 
-**[Download for Windows x64](https://github.com/yomihime/voice-changer/releases/latest)**　Start with the Desktop ZIP.
+**[Download Desktop ZIP](https://github.com/yomihime/voice-changer/releases/download/v1.1.0/voice-changer-desktop-1.1.0-windows-x64.zip)**　Windows x64 · [v1.1.0](https://github.com/yomihime/voice-changer/releases/tag/v1.1.0)
 
 [First-time setup](docs/windows-setup.en.md) · [Downloads and updates](docs/desktop-updates.en.md) · [FAQ](docs/faq.en.md) · [Report an issue or suggest a feature](https://github.com/yomihime/voice-changer/issues/new/choose)
 
